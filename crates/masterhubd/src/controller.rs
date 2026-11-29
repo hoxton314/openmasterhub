@@ -521,10 +521,15 @@ impl Controller {
     // ───────────────────────────── live surface ─────────────────────────────
 
     fn send_backlight(&self) {
-        let level = self.backlight.map_or(self.config.backlight, |(_, l)| l);
         for m in self.modules.values().filter(|m| matches!(m.info.kind, ModuleKind::Keypad | ModuleKind::Dial)) {
-            let _ = m.tx.send(DeviceCmd::Backlight(level));
+            let _ = m.tx.send(DeviceCmd::Backlight(self.backlight_of(m.info.kind)));
         }
+    }
+
+    /// A client's backlight level (for every screen), else the config's for this screen.
+    fn backlight_of(&self, kind: ModuleKind) -> u8 {
+        let screen = if kind == ModuleKind::Dial { "dial" } else { "keypad" };
+        self.backlight.map_or(self.config.backlight.of(screen), |(_, l)| l)
     }
 
     fn serials_of(&self, kind: ModuleKind) -> Vec<String> {
@@ -1282,7 +1287,8 @@ impl Controller {
         m.shown.clear();
         let kind = m.info.kind;
         if matches!(kind, ModuleKind::Keypad | ModuleKind::Dial) {
-            let _ = m.tx.send(DeviceCmd::Backlight(self.backlight.map_or(self.config.backlight, |(_, l)| l)));
+            let level = self.backlight_of(kind);
+            let _ = self.modules[serial].tx.send(DeviceCmd::Backlight(level));
         }
         self.send_leds(serial);
         self.refresh_module(serial);
@@ -1316,7 +1322,6 @@ impl Controller {
             ModuleKind::Knob => "knob",
             _ => "fader",
         };
-        let brightness = leds.brightness.and_then(|b| b.of(name));
         let mut reports = Vec::new();
         for i in 0..kind.led_count() {
             let t = LedTarget::Index(i);
@@ -1333,6 +1338,7 @@ impl Controller {
                 reports.extend(st.brightness.and_then(|b| led_brightness(kind, t, b)));
                 continue;
             }
+            let brightness = leds.brightness.as_ref().and_then(|b| b.level(name, i));
             match (colors.as_ref().and_then(|c| c.get(i as usize)), brightness) {
                 // Brightness 0 turns the LED off, with or without a colour.
                 (_, Some(0)) => reports.extend(led_mode(kind, t, LedMode::Off)),
@@ -1395,7 +1401,7 @@ impl Controller {
             return;
         }
         let leds = self.effective_leds();
-        let plain = leds.base.is_none() && leds.brightness.and_then(|b| b.of("base")).is_none();
+        let plain = leds.base.is_none() && leds.brightness.as_ref().and_then(|b| b.level("base", 0)).is_none();
         if self.shown_status.is_none() && plain && self.claimed_led(LedZone::Base).is_none() {
             // No Base colour or brightness configured: back to the firmware's colour cycling.
             if let Some(m) = self.modules.get(&serial) {

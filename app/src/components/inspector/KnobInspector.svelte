@@ -7,6 +7,7 @@
   import ControlFooter from './ControlFooter.svelte';
   import { baseConfig, ownerFor } from './control.svelte';
   import Hint from './Hint.svelte';
+  import LedBrightness from './LedBrightness.svelte';
   import LedColor from './LedColor.svelte';
   import OwnerNotice from './OwnerNotice.svelte';
   import ToggleRow from './ToggleRow.svelte';
@@ -39,6 +40,7 @@
 
 <InspectorSection title="Ring light">
   <LedColor kind="knob" {index} />
+  <LedBrightness kind="knob" {index} label="Ring brightness" />
   <ToggleRow label="Show volume level on the ring" checked={!!hub.config.leds?.knob_volume} disabled={!ring} title={ring ? undefined : 'Not available yet'} onchange={(v) => setFlag('knob_volume', v)} />
   <ToggleRow label="Turn red while muted" checked={!!hub.config.leds?.knob_mute_red} disabled={!ring} title={ring ? undefined : 'Not available yet'} onchange={(v) => setFlag('knob_mute_red', v)} />
   {#if ring}<Hint>These two apply to all knob rings.</Hint>{:else}<Hint>Ring level and mute colour are not available yet. They will come in a later version.</Hint>{/if}

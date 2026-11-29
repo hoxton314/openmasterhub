@@ -1,12 +1,15 @@
 <!-- Backlight and orientation of the displays. -->
 <script lang="ts">
   import { edit, hub } from '../../lib/hub.svelte';
+  import { backlightOf } from '../../lib/leds';
   import type { Orientation } from '../../lib/types';
   import SectionLabel from '../ui/SectionLabel.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import Toggle from '../ui/Toggle.svelte';
   import Row from '../settings/Row.svelte';
 
+  const keypad = $derived(backlightOf(hub.config.backlight, 'keypad'));
+  const dial = $derived(backlightOf(hub.config.backlight, 'dial'));
   const orientation = $derived(hub.config.orientation ?? 'auto');
   const base = $derived(orientation.replace('_flipped', '') as 'auto' | 'portrait' | 'landscape');
   const flipped = $derived(orientation.endsWith('_flipped'));
@@ -19,15 +22,15 @@
 
 <section>
   <SectionLabel as="h2">Backlight and orientation</SectionLabel>
-  <Row label="Backlight" help="Brightness of the key and dial screens">
+  <Row label="Backlight" help={keypad === dial ? 'Brightness of the key and dial screens' : `Keypad ${keypad}, dial ${dial}; moving the slider sets both. Set them separately on each module.`}>
     <input
       type="range"
       min="0"
       max="100"
       aria-label="Backlight"
-      value={hub.config.backlight}
+      value={keypad}
       oninput={(e) => edit((c) => (c.backlight = Number((e.currentTarget as HTMLInputElement).value)), { label: 'backlight', coalesce: 'backlight' })} />
-    <output class="t-mono">{hub.config.backlight}</output>
+    <output class="t-mono">{keypad}</output>
   </Row>
   <Row label="Orientation" help="Auto follows the hub's tilt sensor where it has one">
     <Segmented

@@ -169,7 +169,8 @@ pub mod capability {
     pub const WINDOW_TITLES: &str = "window_titles";
     /// `pause` and `HubState::paused`.
     pub const PAUSE: &str = "pause";
-    /// `[leds] brightness = { base, knob, fader }`, 0 = off.
+    /// `[leds] brightness = { base, knob, fader }` (a level or a list per LED, 0 = off) and
+    /// `backlight = { keypad, dial }`.
     pub const MODULE_BRIGHTNESS: &str = "module_brightness";
 }
 
