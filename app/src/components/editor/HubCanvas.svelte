@@ -13,6 +13,7 @@
   } from '../../lib/geometry';
   import { controlIn, ownerOf, profileByName, type ControlRef, type Owner } from '../../lib/model';
   import { previewOf } from '../../lib/previews.svelte';
+  import { ui } from '../../lib/ui.svelte';
   import { TARGET_DIAL, type Action, type ClaimInfo, type Face, type ModuleKind, type ModuleState, type Selection } from '../../lib/types';
   import CanvasMarker, { type MarkerKind } from '../ui/CanvasMarker.svelte';
   import ClaimOutline from '../ui/ClaimOutline.svelte';
@@ -133,6 +134,10 @@
     e.stopPropagation();
     hub.selection = s;
   };
+  /** Double-clicking a control or module opens the inspector drawer (narrow windows). */
+  function dblclick(e: MouseEvent) {
+    if (ui.layout.inspectorDrawer && (e.target as HTMLElement).closest('[data-ctl], .base, .chassis')) ui.drawer = true;
+  }
   async function keydown(e: KeyboardEvent) {
     const dir = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, Dir>)[e.key];
     if (!dir) return;
@@ -191,7 +196,7 @@
 <div class="fit" bind:clientWidth={cw} bind:clientHeight={ch} role="presentation" onclick={() => (hub.selection = { kind: 'none' })}>
   <div class="frame" style="width:{layout.w * scale}px;height:{layout.h * scale}px">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="stage" bind:this={root} onkeydown={keydown} style="width:{layout.w}px;height:{layout.h}px;transform:scale({scale});--inv:{1 / scale}">
+    <div class="stage" bind:this={root} onkeydown={keydown} ondblclick={dblclick} style="width:{layout.w}px;height:{layout.h}px;transform:scale({scale});--inv:{1 / scale}">
       <div class="world" style="transform:translate({layout.ox}px,{layout.oy}px)">
         {#each layout.placed as { m, matrix, unknown, bounds } (m.serial)}
           {@const [w, h] = FOOTPRINT[m.kind]}
