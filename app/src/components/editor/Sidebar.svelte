@@ -136,7 +136,6 @@
     display: flex;
     flex-direction: column;
     padding: 12px 8px 8px;
-    gap: 14px;
   }
   .collapsed {
     align-items: center;
@@ -144,6 +143,7 @@
   }
   .head {
     display: flex;
+    margin-bottom: 14px;
   }
   .switcher {
     flex: 1;
@@ -198,6 +198,12 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  /* Space under the last row, so the list runs to the footer line without touching it. */
+  .scroll::after {
+    content: '';
+    flex: none;
+    height: 12px;
   }
   .service {
     display: flex;
