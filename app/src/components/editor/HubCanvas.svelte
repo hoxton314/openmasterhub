@@ -136,7 +136,7 @@
   };
   /** Double-clicking a control or module opens the inspector drawer (narrow windows). */
   function dblclick(e: MouseEvent) {
-    if (ui.layout.inspectorDrawer && (e.target as HTMLElement).closest('[data-ctl], .base, .chassis')) ui.drawer = true;
+    if (ui.layout.inspectorDrawer && (e.target as HTMLElement).closest('[data-ctl], .plate, .chassis')) ui.drawer = true;
   }
   async function keydown(e: KeyboardEvent) {
     const dir = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, Dir>)[e.key];
@@ -204,7 +204,7 @@
           <div class="module {m.kind}" class:unknown style="width:{w * U}px;height:{h * U}px;transform:{cssMatrix(matrix)}">
             {#if m.kind === 'base'}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="base" class:live onclick={pick({ kind: 'module', serial: m.serial })}>
+              <div class="plate" class:live onclick={pick({ kind: 'module', serial: m.serial })}>
                 {#key applied}{#if applied}<span class="applied marker-applied"></span>{/if}{/key}
               </div>
             {:else}
@@ -309,7 +309,7 @@
     top: 0;
     transform-origin: 0 0;
   }
-  .base {
+  .plate {
     position: absolute;
     inset: calc(var(--margin, 17px) * -1);
     border-radius: var(--hub-base-radius);
@@ -319,7 +319,7 @@
     background-position: 17px 17px;
     box-shadow: var(--hub-base-shadow);
   }
-  .base.live {
+  .plate.live {
     box-shadow: 0 0 0 3px var(--color-accent), 0 0 28px 2px var(--color-accent-soft), var(--hub-base-shadow);
   }
   .applied {
