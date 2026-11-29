@@ -39,7 +39,9 @@
   const mixedScreens = $derived(!screen && backlightOf(hub.config.backlight, 'keypad') !== backlightOf(hub.config.backlight, 'dial'));
 
   function setScreen(v: number) {
-    edit((c) => (c.backlight = screen ? withBacklight(c.backlight, screen, v) : v), { label: 'change screen brightness', coalesce: `screen-b:${screen ?? 'all'}` });
+    edit((c) => {
+      c.backlight = screen ? withBacklight(c.backlight, screen, v) : v;
+    }, { label: 'change screen brightness', coalesce: `screen-b:${screen ?? 'all'}` });
   }
   const hasScreen = $derived(module.kind === 'base' || module.kind === 'keypad' || module.kind === 'dial');
 
