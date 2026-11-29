@@ -189,7 +189,7 @@
         </div>
       </section>
 
-      <section class="canvas">
+      <section class="canvas on-canvas">
         <SectionLabel>Canvas (hub hardware)</SectionLabel>
         <div class="row markers">
           <span class="key marker-selected"></span>

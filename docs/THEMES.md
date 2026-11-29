@@ -62,7 +62,7 @@ work offline.
 
 | Group | Values | Examples |
 |---|---|---|
-| `color` | colours | `bg`, `surface`, `raised`, `sunken`, `border`, `border2`, `text1`–`text3`, `accent` (text and rings), `accentFill` (buttons, toggles), `onAccent`, `focus`, `success`, `warning`, `danger`, `selection`, `canvas`, `canvasDot`, `overlay`, `claim`, `rail`, `dialog`. `accentSoft`, `successSoft`, `warningSoft` and `dangerSoft` default to the base colour at 12% opacity. |
+| `color` | colours | `bg`, `surface`, `raised`, `sunken`, `border`, `border2`, `text1`–`text3`, `accent` (text and rings), `accentFill` (buttons, toggles), `onAccent`, `focus`, `success`, `warning`, `danger`, `selection`, `canvas`, `canvasDot`, `onCanvas` and `claimOnCanvas` (text straight on the canvas; default `text1` and `claim`), `overlay`, `claim`, `rail`, `dialog`. `accentSoft`, `successSoft`, `warningSoft` and `dangerSoft` default to the base colour at 12% opacity. |
 | `font` | font family lists | `ui`, `heading`, `mono` |
 | `type` | text roles | `display`, `title`, `heading`, `section`, `body`, `small`, `label`, `mono`, `tree`, `chip`, `micro`; each has `family` (`ui`/`heading`/`mono`), `size` (px), `lineHeight`, `weight`, `case` (`none`/`uppercase`), `tracking` (em) and optionally `color` (a colour token name) |
 | `radius` | px | `xs`…`xl`, `pill`, and per component: `control`, `segment`, `kbd`, `row`, `sidebarRow`, `chip`, `avatar`, `rail`, `card`, `panel`, `toast`, `popover`, `dialog`, `well` |

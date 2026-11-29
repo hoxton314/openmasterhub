@@ -194,6 +194,15 @@ code,
 .t-micro {
   font: var(--type-micro-weight) var(--type-micro-size) / var(--type-micro-lh) var(--type-micro-family);
 }
+/* Plain text straight on the canvas (under the hub, hub previews), not controls with their own
+   background: themes with a canvas unlike their surfaces set `color.onCanvas`. */
+.on-canvas {
+  --color-text-1: var(--color-on-canvas);
+  --color-text-2: color-mix(in srgb, var(--color-on-canvas) 86%, transparent);
+  --color-text-3: color-mix(in srgb, var(--color-on-canvas) 72%, transparent);
+  --color-claim: var(--color-claim-on-canvas);
+  color: var(--color-text-1);
+}
 .muted {
   color: var(--color-text-2);
 }

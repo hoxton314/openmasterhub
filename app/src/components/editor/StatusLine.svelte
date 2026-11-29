@@ -39,7 +39,7 @@
 </script>
 
 <div class="line">
-  <div class="text" aria-live="polite">
+  <div class="text on-canvas" aria-live="polite">
     {#if !isEditingLive()}<span>Preview · not on the hub</span>{:else}<span>{text}</span>{/if}
     <IntegrationBanner />
   </div>
@@ -51,7 +51,7 @@
         <IconButton icon={ChevronRight} size="sm" label="Next page" onclick={() => go(1)} />
       </div>
     {:else}<span></span>{/if}
-    <MarkerLegend />
+    <div class="on-canvas"><MarkerLegend /></div>
   </div>
 </div>
 

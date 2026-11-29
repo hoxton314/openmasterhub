@@ -137,7 +137,7 @@ export const TOKEN_KEYS = {
 } as const;
 export type Group = keyof typeof TOKEN_KEYS;
 const GROUPS = Object.keys(TOKEN_KEYS) as Group[];
-const OPTIONAL: Partial<Record<Group, readonly string[]>> = { color: SOFT.map((c) => `${c}Soft`) };
+const OPTIONAL: Partial<Record<Group, readonly string[]>> = { color: [...SOFT.map((c) => `${c}Soft`), 'onCanvas', 'claimOnCanvas'] };
 
 function kindOf(group: Group, key: string): Kind | 'style' | 'type' {
   switch (group) {
@@ -488,6 +488,8 @@ export function resolveTheme(file: ThemeFile, lookup: ThemeLookup): ResolvedThem
     }
   }
   for (const c of SOFT) tokens.color[`${c}Soft`] ??= withAlpha(tokens.color[c], 0.12);
+  tokens.color.onCanvas ??= tokens.color.text1;
+  tokens.color.claimOnCanvas ??= tokens.color.claim;
   return {
     id: file.id,
     name: file.name,

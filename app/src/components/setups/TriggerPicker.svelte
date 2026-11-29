@@ -75,7 +75,7 @@
   <h2 class="t-heading">{title}</h2>
 
   {#if kind === 'manual'}
-    <div class="hubbox">
+    <div class="hubbox on-canvas">
       <MiniHub selected={focus === 'shortcut' ? undefined : focus} {active} onpick={pick} />
       <p class="t-small muted hint">
         Click a control on the mini hub to make it a switch trigger.
