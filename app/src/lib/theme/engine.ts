@@ -114,6 +114,7 @@ export const STYLE_SWITCHES: Record<string, readonly string[] | 'number'> = {
   segmentSelected: ['raised', 'fill'],
   toggleOff: ['fill', 'outline'],
   kbd: ['raised', 'inverse'],
+  iconTile: ['raised', 'inverse'],
   statusChip: ['tint', 'outline'],
   activeItem: ['tint', 'fill'],
   fieldBorder: ['hairline', 'strong'],
@@ -588,6 +589,7 @@ export function flatten(t: ResolvedTheme): ThemeOutput {
   set('kbd-bg', kbdInv ? c.text1 : c.raised);
   set('kbd-fg', kbdInv ? c.raised : c.text1);
   set('kbd-border', kbdInv ? c.text1 : c.border2);
+  set('icon-tile-bg', s.iconTile === 'inverse' ? c.text1 : c.raised);
   const outline = s.statusChip === 'outline';
   for (const st of ['success', 'warning', 'danger'] as const) {
     set(`chip-${st}-bg`, outline ? 'transparent' : c[`${st}Soft`]);

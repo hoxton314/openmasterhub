@@ -60,5 +60,9 @@
   }
   button:disabled {
     cursor: default;
+    opacity: 0.5;
+  }
+  .row.disabled button:disabled {
+    opacity: 1;
   }
 </style>

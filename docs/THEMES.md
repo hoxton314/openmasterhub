@@ -71,7 +71,7 @@ work offline.
 | `space` | px | `1`–`8` (4 px steps up to 40) |
 | `size` | px | `rail`, `sidebar`, `inspector`, `topbar`, `control`, `controlSm`, `segment`, `chip`, `rowSidebar`, `rowTree`, `avatar`, `toggleWidth`, `toggleHeight`, `kbd`, `iconButton`, `dialogWidth`, `dialogBorder`, … |
 | `motion` | duration + easing | `fast`, `panel`, `toastIn`, `toastOut`, `keyFlash`, `appliedPulse` |
-| `style` | switches | `headingCase`, `selectedRow` (`tint`/`invert`), `panelBorderWidth`, `buttonWeight`, `secondaryButton` (`raised`/`surface`/`outline`), `dangerButton` (`outline`/`fill`), `segmentSelected` (`raised`/`fill`), `toggleOff` (`fill`/`outline`), `kbd` (`raised`/`inverse`), `statusChip` (`tint`/`outline`), `activeItem` (`tint`/`fill`), `fieldBorder` (`hairline`/`strong`) |
+| `style` | switches | `headingCase`, `selectedRow` (`tint`/`invert`), `panelBorderWidth`, `buttonWeight`, `secondaryButton` (`raised`/`surface`/`outline`), `dangerButton` (`outline`/`fill`), `segmentSelected` (`raised`/`fill`), `toggleOff` (`fill`/`outline`), `kbd` (`raised`/`inverse`), `iconTile` (`raised`/`inverse`), `statusChip` (`tint`/`outline`), `activeItem` (`tint`/`fill`), `fieldBorder` (`hairline`/`strong`) |
 | `avatar` | colours | `1`–`7`: profile letter tiles (`7` is the fallback grey) |
 | `hub` | colours, shadows, px | the device drawing. Bundled themes keep these identical: the hub is the same hardware in every theme. |
 

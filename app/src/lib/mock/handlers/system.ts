@@ -12,6 +12,7 @@ import type { MockContext, MockHandlers } from '../mock';
 const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
 let service = params.get('service');
 let vendor = params.has('vendor');
+const autostart: Record<string, boolean> = { service: true, games: true, app: false };
 
 const LOG = [
   '15:31:02 INFO  hid: keypad •••• 3F2A opened',
@@ -25,8 +26,10 @@ const own: MockHandlers = {
   service_status: () => (service === 'crashed' ? { state: 'crashed', reason: 'an audio error' } : service === 'starting' ? { state: 'starting' } : { state: 'stopped' }),
   service_log: () => (service === 'starting' ? LOG.slice(0, 2) : service ? LOG : LOG.slice(0, 2)),
   service_log_dir: () => '/home/you/.local/state/openmasterhub',
-  service_autostart: () => true,
-  set_service_autostart: () => undefined,
+  autostart: (a) => autostart[a?.item as string] ?? false,
+  set_autostart: (a) => {
+    autostart[a?.item as string] = Boolean(a?.on);
+  },
   start_service: (_a, { emit, snapshot }) => bringUp(emit, snapshot),
   restart_service: (_a, { emit, snapshot }) => bringUp(emit, snapshot),
   vendor_app: () => (vendor ? { name: 'MasterHUB.exe', pid: 8812 } : null),

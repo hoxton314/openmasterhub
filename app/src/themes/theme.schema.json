@@ -511,6 +511,12 @@
                 "inverse"
               ]
             },
+            "iconTile": {
+              "enum": [
+                "raised",
+                "inverse"
+              ]
+            },
             "statusChip": {
               "enum": [
                 "tint",

@@ -73,6 +73,7 @@
       "segmentSelected": "fill",
       "toggleOff": "outline",
       "kbd": "inverse",
+      "iconTile": "inverse",
       "statusChip": "outline",
       "activeItem": "fill",
       "fieldBorder": "strong"

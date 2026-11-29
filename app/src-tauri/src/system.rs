@@ -216,51 +216,136 @@ fn log_dir_path() -> Option<std::path::PathBuf> {
 
 // ───────────────────────────── autostart ─────────────────────────────
 
+/// What can start with the session: the service, the game-mode service and the app (in the tray).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Autostart {
+    Service,
+    Games,
+    App,
+}
+
+/// The argument the app gets when it starts with the session: no window, only the tray icon.
+pub const HIDDEN_ARG: &str = "--hidden";
+
 #[cfg(windows)]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-#[cfg(windows)]
-const RUN_VALUE: &str = "OpenMasterHUB service";
 
-/// Whether the service starts with the session (systemd unit enabled; the Run key on Windows).
-#[tauri::command]
-pub fn service_autostart() -> bool {
+#[cfg(windows)]
+impl Autostart {
+    /// The Run key value (the installer writes the first two).
+    fn run_value(self) -> &'static str {
+        match self {
+            Self::Service => "OpenMasterHUB service",
+            Self::Games => "OpenMasterHUB game modes",
+            Self::App => "OpenMasterHUB app",
+        }
+    }
+
+    /// The command line the Run key starts.
+    fn run_command(self) -> Result<String, String> {
+        let exe = std::env::current_exe().map_err(err)?;
+        let sibling = |name: &str| exe.parent().map(|d| d.join(name)).filter(|p| p.exists()).ok_or(format!("{name} is not installed next to the app"));
+        Ok(match self {
+            Self::Service => format!("\"{}\"", sibling("masterhubd.exe")?.display()),
+            Self::Games => format!("\"{}\"", sibling("masterhub-games.exe")?.display()),
+            Self::App => format!("\"{}\" {HIDDEN_ARG}", exe.display()),
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Autostart {
+    /// The systemd user unit, for the services.
+    fn unit(self) -> Option<&'static str> {
+        match self {
+            Self::Service => Some("masterhubd"),
+            Self::Games => Some("masterhub-games"),
+            Self::App => None,
+        }
+    }
+}
+
+/// The XDG autostart entry that starts the app in the tray.
+#[cfg(target_os = "linux")]
+fn app_desktop_entry() -> Option<std::path::PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(config.join("autostart").join("org.openmasterhub.OpenMasterHub.desktop"))
+}
+
+/// Whether `item` starts with the session (systemd unit enabled or an XDG autostart entry on
+/// Linux; the Run key on Windows).
+pub fn autostart_enabled(item: Autostart) -> bool {
     #[cfg(target_os = "linux")]
     {
-        output(command("systemctl").args(["--user", "is-enabled", "masterhubd"])).is_some_and(|s| s.trim().starts_with("enabled"))
+        match item.unit() {
+            Some(unit) => output(command("systemctl").args(["--user", "is-enabled", unit])).is_some_and(|s| s.trim().starts_with("enabled")),
+            None => app_desktop_entry().is_some_and(|p| p.exists()),
+        }
     }
     #[cfg(windows)]
     {
-        output(command("reg").args(["query", RUN_KEY, "/v", RUN_VALUE])).is_some()
+        output(command("reg").args(["query", RUN_KEY, "/v", item.run_value()])).is_some()
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
+        let _ = item;
         false
     }
 }
 
 #[tauri::command]
-pub fn set_service_autostart(on: bool) -> Result<(), String> {
+pub fn autostart(item: Autostart) -> bool {
+    autostart_enabled(item)
+}
+
+#[tauri::command]
+pub fn set_autostart(item: Autostart, on: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let verb = if on { "enable" } else { "disable" };
-        let ok = command("systemctl").args(["--user", verb, "masterhubd"]).status().is_ok_and(|s| s.success());
-        if ok { Ok(()) } else { Err(format!("systemctl --user {verb} masterhubd failed")) }
+        match item.unit() {
+            Some(unit) => {
+                let verb = if on { "enable" } else { "disable" };
+                let ok = command("systemctl").args(["--user", verb, unit]).status().is_ok_and(|s| s.success());
+                if ok { Ok(()) } else { Err(format!("systemctl --user {verb} {unit} failed")) }
+            }
+            None => {
+                let path = app_desktop_entry().ok_or("no config directory ($HOME is not set)")?;
+                if !on {
+                    return match std::fs::remove_file(&path) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+                        _ => Ok(()),
+                    };
+                }
+                // An AppImage runs from a temporary mount; start the image itself.
+                let exe = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).map_or_else(std::env::current_exe, Ok).map_err(err)?;
+                let entry = format!(
+                    "[Desktop Entry]\nType=Application\nName=OpenMasterHUB\nComment=OpenMasterHUB in the tray\nExec=\"{}\" {HIDDEN_ARG}\nIcon=openmasterhub\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+                    exe.display()
+                );
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir).map_err(err)?;
+                }
+                std::fs::write(&path, entry).map_err(err)
+            }
+        }
     }
     #[cfg(windows)]
     {
-        let exe = std::env::current_exe().map_err(err)?;
-        let service = exe.parent().map(|d| d.join("masterhubd.exe")).filter(|p| p.exists()).ok_or("masterhubd is not installed next to the app")?;
         let ok = if on {
-            command("reg").args(["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/f", "/d", &format!("\"{}\"", service.display())]).status()
+            command("reg").args(["add", RUN_KEY, "/v", item.run_value(), "/t", "REG_SZ", "/f", "/d", &item.run_command()?]).status()
         } else {
-            command("reg").args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]).status()
+            command("reg").args(["delete", RUN_KEY, "/v", item.run_value(), "/f"]).status()
         };
         // Deleting a value that is not there fails, which is what was asked for.
         if ok.is_ok_and(|s| s.success()) || !on { Ok(()) } else { Err("could not write the Run key".into()) }
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = on;
+        let _ = (item, on);
         Err("autostart is not supported on this platform".into())
     }
 }
@@ -364,7 +449,7 @@ fn check(id: &'static str, title: &'static str, status: &'static str, label: &'s
 pub fn system_checks(state: State<AppState>) -> Vec<Check> {
     let online = state.client.is_online();
     let mut out = vec![if online {
-        check("service", "masterhubd service", "success", "Running", if service_autostart() { "started with your session" } else { "running; not set to start with your session" })
+        check("service", "masterhubd service", "success", "Running", if autostart_enabled(Autostart::Service) { "started with your session" } else { "running; not set to start with your session" })
     } else {
         check("service", "masterhubd service", "danger", "Stopped", "the app edits your config, but only the service talks to the hub")
     }];

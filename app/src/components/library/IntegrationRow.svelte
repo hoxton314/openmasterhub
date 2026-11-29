@@ -61,7 +61,7 @@
     height: 40px;
     flex: none;
     color: var(--color-accent);
-    background: var(--color-raised);
+    background: var(--icon-tile-bg);
     border-radius: var(--radius-lg);
   }
   .text {

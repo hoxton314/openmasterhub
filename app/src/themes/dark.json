@@ -97,6 +97,7 @@
       "segmentSelected": "raised",
       "toggleOff": "fill",
       "kbd": "raised",
+      "iconTile": "raised",
       "statusChip": "tint",
       "activeItem": "tint",
       "fieldBorder": "hairline"
