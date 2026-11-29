@@ -116,11 +116,19 @@ export interface RollerConfig {
   toward?: Action;
 }
 
+export type LedModule = 'base' | 'fader' | 'knob';
+/** One level for the module, or one per LED (in colour order). */
+export type LedBrightness = Partial<Record<LedModule, number | number[]>>;
+export type Screen = 'keypad' | 'dial';
+/** One level for both screens, or one each (capability `module_brightness`). */
+export type Backlight = number | Partial<Record<Screen, number>>;
+
 export interface Leds {
   base?: Color;
   fader?: Color | Color[];
   knob?: Color | Color[];
-  brightness?: number;
+  /** 0..100 for every module, or per module or LED (capability `module_brightness`); 0 = off. */
+  brightness?: number | LedBrightness;
   /** Knob rings show the volume level of their turn action (capability `knob_volume`). */
   knob_volume?: boolean;
   knob_mute_red?: boolean;
@@ -221,7 +229,7 @@ export interface AppSettings {
 export interface Config {
   app?: AppSettings;
   font?: string;
-  backlight: number;
+  backlight: Backlight;
   leds?: Leds;
   status?: StatusLeds;
   orientation?: Orientation;
@@ -303,7 +311,8 @@ export type Capability =
   | 'system_info'
   | 'preview_profile'
   | 'release_claim'
-  | 'claim_details';
+  | 'claim_details'
+  | 'module_brightness';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

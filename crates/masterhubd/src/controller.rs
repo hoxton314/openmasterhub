@@ -521,10 +521,15 @@ impl Controller {
     // ───────────────────────────── live surface ─────────────────────────────
 
     fn send_backlight(&self) {
-        let level = self.backlight.map_or(self.config.backlight, |(_, l)| l);
         for m in self.modules.values().filter(|m| matches!(m.info.kind, ModuleKind::Keypad | ModuleKind::Dial)) {
-            let _ = m.tx.send(DeviceCmd::Backlight(level));
+            let _ = m.tx.send(DeviceCmd::Backlight(self.backlight_of(m.info.kind)));
         }
+    }
+
+    /// A client's backlight level (for every screen), else the config's for this screen.
+    fn backlight_of(&self, kind: ModuleKind) -> u8 {
+        let screen = if kind == ModuleKind::Dial { "dial" } else { "keypad" };
+        self.backlight.map_or(self.config.backlight.of(screen), |(_, l)| l)
     }
 
     fn serials_of(&self, kind: ModuleKind) -> Vec<String> {
@@ -1282,7 +1287,8 @@ impl Controller {
         m.shown.clear();
         let kind = m.info.kind;
         if matches!(kind, ModuleKind::Keypad | ModuleKind::Dial) {
-            let _ = m.tx.send(DeviceCmd::Backlight(self.backlight.map_or(self.config.backlight, |(_, l)| l)));
+            let level = self.backlight_of(kind);
+            let _ = self.modules[serial].tx.send(DeviceCmd::Backlight(level));
         }
         self.send_leds(serial);
         self.refresh_module(serial);
@@ -1311,7 +1317,11 @@ impl Controller {
             ModuleKind::Knob => leds.knob.clone(),
             _ => return,
         };
-        let brightness = leds.brightness.unwrap_or(100);
+        let name = match kind {
+            ModuleKind::Base => "base",
+            ModuleKind::Knob => "knob",
+            _ => "fader",
+        };
         let mut reports = Vec::new();
         for i in 0..kind.led_count() {
             let t = LedTarget::Index(i);
@@ -1328,10 +1338,22 @@ impl Controller {
                 reports.extend(st.brightness.and_then(|b| led_brightness(kind, t, b)));
                 continue;
             }
-            let Some(c) = colors.as_ref().and_then(|c| c.get(i as usize)) else { continue };
-            reports.extend(led_mode(kind, t, LedMode::Static));
-            reports.extend(led_color(kind, t, c.0));
-            reports.extend(led_brightness(kind, t, brightness));
+            let brightness = leds.brightness.as_ref().and_then(|b| b.level(name, i));
+            match (colors.as_ref().and_then(|c| c.get(i as usize)), brightness) {
+                // Brightness 0 turns the LED off, with or without a colour.
+                (_, Some(0)) => reports.extend(led_mode(kind, t, LedMode::Off)),
+                (Some(c), b) => {
+                    reports.extend(led_mode(kind, t, LedMode::Static));
+                    reports.extend(led_color(kind, t, c.0));
+                    reports.extend(led_brightness(kind, t, b.unwrap_or(100)));
+                }
+                // No colour: dim the module's own colour cycling (also brings it back from off).
+                (None, Some(b)) => {
+                    reports.extend(led_mode(kind, t, LedMode::Cycling));
+                    reports.extend(led_brightness(kind, t, b));
+                }
+                (None, None) => {}
+            }
         }
         if reports.is_empty() {
             return;
@@ -1378,8 +1400,10 @@ impl Controller {
         if self.base_busy() {
             return;
         }
-        if self.shown_status.is_none() && self.effective_leds().base.is_none() && self.claimed_led(LedZone::Base).is_none() {
-            // No Base colour configured: back to the firmware's colour cycling.
+        let leds = self.effective_leds();
+        let plain = leds.base.is_none() && leds.brightness.as_ref().and_then(|b| b.level("base", 0)).is_none();
+        if self.shown_status.is_none() && plain && self.claimed_led(LedZone::Base).is_none() {
+            // No Base colour or brightness configured: back to the firmware's colour cycling.
             if let Some(m) = self.modules.get(&serial) {
                 let reports = led_mode(ModuleKind::Base, LedTarget::Index(0), LedMode::Cycling).into_iter().collect();
                 let _ = m.tx.send(DeviceCmd::Output(reports));

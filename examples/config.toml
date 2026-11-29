@@ -69,12 +69,17 @@
 # [leds] `knob_volume`, `knob_mute_red`; and [app] for the app's own settings (theme, …).
 
 backlight = 80
+# Or one per screen: backlight = { keypad = 80, dial = 40 }
 
 [leds]
 base = "#ff2020"
 fader = ["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#0080ff"]   # top..bottom
 knob = ["#ff0000", "#00ff00", "#0000ff"]                           # bottom-left, bottom-right, top
 brightness = 100
+# Or per module, as one level or a list per LED (same order as the colours); 0 turns LEDs off.
+# A module with a brightness but no colour keeps its own colour cycling, dimmed; a module with
+# neither is left alone.
+# brightness = { base = 80, knob = [100, 0, 40], fader = 0 }
 
 # Base LED while Claude Code sessions run (hooks call `masterhubd claude-hook`, see
 # docs/CLAUDE_CODE.md). The most urgent session wins; without sessions the Base keeps [leds].

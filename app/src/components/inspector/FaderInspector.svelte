@@ -7,6 +7,7 @@
   import ControlFooter from './ControlFooter.svelte';
   import { baseConfig, ownerFor } from './control.svelte';
   import Hint from './Hint.svelte';
+  import LedBrightness from './LedBrightness.svelte';
   import LedColor from './LedColor.svelte';
   import OwnerNotice from './OwnerNotice.svelte';
   import Trigger from './Trigger.svelte';
@@ -41,6 +42,7 @@
 
 <InspectorSection title="Track light">
   <LedColor kind="fader" {index} />
+  <LedBrightness kind="fader" {index} label="Track brightness" />
 </InspectorSection>
 {#if !readonly}<ControlFooter {ctl} {label} />{/if}
 

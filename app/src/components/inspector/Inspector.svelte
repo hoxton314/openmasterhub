@@ -168,4 +168,10 @@
   .scroll > :global(*) {
     flex: none;
   }
+  /* Space under the last section at full scroll. */
+  .scroll::after {
+    content: '';
+    flex: none;
+    height: 32px;
+  }
 </style>

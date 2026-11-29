@@ -38,8 +38,8 @@
       checked={c.status?.blink_on_setup ?? true}
       onchange={(v) => flag((cfg) => (cfg.status = { ...cfg.status, blink_on_setup: v }), 'setup blink')} />
   </Row>
-  <Row label="Show volume on knob rings" help={hasCapability('knob_volume') ? undefined : 'Needs a newer service'}>
-    <Toggle title="Show volume on knob rings" checked={c.leds?.knob_volume ?? false} onchange={(v) => flag((cfg) => (cfg.leds = { ...cfg.leds, knob_volume: v }), 'knob rings')} />
+  <Row label="Show volume on knob rings" help={hasCapability('knob_volume') ? undefined : 'Not available yet; coming in a later version'}>
+    <Toggle title="Show volume on knob rings" disabled={!hasCapability('knob_volume')} checked={c.leds?.knob_volume ?? false} onchange={(v) => flag((cfg) => (cfg.leds = { ...cfg.leds, knob_volume: v }), 'knob rings')} />
   </Row>
 </section>
 

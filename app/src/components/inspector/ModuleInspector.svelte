@@ -3,7 +3,8 @@
   import { Zap } from 'lucide-svelte';
   import { invoke } from '../../lib/backend';
   import { edit, hasCapability, hub, toast } from '../../lib/hub.svelte';
-  import type { ModuleState, Orientation } from '../../lib/types';
+  import { backlightOf, withBacklight } from '../../lib/leds';
+  import type { LedModule, ModuleState, Orientation, Screen } from '../../lib/types';
   import Banner from '../ui/Banner.svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
@@ -11,6 +12,7 @@
   import Segmented from '../ui/Segmented.svelte';
   import Select from '../ui/Select.svelte';
   import Hint from './Hint.svelte';
+  import LedBrightness from './LedBrightness.svelte';
   import LedColor from './LedColor.svelte';
   import ToggleRow from './ToggleRow.svelte';
 
@@ -30,6 +32,17 @@
   const orientation = $derived(hub.config.orientation ?? 'auto');
   const tilt = $derived(hub.state.horizontal ? 'landscape' : 'portrait');
   const hasLeds = $derived(module.kind === 'base' || module.kind === 'fader' || module.kind === 'knob');
+  const perModule = $derived(hasCapability('module_brightness'));
+  // The keypad and dial each have their own backlight; the Base sets both.
+  const screen = $derived<Screen | undefined>(perModule && (module.kind === 'keypad' || module.kind === 'dial') ? module.kind : undefined);
+  const screenLevel = $derived(backlightOf(hub.config.backlight, screen ?? 'keypad'));
+  const mixedScreens = $derived(!screen && backlightOf(hub.config.backlight, 'keypad') !== backlightOf(hub.config.backlight, 'dial'));
+
+  function setScreen(v: number) {
+    edit((c) => {
+      c.backlight = screen ? withBacklight(c.backlight, screen, v) : v;
+    }, { label: 'change screen brightness', coalesce: `screen-b:${screen ?? 'all'}` });
+  }
   const hasScreen = $derived(module.kind === 'base' || module.kind === 'keypad' || module.kind === 'dial');
 
   async function identify() {
@@ -83,15 +96,13 @@
 
 {#if hasLeds}
   <InspectorSection title="Lights">
-    <Field label="LED brightness" id="led-b">
-      <input id="led-b" class="range" type="range" min="1" max="100" value={hub.config.leds?.brightness ?? 100} onchange={(e) => { const v = +e.currentTarget.value; edit((c) => ((c.leds ??= {}).brightness = v), { label: 'change LED brightness' }); }} />
-    </Field>
+    <LedBrightness kind={module.kind as LedModule} />
   </InspectorSection>
 {/if}
 {#if hasScreen}
   <InspectorSection title="Screens" divider={false}>
-    <Field label="Screen brightness" id="screen-b">
-      <input id="screen-b" class="range" type="range" min="0" max="100" value={hub.config.backlight} onchange={(e) => { const v = +e.currentTarget.value; edit((c) => (c.backlight = v), { label: 'change screen brightness' }); }} />
+    <Field label="Screen brightness" id="screen-b" help={screen ? `${screenLevel}%. This ${screen} only.` : mixedScreens ? 'Keypad and dial differ; moving the slider sets both.' : `${screenLevel}%. Keypad and dial.`}>
+      <input id="screen-b" class="range" type="range" min="0" max="100" value={screenLevel} onchange={(e) => setScreen(+e.currentTarget.value)} />
     </Field>
   </InspectorSection>
 {/if}

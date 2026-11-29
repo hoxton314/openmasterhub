@@ -16,9 +16,9 @@ pub struct Config {
     /// TTF/OTF font for labels. Defaults to `fc-match sans:bold`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<PathBuf>,
-    /// LCD backlight of keypad and dial, 0..=100.
-    #[serde(default = "default_backlight")]
-    pub backlight: u8,
+    /// LCD backlight, 0..=100: one level for keypad and dial, or `{ keypad, dial }`.
+    #[serde(default)]
+    pub backlight: Backlight,
     #[serde(default, skip_serializing_if = "Leds::is_empty")]
     pub leds: Leds,
     /// Base LED colours for tool status, such as Claude Code sessions (`masterhubd claude-hook`).
@@ -53,7 +53,7 @@ impl Default for Config {
         Self {
             app: AppSettings::default(),
             font: None,
-            backlight: default_backlight(),
+            backlight: Backlight::default(),
             leds: Leds::default(),
             status: StatusLeds::default(),
             orientation: Orientation::Auto,
@@ -336,9 +336,9 @@ pub struct Leds {
     pub fader: Option<OneOrMany<Color>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob: Option<OneOrMany<Color>>,
-    /// 1..=100
+    /// 0..=100 for every module, or per module (`{ base = 80, knob = 0 }`); 0 turns the LEDs off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brightness: Option<u8>,
+    pub brightness: Option<Brightness>,
     /// Knob rings show the volume level of their turn action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob_volume: Option<bool>,
@@ -350,6 +350,110 @@ pub struct Leds {
 impl Leds {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// LED brightness: one level for every module, or per module.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Brightness {
+    All(u8),
+    Modules(ModuleBrightness),
+}
+
+/// Per-module LED brightness: one level for the module or a list per LED (in colour order).
+/// A missing module or LED keeps its own effect untouched.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleBrightness {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<OneOrMany<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knob: Option<OneOrMany<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fader: Option<OneOrMany<u8>>,
+}
+
+impl Brightness {
+    /// The levels of one LED module (`base`, `knob` or `fader`).
+    pub fn of(&self, module: &str) -> Option<OneOrMany<u8>> {
+        match self {
+            Self::All(b) => Some(OneOrMany::One(*b)),
+            Self::Modules(m) => match module {
+                "base" => m.base.clone(),
+                "knob" => m.knob.clone(),
+                "fader" => m.fader.clone(),
+                _ => None,
+            },
+        }
+    }
+
+    /// The level of one LED of a module.
+    pub fn level(&self, module: &str, index: u8) -> Option<u8> {
+        self.of(module)?.get(index as usize)
+    }
+
+    /// `over` applied on top of `self`: a single level replaces everything, per-module levels
+    /// replace only the modules they name.
+    pub fn overlay(&self, over: &Brightness) -> Brightness {
+        match over {
+            Self::All(_) => over.clone(),
+            Self::Modules(_) => {
+                let [base, knob, fader] = ["base", "knob", "fader"].map(|k| over.of(k).or(self.of(k)));
+                Self::Modules(ModuleBrightness { base, knob, fader })
+            }
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        for (module, leds) in [("base", 1), ("knob", 3), ("fader", 5)] {
+            match self.of(module) {
+                Some(OneOrMany::Many(v)) if v.len() > leds => bail!("LED brightness: {module} has {leds} LED(s), got {} levels", v.len()),
+                Some(OneOrMany::Many(v)) if v.iter().any(|b| *b > 100) => bail!("LED brightness must be 0..=100"),
+                Some(OneOrMany::One(b)) if b > 100 => bail!("LED brightness must be 0..=100"),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// LCD backlight: one level for keypad and dial, or one each.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Backlight {
+    All(u8),
+    Modules(ScreenBacklight),
+}
+
+/// Per-screen backlight; a missing screen uses the default level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenBacklight {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keypad: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial: Option<u8>,
+}
+
+impl Default for Backlight {
+    fn default() -> Self {
+        Self::All(default_backlight())
+    }
+}
+
+impl Backlight {
+    /// The level of `keypad` or `dial`.
+    pub fn of(&self, screen: &str) -> u8 {
+        match self {
+            Self::All(b) => *b,
+            Self::Modules(m) => match screen {
+                "keypad" => m.keypad,
+                "dial" => m.dial,
+                _ => None,
+            }
+            .unwrap_or(default_backlight()),
+        }
     }
 }
 
@@ -779,7 +883,10 @@ impl Config {
             leds.base = o.base.or(leds.base);
             leds.fader = o.fader.clone().or(leds.fader);
             leds.knob = o.knob.clone().or(leds.knob);
-            leds.brightness = o.brightness.or(leds.brightness);
+            leds.brightness = match (&leds.brightness, &o.brightness) {
+                (Some(b), Some(over)) => Some(b.overlay(over)),
+                (b, over) => over.clone().or(b.clone()),
+            };
             leds.knob_volume = o.knob_volume.or(leds.knob_volume);
             leds.knob_mute_red = o.knob_mute_red.or(leds.knob_mute_red);
         }
@@ -1231,8 +1338,12 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.backlight > 100 {
+        if ["keypad", "dial"].iter().any(|s| self.backlight.of(s) > 100) {
             bail!("backlight must be 0..=100");
+        }
+        let led_sets = std::iter::once(&self.leds).chain(self.profiles.iter().filter_map(|p| p.leds.as_ref()));
+        for b in led_sets.filter_map(|l| l.brightness.as_ref()) {
+            b.check()?;
         }
         let mut names = std::collections::HashSet::new();
         for p in &self.profiles {
@@ -1693,6 +1804,62 @@ mod tests {
         assert!(bad(r#"{ volume = { level = "1", group = "nope" } }"#).is_err());
         assert!(bad(r#"{ volume = { level = "loud", app = "a" } }"#).is_err());
         assert!(bad(r#"{ volume = { level = "1", device = "a" } }"#).is_err());
+    }
+
+    #[test]
+    fn brightness_per_module() {
+        let text = "[leds]\nbrightness = { base = 80, knob = 0 }\n[[profile]]\nname = \"a\"\n[profile.leds]\nbrightness = { knob = 40 }\n[[profile]]\nname = \"b\"\n[profile.leds]\nbrightness = 30\n";
+        let cfg = Config::parse(text, Path::new("/x")).unwrap();
+        let b = cfg.leds.brightness.clone().unwrap();
+        assert_eq!([b.level("base", 0), b.level("knob", 2), b.level("fader", 0)], [Some(80), Some(0), None]);
+        let a = cfg.leds_of("a").brightness.unwrap();
+        assert_eq!([a.level("base", 0), a.level("knob", 1), a.level("fader", 0)], [Some(80), Some(40), None]);
+        assert_eq!(cfg.leds_of("b").brightness, Some(Brightness::All(30)));
+        assert_eq!(Config::parse(&cfg.to_toml().unwrap(), Path::new("/x")).unwrap(), cfg);
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains(r#""brightness":{"base":80,"knob":0}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), cfg);
+
+        let bad = |leds: &str| Config::parse(&format!("[leds]\n{leds}\n"), Path::new("/x"));
+        assert!(bad("brightness = 101").is_err());
+        assert!(bad("brightness = { fader = 120 }").is_err());
+        assert!(bad("brightness = { roller = 10 }").is_err());
+        assert!(bad("brightness = 0").is_ok());
+        assert!(bad("brightness = { knob = [100, 0, 40], fader = [1, 2, 3, 4, 5] }").is_ok());
+        assert!(bad("brightness = { knob = [1, 2, 3, 4] }").is_err());
+        assert!(bad("brightness = { fader = [10, 101] }").is_err());
+    }
+
+    #[test]
+    fn brightness_per_led() {
+        let cfg = Config::parse("[leds]\nbrightness = { knob = [100, 0, 40], fader = 50 }\n", Path::new("/x")).unwrap();
+        let b = cfg.leds.brightness.clone().unwrap();
+        assert_eq!((0..3).map(|i| b.level("knob", i)).collect::<Vec<_>>(), [Some(100), Some(0), Some(40)]);
+        assert_eq!(b.level("fader", 4), Some(50));
+        assert_eq!(b.level("base", 0), None);
+        assert_eq!(Config::parse(&cfg.to_toml().unwrap(), Path::new("/x")).unwrap(), cfg);
+        // A profile's per-module list replaces that module only.
+        let over = b.overlay(&Brightness::Modules(ModuleBrightness { fader: Some(OneOrMany::Many(vec![0, 0])), ..Default::default() }));
+        assert_eq!([over.level("knob", 1), over.level("fader", 1), over.level("fader", 2)], [Some(0), Some(0), None]);
+    }
+
+    #[test]
+    fn backlight_per_screen() {
+        let parse = |t: &str| Config::parse(t, Path::new("/x"));
+        let cfg = parse("backlight = { keypad = 70, dial = 20 }\n").unwrap();
+        assert_eq!((cfg.backlight.of("keypad"), cfg.backlight.of("dial")), (70, 20));
+        assert_eq!(parse(&cfg.to_toml().unwrap()).unwrap(), cfg);
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains(r#""backlight":{"keypad":70,"dial":20}"#), "{json}");
+        let half = parse("backlight = { dial = 10 }\n").unwrap();
+        assert_eq!((half.backlight.of("keypad"), half.backlight.of("dial")), (80, 10));
+        let plain = parse("backlight = 55\n").unwrap();
+        assert_eq!((plain.backlight.of("keypad"), plain.backlight.of("dial")), (55, 55));
+        assert!(plain.to_toml().unwrap().contains("backlight = 55"));
+        assert_eq!(parse("").unwrap().backlight, Backlight::All(80));
+        assert!(parse("backlight = 101\n").is_err());
+        assert!(parse("backlight = { dial = 300 }\n").is_err());
+        assert!(parse("backlight = { base = 3 }\n").is_err());
     }
 
     /// No `[[setup]]`, `[app]` or other new key appears when a config does not set them.
