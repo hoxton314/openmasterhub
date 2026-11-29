@@ -39,9 +39,9 @@
 
 <InspectorSection title="Ring light">
   <LedColor kind="knob" {index} />
-  <ToggleRow label="Show volume level on the ring" checked={!!hub.config.leds?.knob_volume} disabled={!ring} title={ring ? undefined : 'Needs a newer service'} onchange={(v) => setFlag('knob_volume', v)} />
-  <ToggleRow label="Turn red while muted" checked={!!hub.config.leds?.knob_mute_red} disabled={!ring} title={ring ? undefined : 'Needs a newer service'} onchange={(v) => setFlag('knob_mute_red', v)} />
-  {#if ring}<Hint>These two apply to all knob rings.</Hint>{:else}<Hint warn>Ring level and mute colour need a newer service.</Hint>{/if}
+  <ToggleRow label="Show volume level on the ring" checked={!!hub.config.leds?.knob_volume} disabled={!ring} title={ring ? undefined : 'Not available yet'} onchange={(v) => setFlag('knob_volume', v)} />
+  <ToggleRow label="Turn red while muted" checked={!!hub.config.leds?.knob_mute_red} disabled={!ring} title={ring ? undefined : 'Not available yet'} onchange={(v) => setFlag('knob_mute_red', v)} />
+  {#if ring}<Hint>These two apply to all knob rings.</Hint>{:else}<Hint>Ring level and mute colour are not available yet. They will come in a later version.</Hint>{/if}
 </InspectorSection>
 {#if !readonly}<ControlFooter {ctl} {label} />{/if}
 
