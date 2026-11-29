@@ -336,9 +336,9 @@ pub struct Leds {
     pub fader: Option<OneOrMany<Color>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob: Option<OneOrMany<Color>>,
-    /// 1..=100
+    /// 0..=100 for every module, or per module (`{ base = 80, knob = 0 }`); 0 turns the LEDs off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brightness: Option<u8>,
+    pub brightness: Option<Brightness>,
     /// Knob rings show the volume level of their turn action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob_volume: Option<bool>,
@@ -350,6 +350,57 @@ pub struct Leds {
 impl Leds {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// LED brightness: one level for every module, or one per module.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Brightness {
+    All(u8),
+    Modules(ModuleBrightness),
+}
+
+/// Per-module LED brightness; a missing module keeps its own effect untouched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleBrightness {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knob: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fader: Option<u8>,
+}
+
+impl Brightness {
+    /// The level for one LED module (`base`, `knob` or `fader`).
+    pub fn of(&self, module: &str) -> Option<u8> {
+        match self {
+            Self::All(b) => Some(*b),
+            Self::Modules(m) => match module {
+                "base" => m.base,
+                "knob" => m.knob,
+                "fader" => m.fader,
+                _ => None,
+            },
+        }
+    }
+
+    /// `over` applied on top of `self`: a single level replaces everything, per-module levels
+    /// replace only the modules they name.
+    pub fn overlay(self, over: Brightness) -> Brightness {
+        match over {
+            Self::All(_) => over,
+            Self::Modules(_) => {
+                let m = ["base", "knob", "fader"].map(|k| over.of(k).or(self.of(k)));
+                Self::Modules(ModuleBrightness { base: m[0], knob: m[1], fader: m[2] })
+            }
+        }
+    }
+
+    fn levels(&self) -> impl Iterator<Item = u8> + '_ {
+        ["base", "knob", "fader"].into_iter().filter_map(|k| self.of(k))
     }
 }
 
@@ -779,7 +830,10 @@ impl Config {
             leds.base = o.base.or(leds.base);
             leds.fader = o.fader.clone().or(leds.fader);
             leds.knob = o.knob.clone().or(leds.knob);
-            leds.brightness = o.brightness.or(leds.brightness);
+            leds.brightness = match (leds.brightness, o.brightness) {
+                (Some(b), Some(over)) => Some(b.overlay(over)),
+                (b, over) => over.or(b),
+            };
             leds.knob_volume = o.knob_volume.or(leds.knob_volume);
             leds.knob_mute_red = o.knob_mute_red.or(leds.knob_mute_red);
         }
@@ -1233,6 +1287,10 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         if self.backlight > 100 {
             bail!("backlight must be 0..=100");
+        }
+        let led_sets = std::iter::once(&self.leds).chain(self.profiles.iter().filter_map(|p| p.leds.as_ref()));
+        if led_sets.filter_map(|l| l.brightness.as_ref()).flat_map(|b| b.levels().collect::<Vec<_>>()).any(|b| b > 100) {
+            bail!("LED brightness must be 0..=100");
         }
         let mut names = std::collections::HashSet::new();
         for p in &self.profiles {
@@ -1693,6 +1751,27 @@ mod tests {
         assert!(bad(r#"{ volume = { level = "1", group = "nope" } }"#).is_err());
         assert!(bad(r#"{ volume = { level = "loud", app = "a" } }"#).is_err());
         assert!(bad(r#"{ volume = { level = "1", device = "a" } }"#).is_err());
+    }
+
+    #[test]
+    fn brightness_per_module() {
+        let text = "[leds]\nbrightness = { base = 80, knob = 0 }\n[[profile]]\nname = \"a\"\n[profile.leds]\nbrightness = { knob = 40 }\n[[profile]]\nname = \"b\"\n[profile.leds]\nbrightness = 30\n";
+        let cfg = Config::parse(text, Path::new("/x")).unwrap();
+        let b = cfg.leds.brightness.unwrap();
+        assert_eq!([b.of("base"), b.of("knob"), b.of("fader")], [Some(80), Some(0), None]);
+        let a = cfg.leds_of("a").brightness.unwrap();
+        assert_eq!([a.of("base"), a.of("knob"), a.of("fader")], [Some(80), Some(40), None]);
+        assert_eq!(cfg.leds_of("b").brightness, Some(Brightness::All(30)));
+        assert_eq!(Config::parse(&cfg.to_toml().unwrap(), Path::new("/x")).unwrap(), cfg);
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains(r#""brightness":{"base":80,"knob":0}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), cfg);
+
+        let bad = |leds: &str| Config::parse(&format!("[leds]\n{leds}\n"), Path::new("/x"));
+        assert!(bad("brightness = 101").is_err());
+        assert!(bad("brightness = { fader = 120 }").is_err());
+        assert!(bad("brightness = { roller = 10 }").is_err());
+        assert!(bad("brightness = 0").is_ok());
     }
 
     /// No `[[setup]]`, `[app]` or other new key appears when a config does not set them.

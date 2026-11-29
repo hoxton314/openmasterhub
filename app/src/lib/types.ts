@@ -116,11 +116,15 @@ export interface RollerConfig {
   toward?: Action;
 }
 
+export type LedModule = 'base' | 'fader' | 'knob';
+export type LedBrightness = Partial<Record<LedModule, number>>;
+
 export interface Leds {
   base?: Color;
   fader?: Color | Color[];
   knob?: Color | Color[];
-  brightness?: number;
+  /** 0..100 for every module, or per module (capability `module_brightness`); 0 = off. */
+  brightness?: number | LedBrightness;
   /** Knob rings show the volume level of their turn action (capability `knob_volume`). */
   knob_volume?: boolean;
   knob_mute_red?: boolean;
@@ -303,7 +307,8 @@ export type Capability =
   | 'system_info'
   | 'preview_profile'
   | 'release_claim'
-  | 'claim_details';
+  | 'claim_details'
+  | 'module_brightness';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

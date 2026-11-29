@@ -186,7 +186,7 @@ pub fn mode_title(m: SetupMode) -> &'static str {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use masterhub_core::config::{ControlRef, PageView, Side, Source};
+    use masterhub_core::config::{Brightness, ControlRef, PageView, Side, Source};
 
     /// The IA-Precedence scenarios, as `app/src/lib/model/fixtures.ts`.
     pub(crate) const FIXTURE: &str = r##"
@@ -505,11 +505,11 @@ apps = ["*ghostty"]
     fn leds_inherit_per_field() {
         let mut c = fixture();
         use masterhub_core::config::{Color, Leds};
-        c.leds.brightness = Some(50);
+        c.leds.brightness = Some(Brightness::All(50));
         c.profiles[0].leds = Some(Leds { base: Color::parse("#ff0000"), ..Default::default() });
-        c.profiles[1].leds = Some(Leds { brightness: Some(20), ..Default::default() });
+        c.profiles[1].leds = Some(Leds { brightness: Some(Brightness::All(20)), ..Default::default() });
         let l = c.leds_of("Cyberpunk 2077");
-        assert_eq!((l.base, l.brightness), (Color::parse("#ff0000"), Some(20)));
-        assert_eq!(c.leds_of("Scenes").brightness, Some(50));
+        assert_eq!((l.base, l.brightness), (Color::parse("#ff0000"), Some(Brightness::All(20))));
+        assert_eq!(c.leds_of("Scenes").brightness, Some(Brightness::All(50)));
     }
 }

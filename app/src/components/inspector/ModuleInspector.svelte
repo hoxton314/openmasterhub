@@ -3,7 +3,8 @@
   import { Zap } from 'lucide-svelte';
   import { invoke } from '../../lib/backend';
   import { edit, hasCapability, hub, toast } from '../../lib/hub.svelte';
-  import type { ModuleState, Orientation } from '../../lib/types';
+  import { brightnessOf, withBrightness } from '../../lib/leds';
+  import type { LedModule, ModuleState, Orientation } from '../../lib/types';
   import Banner from '../ui/Banner.svelte';
   import Button from '../ui/Button.svelte';
   import Field from '../ui/Field.svelte';
@@ -30,6 +31,17 @@
   const orientation = $derived(hub.config.orientation ?? 'auto');
   const tilt = $derived(hub.state.horizontal ? 'landscape' : 'portrait');
   const hasLeds = $derived(module.kind === 'base' || module.kind === 'fader' || module.kind === 'knob');
+  const perModule = $derived(hasCapability('module_brightness'));
+  const ledLevel = $derived(perModule ? brightnessOf(hub.config.leds?.brightness, module.kind as LedModule) : brightnessOf(hub.config.leds?.brightness, 'base'));
+  const ledShown = $derived(ledLevel ?? 100);
+
+  function setLedLevel(v: number) {
+    const kind = module.kind as LedModule;
+    edit((c) => {
+      const leds = (c.leds ??= {});
+      leds.brightness = perModule ? withBrightness(leds.brightness, kind, v) : Math.max(1, v);
+    }, { label: `change ${kind} LED brightness`, coalesce: `led-b:${kind}` });
+  }
   const hasScreen = $derived(module.kind === 'base' || module.kind === 'keypad' || module.kind === 'dial');
 
   async function identify() {
@@ -83,9 +95,12 @@
 
 {#if hasLeds}
   <InspectorSection title="Lights">
-    <Field label="LED brightness" id="led-b">
-      <input id="led-b" class="range" type="range" min="1" max="100" value={hub.config.leds?.brightness ?? 100} onchange={(e) => { const v = +e.currentTarget.value; edit((c) => ((c.leds ??= {}).brightness = v), { label: 'change LED brightness' }); }} />
+    <Field label="LED brightness" id="led-b" help={perModule ? (ledShown === 0 ? 'Off. This module only.' : `${ledShown}%. This module only; 0 turns its lights off.`) : 'Same for every module. Update the service to set it per module.'}>
+      <input id="led-b" class="range" type="range" min={perModule ? 0 : 1} max="100" value={ledShown} onchange={(e) => setLedLevel(+e.currentTarget.value)} />
     </Field>
+    {#if perModule}
+      <ToggleRow label="Lights off" checked={ledLevel === 0} onchange={(off) => setLedLevel(off ? 0 : 100)} />
+    {/if}
   </InspectorSection>
 {/if}
 {#if hasScreen}
