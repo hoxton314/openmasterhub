@@ -172,6 +172,14 @@
             },
             "dangerSoft": {
               "$ref": "#/$defs/color"
+            },
+            "onCanvas": {
+              "$ref": "#/$defs/color",
+              "description": "Text over the canvas; defaults to text1."
+            },
+            "claimOnCanvas": {
+              "$ref": "#/$defs/color",
+              "description": "The claim colour for text over the canvas; defaults to claim."
             }
           },
           "description": "Semantic colours. *Soft colours default to the base colour at 12% alpha."
