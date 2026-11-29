@@ -216,7 +216,9 @@ actions and widgets talk to PipeWire (`pipewire-pulse`) or PulseAudio directly, 
 use NVML (NVIDIA) or sysfs (AMD).
 
 **Tray and shortcuts.** The app lives in the tray (on Linux this needs `libayatana-appindicator`;
-without it the window just quits on close). Global shortcuts work on X11 and Windows; on Wayland
+without it the window just quits on close). Settings › Service chooses what starts at login: the
+service, the app in the tray (`openmasterhub --hidden`, through the Run key on Windows or an XDG
+autostart entry on Linux) and the game-mode service. Global shortcuts work on X11 and Windows; on Wayland
 bind `masterhubd ctl setup NAME|next|prev`, `masterhubd ctl profile NAME|next|prev` and
 `masterhubd ctl pin` in your compositor. The switch toast is off by default
 (`[app.feedback] toast = true`, or Settings › Feedback); on Wayland it needs `gtk-layer-shell` and

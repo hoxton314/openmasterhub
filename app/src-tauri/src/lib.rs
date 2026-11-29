@@ -335,7 +335,11 @@ pub fn run() {
     });
     tauri::Builder::default()
         // First: a second launch (the app lives in the tray) shows the running window instead.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == system::HIDDEN_ARG) {
+                tray::show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             client,
@@ -363,6 +367,14 @@ pub fn run() {
         .setup(move |app| {
             shortcuts::init(app.handle());
             tray::create(app.handle());
+            // The window starts hidden (tauri.conf.json); started with the session it stays in
+            // the tray, unless there is no tray to bring it back from.
+            let hidden = std::env::args().any(|a| a == system::HIDDEN_ARG);
+            if (!hidden || !app.state::<AppState>().tray_ready.load(std::sync::atomic::Ordering::Relaxed))
+                && let Some(window) = app.get_webview_window("main")
+            {
+                let _ = window.show();
+            }
             overlay::create(app.handle());
             forward_events(app.handle().clone(), rx);
             // Windows/macOS: the service is bundled with the app; start it if it isn't running
@@ -399,8 +411,8 @@ pub fn run() {
             system::service_status,
             system::service_log,
             system::service_log_dir,
-            system::service_autostart,
-            system::set_service_autostart,
+            system::autostart,
+            system::set_autostart,
             system::system_checks,
             system::system_info,
             system::mcp_program,

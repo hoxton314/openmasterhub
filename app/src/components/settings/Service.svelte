@@ -1,4 +1,4 @@
-<!-- Settings › Service: autostart, log location, restart. -->
+<!-- Settings › Service: status and restart, what starts with the session (service, app in the tray, game modes), the log. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { RotateCw } from 'lucide-svelte';
@@ -12,20 +12,33 @@
   import Page from './Page.svelte';
   import Row from './Row.svelte';
 
-  let autostart = $state(true);
+  type Item = 'service' | 'games' | 'app';
+  const ITEMS: { item: Item; label: string; help: string }[] = [
+    { item: 'service', label: 'Start the service with my session', help: 'Starts masterhubd when you log in, so the hub is ready' },
+    { item: 'app', label: 'Start the app in the tray', help: 'Opens the app at login with only its tray icon, for setups and shortcuts' },
+    { item: 'games', label: 'Start game modes with my session', help: 'Starts masterhub-games when you log in; it waits until a game mode is on' },
+  ];
+
+  // Shown as on (and disabled) until the real value arrives.
+  let autostart = $state<Record<Item, boolean>>({ service: true, games: true, app: true });
+  let loaded = $state(false);
   let logDir = $state('');
   let lines = $state<string[]>([]);
 
   async function refresh() {
-    autostart = (await run<boolean>('service_autostart')) ?? autostart;
+    const values = await Promise.all(ITEMS.map(({ item }) => run<boolean>('autostart', { item })));
+    ITEMS.forEach(({ item }, i) => (autostart[item] = values[i] ?? false));
+    loaded = true;
     logDir = (await run<string>('service_log_dir')) ?? '';
     lines = (await run<string[]>('service_log', { lines: 40 })) ?? [];
   }
   onMount(refresh);
 
-  async function setAutostart(on: boolean) {
-    autostart = on;
-    await run('set_service_autostart', { on }, 'Could not change autostart');
+  async function setAutostart(item: Item, on: boolean) {
+    autostart[item] = on;
+    await run('set_autostart', { item, on }, 'Could not change autostart');
+    // Show what actually happened (a failed change snaps back).
+    autostart[item] = (await run<boolean>('autostart', { item })) ?? autostart[item];
   }
   async function restart() {
     await run('restart_service', undefined, 'Could not restart the service');
@@ -41,9 +54,14 @@
       <StatusDot status={hub.online ? 'success' : 'danger'} />
       <Button icon={RotateCw} onclick={restart}>Restart service</Button>
     </Row>
-    <Row label="Start with my session" help="Starts the service when you log in, so the hub is ready">
-      <Toggle title="Start with my session" checked={autostart} onchange={setAutostart} />
-    </Row>
+  </section>
+  <section>
+    <SectionLabel as="h3">Start with my session</SectionLabel>
+    {#each ITEMS as { item, label, help } (item)}
+      <Row {label} {help}>
+        <Toggle title={label} checked={autostart[item]} disabled={!loaded} onchange={(on) => setAutostart(item, on)} />
+      </Row>
+    {/each}
   </section>
   <section>
     <SectionLabel as="h3">Log</SectionLabel>
