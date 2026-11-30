@@ -34,6 +34,7 @@ export { default as SectionLabel } from './SectionLabel.svelte';
 export { default as Segmented } from './Segmented.svelte';
 export { default as Select } from './Select.svelte';
 export { default as ShortcutField } from './ShortcutField.svelte';
+export { default as Slider } from './Slider.svelte';
 export { default as SidebarRow } from './SidebarRow.svelte';
 export { default as StatusDot } from './StatusDot.svelte';
 export { default as Tabs } from './Tabs.svelte';

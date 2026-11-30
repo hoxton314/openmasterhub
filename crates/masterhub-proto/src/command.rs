@@ -85,6 +85,12 @@ pub enum LedMode {
     Rainbow = 9,
 }
 
+impl LedMode {
+    /// The effect the modules run after power-on: a smooth colour cycle (verified on the Knob
+    /// and Base). `Cycling` steps between colours instead.
+    pub const POWER_ON: LedMode = LedMode::Rainbow;
+}
+
 /// Which LED of a module to address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LedTarget {

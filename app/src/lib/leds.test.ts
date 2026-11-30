@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { backlightOf, brightnessOf, withBacklight, withBrightness } from './leds';
+import { backlightOf, brightnessOf, brightnessOwner, withBacklight, withBrightness } from './leds';
+import type { Config } from './types';
 
 describe('LED brightness', () => {
   it('reads a single level for every module', () => {
@@ -24,6 +25,28 @@ describe('LED brightness', () => {
     expect(withBrightness(60, 'knob', 0, 1)).toEqual({ base: 60, knob: [60, 0, 60], fader: 60 });
     expect(withBrightness(undefined, 'fader', 20, 4)).toEqual({ fader: [100, 100, 100, 100, 20] });
     expect(withBrightness({ knob: [100, 0, 100] }, 'knob', 100, 1)).toEqual({ knob: 100 });
+  });
+});
+
+describe('brightness owner', () => {
+  const c: Config = {
+    leds: { brightness: { knob: 50 } },
+    profile: [
+      { name: 'Default', leds: { base: '#ff0000', brightness: 1 } },
+      { name: 'Game', base: 'Default' },
+      { name: 'Music', leds: { brightness: { fader: 20 } } },
+      { name: 'Loop', base: 'Loop' },
+    ],
+  } as Config;
+  it('finds the profile or base that overrides a module', () => {
+    expect(brightnessOwner(c, 'Default', 'knob')).toBe('Default');
+    expect(brightnessOwner(c, 'Game', 'knob')).toBe('Default');
+    expect(brightnessOwner(c, 'Music', 'fader')).toBe('Music');
+  });
+  it('falls back to the global LEDs', () => {
+    expect(brightnessOwner(c, 'Music', 'knob')).toBeUndefined();
+    expect(brightnessOwner(c, 'Loop', 'knob')).toBeUndefined();
+    expect(brightnessOwner(c, undefined, 'knob')).toBeUndefined();
   });
 });
 

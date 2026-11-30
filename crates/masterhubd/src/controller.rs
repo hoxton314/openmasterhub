@@ -1347,12 +1347,12 @@ impl Controller {
                     reports.extend(led_color(kind, t, c.0));
                     reports.extend(led_brightness(kind, t, b.unwrap_or(100)));
                 }
-                // No colour: dim the module's own colour cycling (also brings it back from off).
-                (None, Some(b)) => {
-                    reports.extend(led_mode(kind, t, LedMode::Cycling));
-                    reports.extend(led_brightness(kind, t, b));
+                // No colour: the power-on colour cycle, dimmed (also brings it back from off or
+                // from a colour another profile set).
+                (None, b) => {
+                    reports.extend(led_mode(kind, t, LedMode::POWER_ON));
+                    reports.extend(led_brightness(kind, t, b.unwrap_or(100)));
                 }
-                (None, None) => {}
             }
         }
         if reports.is_empty() {
@@ -1403,9 +1403,11 @@ impl Controller {
         let leds = self.effective_leds();
         let plain = leds.base.is_none() && leds.brightness.as_ref().and_then(|b| b.level("base", 0)).is_none();
         if self.shown_status.is_none() && plain && self.claimed_led(LedZone::Base).is_none() {
-            // No Base colour or brightness configured: back to the firmware's colour cycling.
+            // No Base colour or brightness configured: back to the power-on colour cycle.
             if let Some(m) = self.modules.get(&serial) {
-                let reports = led_mode(ModuleKind::Base, LedTarget::Index(0), LedMode::Cycling).into_iter().collect();
+                let t = LedTarget::Index(0);
+                let mut reports: Vec<Vec<u8>> = led_mode(ModuleKind::Base, t, LedMode::POWER_ON).into_iter().collect();
+                reports.extend(led_brightness(ModuleKind::Base, t, 100));
                 let _ = m.tx.send(DeviceCmd::Output(reports));
             }
         } else {

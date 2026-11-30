@@ -47,7 +47,8 @@
     const name = profile?.name;
     edit((c) => {
       const p = c.profile?.find((x) => x.name === name);
-      if (p) p.leds = on ? JSON.parse(JSON.stringify(c.leds ?? {})) : undefined;
+      // Colours only: a copied brightness would freeze the global one for this profile.
+      if (p) p.leds = on ? JSON.parse(JSON.stringify({ ...c.leds, brightness: undefined })) : undefined;
     }, { label: on ? 'override LEDs' : 'use global LEDs' });
   }
 </script>
