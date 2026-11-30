@@ -13,6 +13,7 @@
   import { hardwareIssue, vendorApp, type VendorApp } from '../status/hardware';
   import HardwareState from '../status/HardwareState.svelte';
   import Layout from '../shell/Layout.svelte';
+  import Segmented from '../ui/Segmented.svelte';
   import HubCanvas from './HubCanvas.svelte';
   import NotLiveBanner, { showing } from './NotLiveBanner.svelte';
   import Sidebar from './Sidebar.svelte';
@@ -33,6 +34,14 @@
   });
   onDestroy(() => clearInterval(timer));
   const trouble = $derived(hardwareIssue(vendor));
+
+  // The 3D view loads three.js and the models only when it is first opened.
+  const load3d = () => import('./HubCanvas3D.svelte');
+  function fail3d(err: unknown) {
+    console.warn('3D view unavailable', err);
+    ui.setCanvasView('2d');
+    ui.toast({ text: 'The 3D view needs WebGL, which is not available here. Showing the hub in 2D.', kind: 'warning' });
+  }
 </script>
 
 {#if trouble && !sub}
@@ -54,7 +63,16 @@
     {#snippet main()}
       <div class="stage">
         {#if banner}<div class="banner"><NotLiveBanner /></div>{/if}
-        <HubCanvas />
+        <div class="canvas">
+          {#if ui.canvasView === '3d'}
+            {#await load3d() then { default: HubCanvas3D }}<HubCanvas3D onfail={fail3d} />{:catch err}{fail3d(err)}{/await}
+          {:else}
+            <HubCanvas />
+          {/if}
+          <div class="view-switch">
+            <Segmented label="Canvas view" options={[{ value: '2d', label: '2D' }, { value: '3d', label: '3D' }]} value={ui.canvasView} onchange={(v) => ui.setCanvasView(v)} />
+          </div>
+        </div>
         <StatusLine />
       </div>
     {/snippet}
@@ -72,6 +90,18 @@
     background-image: radial-gradient(var(--color-canvas-dot) 1px, transparent 1px);
     background-size: 20px 20px;
     background-position: center;
+  }
+  .canvas {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .view-switch {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 6;
   }
   .banner {
     padding: 12px 16px 0;
