@@ -1,4 +1,4 @@
-import type { Backlight, LedBrightness, LedModule, Leds, Screen } from './types';
+import type { Backlight, Config, LedBrightness, LedModule, Leds, Screen } from './types';
 
 /** LEDs per module. */
 export const LED_COUNT: Record<LedModule, number> = { base: 1, knob: 3, fader: 5 };
@@ -31,6 +31,24 @@ export function withBrightness(b: Leds['brightness'], module: LedModule, level: 
   list[index] = level;
   per[module] = list.every((x) => x === list[0]) ? list[0] : list;
   return per;
+}
+
+/**
+ * The profile whose LED override sets `module`'s brightness for `profile`: the profile itself or
+ * the nearest of its bases (like the service), undefined when the global `[leds]` does. A single
+ * level in an override sets every module.
+ */
+export function brightnessOwner(c: Config, profile: string | undefined, module: LedModule): string | undefined {
+  const seen = new Set<string>();
+  for (let name = profile; name !== undefined && !seen.has(name); ) {
+    seen.add(name);
+    const p = c.profile?.find((x) => x.name === name);
+    if (!p) return undefined;
+    const b = p.leds?.brightness;
+    if (typeof b === 'number' || (b && b[module] !== undefined)) return name;
+    name = p.base;
+  }
+  return undefined;
 }
 
 /** The backlight of one screen. */

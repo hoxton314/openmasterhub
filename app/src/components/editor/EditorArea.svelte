@@ -36,11 +36,16 @@
   const trouble = $derived(hardwareIssue(vendor));
 
   // The 3D view loads three.js and the models only when it is first opened.
-  const load3d = () => import('./HubCanvas3D.svelte');
-  function fail3d(err: unknown) {
+  // A failed load falls back here, not in the template's {:catch}: state can't change there.
+  const load3d = () =>
+    import('./HubCanvas3D.svelte').catch((err) => {
+      fail3d(err, 'The 3D view could not load. Showing the hub in 2D.');
+      throw err;
+    });
+  function fail3d(err: unknown, text = 'The 3D view needs WebGL, which is not available here. Showing the hub in 2D.') {
     console.warn('3D view unavailable', err);
     ui.setCanvasView('2d');
-    ui.toast({ text: 'The 3D view needs WebGL, which is not available here. Showing the hub in 2D.', kind: 'warning' });
+    ui.toast({ text, kind: 'warning' });
   }
 </script>
 
@@ -65,7 +70,7 @@
         {#if banner}<div class="banner"><NotLiveBanner /></div>{/if}
         <div class="canvas">
           {#if ui.canvasView === '3d'}
-            {#await load3d() then { default: HubCanvas3D }}<HubCanvas3D onfail={fail3d} />{:catch err}{fail3d(err)}{/await}
+            {#await load3d() then { default: HubCanvas3D }}<HubCanvas3D onfail={(err) => fail3d(err)} />{:catch}{/await}
           {:else}
             <HubCanvas />
           {/if}

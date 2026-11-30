@@ -11,6 +11,7 @@
   import InspectorSection from '../ui/InspectorSection.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import Select from '../ui/Select.svelte';
+  import Slider from '../ui/Slider.svelte';
   import Hint from './Hint.svelte';
   import LedBrightness from './LedBrightness.svelte';
   import LedColor from './LedColor.svelte';
@@ -102,7 +103,7 @@
 {#if hasScreen}
   <InspectorSection title="Screens" divider={false}>
     <Field label="Screen brightness" id="screen-b" help={screen ? `${screenLevel}%. This ${screen} only.` : mixedScreens ? 'Keypad and dial differ; moving the slider sets both.' : `${screenLevel}%. Keypad and dial.`}>
-      <input id="screen-b" class="range" type="range" min="0" max="100" value={screenLevel} onchange={(e) => setScreen(+e.currentTarget.value)} />
+      <Slider id="screen-b" value={screenLevel} onchange={setScreen} />
     </Field>
   </InspectorSection>
 {/if}
@@ -131,9 +132,5 @@
   }
   .row {
     display: flex;
-  }
-  .range {
-    width: 100%;
-    accent-color: var(--color-accent-fill);
   }
 </style>

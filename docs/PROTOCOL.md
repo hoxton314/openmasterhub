@@ -120,7 +120,7 @@ Feature `0x31` returns `31 14 00…` and feature `0x36` returns `36 10 <5 bytes>
 - `02 2E group idx brightness`: brightness, 1..100.
 - Fader LEDs sit along each fader track: group 1, idx 0 (top) to 4 (bottom), and `0xFF` addresses all of them.
 - The Base has a single LED zone: group 0, idx 0.
-- LEDs that haven't been set keep running their default colour-cycle effect.
+- LEDs that haven't been set keep running their default colour-cycle effect. That power-on effect is mode 9 (a smooth rainbow; verified on the Knob and Base). Mode 5 also cycles, but steps between colours every few seconds. Brightness alone (`02 2E`) dims the power-on effect without changing it.
 - In software mode, a colour change alone takes effect immediately.
 
 **Important: SET commands on display modules are applied only after GET feature `0x03`.** A SET feature `03 <cmd> …` on the M4315 or M131E is acknowledged on the bus but **does nothing** until the host reads feature report `0x03` back (it returns `03 00 …`). The vendor hidapi wrapper does this implicitly. `tools/mhprobe.py set_feature()` now always reads back.
