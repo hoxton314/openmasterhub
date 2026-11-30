@@ -60,6 +60,15 @@ export interface NewProfileRequest {
 }
 
 let nextToast = 1;
+
+const VIEW_KEY = 'omh.canvasView';
+function storedView(): '2d' | '3d' {
+  try {
+    return localStorage.getItem(VIEW_KEY) === '3d' ? '3d' : '2d';
+  } catch {
+    return '2d';
+  }
+}
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
 export const ui = $state({
@@ -79,6 +88,17 @@ export const ui = $state({
   newProfile: null as NewProfileRequest | null,
   dialog: null as DialogSpec | null,
   toasts: [] as Toast[],
+  /** The editor canvas draws the hub flat or in 3D (remembered per machine). */
+  canvasView: storedView(),
+
+  setCanvasView(v: '2d' | '3d') {
+    ui.canvasView = v;
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* private window: not remembered */
+    }
+  },
 
   /** Open an area (and optionally a sub-view in it). */
   go(area: Area, route?: Route | null) {

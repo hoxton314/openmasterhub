@@ -7,119 +7,31 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte';
-  import { currentPage, currentProfile, displayKey, editor, flashKey, hub, isEditingLive, ledColor } from '../../lib/hub.svelte';
-  import {
-    DIAL_PX, FOOTPRINT, KNOB_PX, ROLLER_PX, U, boundsPx, cssMatrix, faderBox, keyBox, layoutModules, type Box,
-  } from '../../lib/geometry';
-  import { controlIn, ownerOf, profileByName, type ControlRef, type Owner } from '../../lib/model';
-  import { previewOf } from '../../lib/previews.svelte';
+  import { hub, ledColor } from '../../lib/hub.svelte';
+  import { FOOTPRINT, U, cssMatrix } from '../../lib/geometry';
+  import { ctlLabel, hubScene, type Ctl } from '../../lib/hubScene.svelte';
   import { ui } from '../../lib/ui.svelte';
-  import { TARGET_DIAL, type Action, type ClaimInfo, type Face, type ModuleKind, type ModuleState, type Selection } from '../../lib/types';
+  import type { Selection } from '../../lib/types';
   import CanvasMarker, { type MarkerKind } from '../ui/CanvasMarker.svelte';
   import ClaimOutline from '../ui/ClaimOutline.svelte';
-  import { ctlId, neighbour, sameSel, shortAction, type Dir, type Spot } from './controls';
+  import { neighbour, sameSel, type Dir, type Spot } from './controls';
 
   const PAD = 44;
   const MAX_SCALE = 1.2;
 
-  type Cfg = Face & { cw?: Action; ccw?: Action; press?: Action; away?: Action; toward?: Action; change?: Action };
-
-  interface Ctl {
-    id: string;
-    ref: ControlRef;
-    serial: string;
-    kind: ModuleKind;
-    /** Natural px box in its module. */
-    box: Box;
-    /** World px bounds. */
-    bounds: Box;
-    flash: string;
-    /** Rotation of the module on screen, degrees: previews are drawn upright, the hub's own pictures are pre-rotated. */
-    rot: number;
-  }
-
-  const live = $derived(isEditingLive());
-  const profile = $derived(currentProfile());
-  const pageName = $derived(currentPage()?.name);
-  const ctx = $derived({ profile: profile?.name ?? '', page: pageName, setup: editor.setup || undefined, claims: live ? hub.claims : [] });
-
-  // ─── layout: where every module sits ───
-  const layout = $derived(layoutModules(hub.modules, hub.state.rotation ?? 90, PAD));
-
-  const controls = $derived.by(() => {
-    const out: Ctl[] = [];
-    for (const { m, matrix } of layout.placed) {
-      const add = (ref: ControlRef, box: Box, flashControl: string, flashIndex: number) =>
-        out.push({ id: ctlId(ref), ref, serial: m.serial, kind: m.kind, box, bounds: boundsPx(matrix, box), flash: flashKey(m.serial, flashControl, flashIndex), rot: Math.round((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI) });
-      if (m.kind === 'keypad') for (let i = 0; i < 15; i++) add({ kind: 'key', index: i }, keyBox(i), 'key', i);
-      else if (m.kind === 'dial') add({ kind: 'dial' }, [DIAL_PX.cx - DIAL_PX.ring, DIAL_PX.cy - DIAL_PX.ring, DIAL_PX.ring * 2, DIAL_PX.ring * 2], 'dial', 0);
-      else if (m.kind === 'knob') KNOB_PX.centers.forEach(([cx, cy], i) => add({ kind: 'knob', index: i }, [cx - KNOB_PX.r, cy - KNOB_PX.r, KNOB_PX.r * 2, KNOB_PX.r * 2], 'knob', i));
-      else if (m.kind === 'roller') (['left', 'right'] as const).forEach((side, i) => add({ kind: 'roller', side }, ROLLER_PX[side], 'roller', i));
-      else if (m.kind === 'fader') for (let i = 0; i < 5; i++) add({ kind: 'fader', index: i }, faderBox(i), 'fader', i);
-    }
-    return out;
-  });
-  const byModule = $derived.by(() => {
-    const map = new Map<string, Ctl[]>();
-    for (const c of controls) map.set(c.serial, [...(map.get(c.serial) ?? []), c]);
-    return map;
-  });
-
-  // ─── what each control shows and who owns it ───
-  function resolve(ref: ControlRef): { owner: Owner; cfg: Cfg | undefined } {
-    const c = hub.config;
-    const owner = ownerOf(c, ctx, ref, live ? hub.state.reason : undefined);
-    const self = profileByName(c, ctx.profile);
-    let cfg: unknown;
-    if (owner.kind === 'pinned') cfg = owner.pinned;
-    else if (owner.kind === 'profile') cfg = self && controlIn(self, ref, pageName);
-    else if (owner.kind === 'base') {
-      const base = profileByName(c, owner.profile);
-      cfg = base && controlIn(base, ref, pageName, self);
-    }
-    return { owner, cfg: cfg as Cfg | undefined };
-  }
-  const info = $derived(new Map(controls.map((c) => [c.id, resolve(c.ref)])));
-
-  /** The picture of a key or the dial: the hub's own while live, a preview otherwise. */
-  function picture(c: Ctl): string | undefined {
-    if (live) return hub.displays[displayKey(c.serial, c.ref.kind === 'dial' ? TARGET_DIAL : c.ref.kind === 'key' ? c.ref.index : -1)];
-    return previewOf(info.get(c.id)?.cfg);
-  }
-
-  const owns = (cl: ClaimInfo, kind: ModuleKind) => {
-    const o = cl.owns ?? {};
-    switch (kind) {
-      case 'keypad': return (o.keys?.length ?? 0) >= 15;
-      case 'dial': return !!o.dial;
-      case 'knob': return (o.knobs?.length ?? 0) >= 3;
-      case 'roller': return (o.rollers?.length ?? 0) >= 2;
-      case 'fader': return (o.faders?.length ?? 0) >= 5;
-      default: return false;
-    }
-  };
-  /** Modules a claim holds as a whole: dashed outline and tag. */
-  const claimed = $derived(
-    new Map(
-      layout.placed.flatMap(({ m }) => {
-        const cl = ctx.claims.find((x) => x.active && owns(x, m.kind));
-        return cl ? [[m.serial, cl] as const] : [];
-      }),
-    ),
-  );
+  const scene = hubScene(PAD);
+  const live = $derived(scene.live);
+  const layout = $derived(scene.layout);
+  const controls = $derived(scene.controls);
+  const byModule = $derived(scene.byModule);
+  const claimed = $derived(scene.claimed);
+  const picture = (c: Ctl) => scene.picture(c);
 
   const markers = $derived.by(() => {
     const out: { id: string; kind: MarkerKind; x: number; y: number; title?: string }[] = [];
     for (const c of controls) {
-      const o = info.get(c.id)?.owner;
-      let kind: MarkerKind | undefined;
-      let title: string | undefined;
-      if (o?.kind === 'claim') {
-        if (claimed.has(c.serial)) continue;
-        [kind, title] = ['integration', `${o.claim.name} owns this control`];
-      } else if (o?.kind === 'pinned') [kind, title] = ['pinned', 'Pinned everywhere (Global)'];
-      else if (o?.kind === 'base') [kind, title] = ['inherited', `Inherited from ${o.profile} (base profile)`];
-      if (kind) out.push({ id: c.id, kind, title, x: c.bounds[0] + c.bounds[2], y: c.bounds[1] });
+      const mk = scene.marker(c);
+      if (mk) out.push({ id: c.id, ...mk, x: c.bounds[0] + c.bounds[2], y: c.bounds[1] });
     }
     return out;
   });
@@ -180,17 +92,10 @@
     }
   });
 
-  const knobCaption = (id: string) => {
-    const cfg = info.get(id)?.cfg;
-    return shortAction(cfg?.cw ?? cfg?.press ?? cfg?.ccw);
-  };
-  const rollerCaption = (id: string) => {
-    const cfg = info.get(id)?.cfg;
-    return shortAction(cfg?.away ?? cfg?.toward);
-  };
-  const cfgLabel = (id: string) => info.get(id)?.cfg?.label;
-  const names: Record<string, string> = { key: 'Key', dial: 'Dial', knob: 'Knob', roller: 'Roller', fader: 'Fader' };
-  const label = (c: Ctl) => (c.ref.kind === 'roller' ? `${c.ref.side === 'left' ? 'Left' : 'Right'} roller` : 'index' in c.ref ? `${names[c.ref.kind]} ${c.ref.index + 1}` : names[c.ref.kind]);
+  const knobCaption = (id: string) => scene.knobCaption(id);
+  const rollerCaption = (id: string) => scene.rollerCaption(id);
+  const cfgLabel = (id: string) => scene.cfgLabel(id);
+  const label = (c: Ctl) => ctlLabel(c.ref);
 </script>
 
 <div class="fit" bind:clientWidth={cw} bind:clientHeight={ch} role="presentation" onclick={() => (hub.selection = { kind: 'none' })}>
