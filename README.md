@@ -26,7 +26,8 @@
 - **Every shipping module works:** Base, 15-key IPS keypad, 5 faders, 3 knobs, 2 rollers and the
   dial with its 240×240 screen, all verified on hardware.
 - **What you see is your hub.** The editor draws your modules where they sit on your desk, turned
-  the way you placed them, with what every screen shows right now. Click anything to change it.
+  the way you placed them, with what every screen shows right now, flat or as a 3D model you can
+  turn. Click anything to change it.
 - **Setups for every mood.** Let the hub follow the app in front, step through scenes by hand
   while you stream, or mix both and pin a profile for a while.
 - **Live keys.** Clock, CPU/GPU load and temperature, RAM, volume and now playing with cover art,
@@ -55,6 +56,16 @@ Every edit reaches the hardware at once and can be undone (`Ctrl Z`). Badges on 
 which keys are pinned on every profile, drawn by another program, or inherited from a base
 profile, and **Why Desktop?** explains in one line why the hub shows what it shows.
 
+### Flat or in 3D
+
+<img src="docs/screenshots/08-3d.png" alt="The editor's 3D view: the Base with the keypad, rollers, dial and knobs as a 3D model, a knob selected, its turn and press actions, ring colour and ring brightness on the right" width="100%">
+
+The **2D / 3D** switch on the canvas turns the flat picture into a model of your hub, built from
+scans of the real hardware. It shows the same live key and dial pictures, LED colours and fader
+positions, and you click controls in it the same way. Drag to look around, or jump to the
+*Angled*, *Top* and *Front* views. The 3D view loads the first time you open it and gives its
+memory back when you leave it; without WebGL the app stays in 2D.
+
 ### Dial, knobs, rollers and faders
 
 <img src="docs/screenshots/04-dial.png" alt="Dial editor with a volume gauge on its round screen and turn left, turn right, press and release actions" width="100%">
@@ -63,6 +74,10 @@ The dial has its own round screen with any widget or image, actions for turning,
 long press. Each knob has a turn and a press action and its own ring colour, rollers scroll or
 zoom, and faders set the volume or send their position (`{value}`) to a command. Five faders make
 a mixer: master, Discord, Spotify, a "Games" group and the microphone.
+
+Every module's lights have their own brightness, down to a single knob ring or fader strip, and
+can be switched off. A profile can override the colours and the brightness, and the keypad and
+dial screens each have their own backlight level.
 
 ### Setups: follow the app, switch by hand, or both
 
@@ -145,6 +160,8 @@ profile, edits profiles, pages, keys, dial, knob, fader and roller actions and s
 switches or pins profiles. Every change is checked like the app's before it is saved. Tools and
 safety: [`docs/MCP.md`](docs/MCP.md).
 
+<img src="docs/screenshots/11-agents.png" alt="Settings, AI agents: the Run MCP server switch turned on, the command for Claude Code and the JSON for Claude Desktop and other MCP clients" width="100%">
+
 ### Game modes (opt-in)
 
 Cyberpunk 2077, Deadlock, WoW Forever and Crimson Desert get their own keys, dial readouts
@@ -152,6 +169,14 @@ and intro while they have focus (from Dawid Gorczyca's PULPIT). Every game is of
 switch it on in the Library, which shows what it will install and extract before you approve.
 Nothing from any game ships with OpenMasterHUB: the look is read from your own install. See
 [`docs/GAME_MODES.md`](docs/GAME_MODES.md).
+
+### Starts with your session
+
+<img src="docs/screenshots/12-service.png" alt="Settings, Service: the service status with a restart button, three Start with my session switches for the service, the app in the tray and game modes, and the service log" width="100%">
+
+**Settings › Service** chooses what starts when you log in: the service, the app hidden in the
+tray and the game-mode service. It also shows whether the service runs, restarts it and keeps
+its log one click away.
 
 ### First run
 
