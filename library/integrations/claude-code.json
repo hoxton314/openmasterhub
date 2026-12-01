@@ -1,0 +1,7 @@
+{
+  "id": "claude-code",
+  "subtitle": "Session keys and LED",
+  "category": "Development",
+  "needs": ["keypad", "base"],
+  "author": { "name": "OpenMasterHUB", "github": "hoxton314" }
+}

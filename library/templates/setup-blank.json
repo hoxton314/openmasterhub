@@ -5,6 +5,11 @@
   "about": "An empty setup: add profiles yourself",
   "category": "Setups",
   "needs": [],
+  "author": {
+    "name": "OpenMasterHUB",
+    "github": "hoxton314"
+  },
+  "version": "1.0.0",
   "setup": {
     "name": "New setup",
     "mode": "follow",

@@ -1,0 +1,7 @@
+{
+  "id": "deadlock",
+  "subtitle": "Game mode · reads your binds",
+  "category": "Games",
+  "needs": ["keypad","dial"],
+  "author": { "name": "Dawid Gorczyca", "github": "dawidgorczyca" }
+}

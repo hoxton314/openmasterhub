@@ -9,6 +9,11 @@
     "dial",
     "knob"
   ],
+  "author": {
+    "name": "OpenMasterHUB",
+    "github": "hoxton314"
+  },
+  "version": "1.0.0",
   "profile": {
     "name": "Blender",
     "apps": [

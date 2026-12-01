@@ -7,6 +7,11 @@
   "needs": [
     "dial"
   ],
+  "author": {
+    "name": "OpenMasterHUB",
+    "github": "hoxton314"
+  },
+  "version": "1.0.0",
   "controls": {
     "dial": {
       "widget": {

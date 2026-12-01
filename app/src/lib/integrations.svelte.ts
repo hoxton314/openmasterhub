@@ -5,6 +5,7 @@
 import { invoke } from './backend';
 import { games, refreshGames } from './games.svelte';
 import { hub } from './hub.svelte';
+import type { Author } from './templates';
 import type { ClaimInfo, Controls, GameStatus, ModuleKind } from './types';
 
 /** Device (LED and key) colours the service uses when `[status]` leaves them out (docs/CLAUDE_CODE.md). Data, not UI colours: they stay out of the themes. */
@@ -24,8 +25,25 @@ export interface IntegrationEntry {
   category: string;
   /** The integration is switched on. */
   installed: boolean;
+  author?: Author;
   game?: GameStatus;
 }
+
+/** What the library shows about an integration: `library/integrations/<id>.json`, shipped with the app. */
+interface Manifest {
+  id: string;
+  subtitle: string;
+  category: string;
+  needs: ModuleKind[];
+  author?: Author;
+}
+const manifests = Object.fromEntries(
+  Object.values(import.meta.glob<Manifest>('../../../library/integrations/*.json', { eager: true, import: 'default' })).map((m) => [m.id, m]),
+);
+/** A game mode the app has no manifest for (a newer masterhub-games). */
+/** Who made the integration `id`. */
+export const integrationAuthor = (id: string): Author | undefined => manifests[id]?.author;
+const manifest = (id: string): Manifest => manifests[id] ?? { id, subtitle: 'Game mode', category: 'Games', needs: ['keypad', 'dial'] };
 
 export interface HookStatus {
   installed: boolean;
@@ -49,13 +67,6 @@ export const integ = $state({
   hooksBusy: false,
   sessions: [] as ClaudeSession[],
 });
-
-const SUBTITLE: Record<string, string> = {
-  cyberpunk: 'Game mode · mod bridge',
-  deadlock: 'Game mode · reads your binds',
-  wow_forever: 'Game mode · add-on bridge',
-  crimson_desert: 'Game mode · keys only',
-};
 
 const BRIDGE_GAMES = new Set(['cyberpunk', 'wow_forever']);
 
@@ -92,16 +103,18 @@ export function gameControls(game: string): { takes: string[]; stays: string[] }
 export function integrationEntries(): IntegrationEntry[] {
   const out: IntegrationEntry[] = games.list.map((g) => {
     const s = gameState(g);
+    const m = manifest(g.game);
     return {
       id: g.game,
       type: 'game' as const,
       title: g.title,
-      subtitle: SUBTITLE[g.game] ?? 'Game mode',
+      subtitle: m.subtitle,
       state: s.state,
       stateLabel: s.label,
-      needs: g.game === 'crimson_desert' ? (['keypad'] as ModuleKind[]) : (['keypad', 'dial'] as ModuleKind[]),
-      category: 'Games',
+      needs: m.needs,
+      category: m.category,
       installed: g.enabled,
+      author: m.author,
       game: g,
     };
   });
@@ -111,24 +124,26 @@ export function integrationEntries(): IntegrationEntry[] {
     id: 'claude-code',
     type: 'claude',
     title: 'Claude Code',
-    subtitle: 'Session keys and LED',
+    subtitle: manifest('claude-code').subtitle,
     state: h === null ? 'checking' : !h.installed ? 'needs_setup' : 'on',
     stateLabel: h === null ? 'Checking' : !h.installed ? 'Hooks missing' : n ? `On · ${n} session${n === 1 ? '' : 's'}` : 'On',
-    needs: ['keypad', 'base'],
-    category: 'Development',
+    needs: manifest('claude-code').needs,
+    category: manifest('claude-code').category,
     installed: !!h?.installed,
+    author: manifest('claude-code').author,
   });
   const c = hub.claims.length;
   out.push({
     id: 'live-surface',
     type: 'live',
     title: 'Live surface',
-    subtitle: 'Other programs on the hub',
+    subtitle: manifest('live-surface').subtitle,
     state: c ? 'running' : 'off',
     stateLabel: c ? `${c} client${c === 1 ? '' : 's'}` : 'No clients',
-    needs: [],
-    category: 'Development',
+    needs: manifest('live-surface').needs,
+    category: manifest('live-surface').category,
     installed: c > 0,
+    author: manifest('live-surface').author,
   });
   return out;
 }

@@ -106,11 +106,17 @@
     color: var(--color-text-2);
   }
   .body {
-    padding: 16px 20px;
+    padding: 16px 20px 0;
     overflow-y: auto;
     display: grid;
     gap: 12px;
     color: var(--color-text-2);
+  }
+  /* The bottom padding as an element (gap + 4px = 16px): WebKit leaves a grid's end padding out
+     of the scroll area, so a long body would end flush against the footer. */
+  .body::after {
+    content: '';
+    height: 4px;
   }
   footer {
     display: flex;

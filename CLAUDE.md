@@ -48,4 +48,7 @@ real binaries there.
   `claude.rs`). Keep Linux behaviour unchanged. The local `mod windows` shadows the `windows`
   crate, so import it as `self::windows`.
 - Match the existing style: short doc comments, `anyhow` errors, `log` for diagnostics.
+- Library templates are JSON in `library/templates/` (rules: `library/README.md`, checks:
+  `app/src/lib/templates/validate.ts`). The app bundles them and syncs newer ones from the
+  `library-index` branch, which `.github/workflows/library.yml` publishes; never edit that branch.
 - PRs go to `main`; the maintainer merges. Releases are tag-driven with a manual approval gate.
