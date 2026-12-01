@@ -134,8 +134,7 @@ def main():
 
     # Socket pads: dark floor with four gold contacts each.
     for i, (x, y) in enumerate(PADS):
-        pad = c.prism(f'socket_{i:02d}', c.rounded_poly(PAD, PAD, 0.5, 2, x, y), -0.7, -0.5, m_pad, root)
-        pad['socket'] = i
+        c.prism(f'socket_{i:02d}', c.rounded_poly(PAD, PAD, 0.5, 2, x, y), -0.7, -0.5, m_pad, root)
         for dx in (-1.25, 1.25):
             for dy in (-1.1, 1.1):
                 c.prism(f'socket_{i:02d}_pin', c.rounded_poly(1.5, 0.7, 0.3, 3, x + dx, y + dy), -0.5, -0.3, m_pin, root)
@@ -223,6 +222,11 @@ def main():
     for ob in root.children:
         if ob.type == 'MESH':
             c.smooth(ob, 35)
+
+    # The small parts (116 pins alone) as one mesh per material: the app draws each mesh separately.
+    keep = {'base_body', 'base_led_logo', 'base_led_edge'}
+    for mat, name in ((m_pin, 'base_pins'), (m_pad, 'base_sockets'), (m_port, 'base_ports'), (m_rubber, 'base_feet'), (m_print, 'base_print'), (m_ridge, 'base_ridge')):
+        c.join(name, [ob for ob in root.children if ob.type == 'MESH' and ob.name not in keep and ob.data.materials[:1] == [mat]])
 
     root.scale = (0.001, 0.001, 0.001)  # mm → m in the GLB
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)

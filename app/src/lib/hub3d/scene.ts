@@ -71,6 +71,8 @@ interface Control {
   /** Accent outline on top of the control, for selection and hover. */
   frame: THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>;
   travel?: number;
+  /** Degrees its picture is turned (`ControlLook.pictureTurn`): where its top right corner is. */
+  turn: number;
   selected: boolean;
   hovered: boolean;
   flash?: number;
@@ -148,6 +150,8 @@ export class HubView3D {
   private centre = new THREE.Vector3();
   private radius = 0;
   private preset: ViewPreset = 'angled';
+  /** Where OrbitControls put its key listener (the canvas is already detached in `dispose`). */
+  private doc: Node;
   /** Called after the camera moved or the scene changed (to re-project markers). */
   onchange?: () => void;
 
@@ -159,6 +163,8 @@ export class HubView3D {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // The shadow only changes when something moves (`relight`), not when the camera does.
+    this.renderer.shadowMap.autoUpdate = false;
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -178,6 +184,7 @@ export class HubView3D {
     this.ground.receiveShadow = true;
     this.scene.add(this.ground, this.world);
 
+    this.doc = canvas.getRootNode();
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
@@ -191,6 +198,12 @@ export class HubView3D {
   }
 
   private touch() {
+    this.dirty = true;
+  }
+
+  /** Something that casts a shadow moved: draw the shadow map again with the next frame. */
+  private relight() {
+    this.renderer.shadowMap.needsUpdate = true;
     this.dirty = true;
   }
 
@@ -224,13 +237,18 @@ export class HubView3D {
     const p = this.placed.get(serial);
     if (!p) return;
     this.world.remove(p.group);
+    // Geometries are shared with the cached models: disposing frees their buffers in this
+    // renderer (and lets go of it); whoever still draws them uploads them again.
     p.group.traverse((o) => {
-      if (o instanceof THREE.Mesh) for (const m of [o.material].flat()) m.dispose();
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      for (const m of [o.material].flat()) m.dispose();
     });
     for (const [id, c] of this.ctls) {
       if (c.serial !== serial) continue;
       c.screen?.tex?.dispose();
       c.screen?.mat?.dispose();
+      for (const m of [c.screen?.original ?? []].flat()) m.dispose();
       this.ctls.delete(id);
     }
     this.placed.delete(serial);
@@ -297,7 +315,7 @@ export class HubView3D {
         this.collectGlow(o, prev.glow);
         return;
       }
-      const ctl: Control = { id, ref, serial: spec.serial, node: o, rest: o.position.clone(), glow: [], frame: this.frame(o, ref), selected: false, hovered: false, flashStart: 0 };
+      const ctl: Control = { id, ref, serial: spec.serial, node: o, rest: o.position.clone(), glow: [], frame: this.frame(o, ref), turn: 0, selected: false, hovered: false, flashStart: 0 };
       this.collectGlow(o, ctl.glow);
       if (ref.kind === 'fader') ctl.travel = Number(o.userData.travel_mm) || 27;
       const screenName = ref.kind === 'key' ? `${o.name}_screen` : ref.kind === 'dial' ? 'dial_screen' : undefined;
@@ -393,6 +411,7 @@ export class HubView3D {
     cam.near = 0.1;
     cam.far = this.radius * 8;
     cam.updateProjectionMatrix();
+    this.relight();
     this.controls.minDistance = this.radius * 1.2;
     this.controls.maxDistance = this.radius * 6;
   }
@@ -451,6 +470,7 @@ export class HubView3D {
     }
     if (c.ref.kind === 'fader' && c.travel) {
       const off = -((look.fader ?? 50) / 100 - 0.5) * c.travel;
+      if (c.node.position.z !== c.rest.z + off) this.relight();
       c.node.position.z = c.rest.z + off;
       if (c.meter) {
         // Strip origin at the slot's user end (+Z in glTF), running towards −Z.
@@ -464,6 +484,8 @@ export class HubView3D {
       c.flash = look.flash;
     }
     c.seen = true;
+    if (c.turn !== look.pictureTurn) this.onchange?.();
+    c.turn = look.pictureTurn;
     c.selected = look.selected;
     this.refreshGlow();
     this.touch();
@@ -543,7 +565,11 @@ export class HubView3D {
       c.frame.visible = ring > 0;
       c.frame.material.color.copy(this.accent);
       c.frame.material.opacity = ring;
-      if (c.ref.kind === 'key') c.node.position.y = c.rest.y - flash * KEY_TRAVEL_MM;
+      if (c.ref.kind === 'key') {
+        const y = c.rest.y - flash * KEY_TRAVEL_MM;
+        if (c.node.position.y !== y) this.relight();
+        c.node.position.y = y;
+      }
     }
   }
 
@@ -600,25 +626,49 @@ export class HubView3D {
   project(id: string): { cx: number; cy: number; rx: number; ty: number; behind: boolean } | undefined {
     const c = this.ctls.get(id);
     if (!c) return undefined;
-    const box = new THREE.Box3().setFromObject(c.node);
+    // What the eye takes for the control: a key's picture (its clear cap is wider), and never
+    // the selection outline, which is wider still and there even when hidden.
+    const what = c.ref.kind === 'key' && c.screen ? c.screen.mesh : c.node;
+    what.updateWorldMatrix(true, true);
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    const v = new THREE.Vector3();
-    let [rx, ty] = [-Infinity, Infinity];
-    for (let i = 0; i < 8; i++) {
-      v.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(this.camera);
-      rx = Math.max(rx, ((v.x + 1) / 2) * w);
-      ty = Math.min(ty, ((1 - v.y) / 2) * h);
-    }
-    box.getCenter(v).project(this.camera);
+    // Its box in its own frame (X right, Y up, Z towards the user).
+    const inv = new THREE.Matrix4().copy(what.matrixWorld).invert();
+    const m = new THREE.Matrix4();
+    const box = new THREE.Box3();
+    const part = new THREE.Box3();
+    what.traverse((x) => {
+      if (!(x instanceof THREE.Mesh) || x === c.frame) return;
+      if (!x.geometry.boundingBox) x.geometry.computeBoundingBox();
+      box.union(part.copy(x.geometry.boundingBox!).applyMatrix4(m.multiplyMatrices(inv, x.matrixWorld)));
+    });
+    // The marker sits on the top right corner of the control as its picture has it, and stays
+    // on that corner however the view is turned (as the picture does).
+    const t = THREE.MathUtils.degToRad(-c.turn);
+    const [right, down] = [Math.cos(t) + Math.sin(t), Math.sin(t) - Math.cos(t)];
+    const v = new THREE.Vector3(right > 0 ? box.max.x : box.min.x, box.max.y, down > 0 ? box.max.z : box.min.z);
+    v.applyMatrix4(what.matrixWorld).project(this.camera);
+    const [rx, ty] = [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
+    box.getCenter(v).applyMatrix4(what.matrixWorld).project(this.camera);
     return { cx: ((v.x + 1) / 2) * w, cy: ((1 - v.y) / 2) * h, rx, ty, behind: v.z > 1 };
   }
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.gen++;
+    this.onchange = undefined;
     this.controls.dispose();
+    // OrbitControls looks its document up again through the canvas, which has left the page by
+    // now: without this its listener stays on the document and holds the whole view.
+    const orbit = this.controls as unknown as { _interceptControlDown: EventListener };
+    this.doc.removeEventListener('keydown', orbit._interceptControlDown, { capture: true });
     for (const serial of [...this.placed.keys()]) this.remove(serial);
     this.scene.environment?.dispose();
+    this.sun.shadow.dispose();
+    this.ground.geometry.dispose();
+    (this.ground.material as THREE.Material).dispose();
     this.renderer.dispose();
+    // Give the GPU memory back now: a canvas waiting for the garbage collector keeps its context.
+    this.renderer.forceContextLoss();
   }
 }
