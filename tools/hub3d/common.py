@@ -207,7 +207,23 @@ def empty(name, loc, parent=None, size=2.0):
     return e
 
 
+def join(name, obs):
+    """Join meshes into one object: one draw call in the app instead of one each."""
+    bpy.ops.object.select_all(action='DESELECT')
+    for ob in obs:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = obs[0]
+    bpy.ops.object.join()
+    obs[0].name = obs[0].data.name = name
+    return obs[0]
+
+
 def export_glb(path):
+    # Only the screens are textured; UVs anywhere else are dead weight in the file.
+    for ob in bpy.data.objects:
+        if ob.type == 'MESH' and not ob.name.endswith('_screen'):
+            while ob.data.uv_layers:
+                ob.data.uv_layers.remove(ob.data.uv_layers[0])
     bpy.ops.export_scene.gltf(
         filepath=path,
         export_format='GLB',
