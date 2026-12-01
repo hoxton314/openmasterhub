@@ -1,0 +1,7 @@
+{
+  "id": "crimson_desert",
+  "subtitle": "Game mode · keys only",
+  "category": "Games",
+  "needs": ["keypad"],
+  "author": { "name": "Dawid Gorczyca", "github": "dawidgorczyca" }
+}

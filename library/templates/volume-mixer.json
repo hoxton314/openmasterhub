@@ -8,6 +8,11 @@
     "keypad",
     "fader"
   ],
+  "author": {
+    "name": "OpenMasterHUB",
+    "github": "hoxton314"
+  },
+  "version": "1.0.0",
   "profile": {
     "name": "Volume mixer",
     "color": "#2F8F66",

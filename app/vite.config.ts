@@ -10,7 +10,8 @@ export default defineConfig(({ command }) => ({
   // app unstyled ("failed to load virtual css module").
   plugins: [svelte({ emitCss: command === 'build' })],
   clearScreen: false,
-  server: { port: 5174, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
+  // `fs.allow`: the templates live in `library/` at the repo root.
+  server: { port: 5174, strictPort: true, fs: { allow: ['..'] }, watch: { ignored: ['**/src-tauri/**'] } },
   // Two windows: the app (index.html) and the switch toast near the tray (overlay.html).
   build: { rollupOptions: { input: { main: page('index.html'), overlay: page('overlay.html') } } },
 }));

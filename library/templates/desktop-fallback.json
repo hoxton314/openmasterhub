@@ -1,18 +1,22 @@
 {
-  "id": "desktop-media",
+  "id": "desktop-fallback",
   "kind": "profile",
-  "name": "Desktop media",
-  "about": "Now playing, media keys, launchers, clock",
+  "name": "Desktop fallback",
+  "about": "Everyday keys, volume and a clock; the base of other profiles",
   "category": "Everyday",
   "needs": [
     "keypad",
-    "dial",
-    "knob"
+    "dial"
   ],
+  "author": {
+    "name": "OpenMasterHUB",
+    "github": "hoxton314"
+  },
+  "version": "1.0.0",
   "profile": {
-    "name": "Desktop media",
+    "name": "Desktop",
     "color": "#5B6170",
-    "about": "Now playing, media keys, launchers, clock",
+    "about": "Everyday keys: apps, media, volume. The base of most profiles.",
     "page": [
       {
         "name": "Main",
@@ -64,20 +68,43 @@
           {
             "index": 6,
             "widget": {
-              "kind": "gpu_usage"
-            }
-          },
-          {
-            "index": 7,
-            "widget": {
               "kind": "ram_usage"
             }
           },
           {
-            "index": 10,
-            "widget": {
-              "kind": "now_playing"
+            "index": 14,
+            "label": "Page 2",
+            "press": {
+              "page": "next"
+            },
+            "background": "#3a3a46"
+          }
+        ]
+      },
+      {
+        "name": "Page 2",
+        "key": [
+          {
+            "index": 0,
+            "label": "Screenshot",
+            "press": {
+              "keys": "printscreen"
             }
+          },
+          {
+            "index": 1,
+            "label": "Lock",
+            "press": {
+              "keys": "meta+l"
+            }
+          },
+          {
+            "index": 14,
+            "label": "Page 1",
+            "press": {
+              "page": "next"
+            },
+            "background": "#3a3a46"
           }
         ]
       }
@@ -107,6 +134,26 @@
         },
         "press": {
           "keys": "mute"
+        }
+      }
+    ],
+    "roller": [
+      {
+        "side": "left",
+        "away": {
+          "keys": "up"
+        },
+        "toward": {
+          "keys": "down"
+        }
+      },
+      {
+        "side": "right",
+        "away": {
+          "keys": "pageup"
+        },
+        "toward": {
+          "keys": "pagedown"
         }
       }
     ]

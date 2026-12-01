@@ -4,11 +4,13 @@
 <script lang="ts">
   import { Plug } from 'lucide-svelte';
   import { hub, hasCapability, toast } from '../../lib/hub.svelte';
-  import { controlLabels, releaseClaim } from '../../lib/integrations.svelte';
+  import { controlLabels, integrationAuthor, releaseClaim } from '../../lib/integrations.svelte';
+  import Byline from './Byline.svelte';
   import Button from '../ui/Button.svelte';
   import Chip from '../ui/Chip.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
 
+  const author = integrationAuthor('live-surface');
   const canRelease = $derived(hasCapability('release_claim'));
   const details = $derived(hasCapability('claim_details'));
   const windows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
@@ -30,6 +32,7 @@
       <div>
         <h1 class="t-title">Live surface</h1>
         <p class="t-body muted">Programs drawing on the hub right now.</p>
+        <Byline {author} max={220} />
       </div>
       {#if canRelease && sorted.length}<Button variant="danger" size="sm" onclick={releaseAll}>Release all</Button>{/if}
     </div>

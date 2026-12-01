@@ -109,8 +109,11 @@ changed:
 <img src="docs/screenshots/06-library.png" alt="Library with integrations (game modes, Claude Code, live surface) and profile templates for Blender, Streaming, Godot and a volume mixer" width="100%">
 
 Templates for whole profiles (Blender, OBS streaming, Godot, a volume mixer), single controls
-and setups, filtered by module, category and what you have installed. Import a `.toml` someone
-shared, or turn on an integration.
+and setups, filtered by module, category, author and what you have installed. Import a `.toml`
+someone shared, or turn on an integration.
+
+The Library is open: templates merged into [`library/`](library/README.md) show up in the app
+within about an hour, credited to their author, and you can add yours with a pull request.
 
 ### Global keys, LEDs and the hub itself
 

@@ -5,7 +5,7 @@
   import { invoke, pickFolder } from '../../lib/backend';
   import { games, refreshGames } from '../../lib/games.svelte';
   import { editProfile, hub, toast } from '../../lib/hub.svelte';
-  import { gameControls, gameError, gameState, integ, refreshBridge } from '../../lib/integrations.svelte';
+  import { gameControls, gameError, gameState, integ, integrationAuthor, refreshBridge } from '../../lib/integrations.svelte';
   import { ui } from '../../lib/ui.svelte';
   import TemplatePreview from '../profiles/TemplatePreview.svelte';
   import type { GamePlan, GameStatus, GameStep } from '../../lib/types';
@@ -13,9 +13,11 @@
   import Chip from '../ui/Chip.svelte';
   import Kbd from '../ui/Kbd.svelte';
   import SectionLabel from '../ui/SectionLabel.svelte';
+  import Byline from './Byline.svelte';
   import IntegrationStates from './IntegrationStates.svelte';
 
   let { game }: { game: GameStatus } = $props();
+  const author = $derived(integrationAuthor(game.game));
 
   /** The folder the user chose; empty = the configured or detected one. */
   let chosen = $state('');
@@ -116,6 +118,7 @@
       {#if artwork.length}<span class="art"><Chip variant="outline" icon={ImageIcon}>artwork from your install</Chip></span>{/if}
     </div>
     <p class="t-body muted">{game.about}</p>
+    <Byline {author} max={220} />
   </header>
 
   <div class="cols">

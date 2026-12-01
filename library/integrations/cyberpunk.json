@@ -1,0 +1,7 @@
+{
+  "id": "cyberpunk",
+  "subtitle": "Game mode · mod bridge",
+  "category": "Games",
+  "needs": ["keypad","dial"],
+  "author": { "name": "Dawid Gorczyca", "github": "dawidgorczyca" }
+}

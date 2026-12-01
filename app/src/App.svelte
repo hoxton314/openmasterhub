@@ -16,12 +16,20 @@
   import Rail from './components/shell/Rail.svelte';
   import ToastHost from './components/shell/ToastHost.svelte';
   import ServiceState from './components/status/ServiceState.svelte';
+  import UpdateNotice from './components/updates/UpdateNotice.svelte';
   import { connect, handleUndoKeys, hub } from './lib/hub.svelte';
   import { loadUserThemes } from './lib/theme/theme.svelte';
+  import { loadCachedLibrary, syncLibrary } from './lib/templates/sync.svelte';
   import { ui } from './lib/ui.svelte';
+  import { checkForUpdates } from './lib/updates.svelte';
 
   connect();
   loadUserThemes();
+  // Templates merged since this build: the remembered set at once, then a fresh check.
+  loadCachedLibrary();
+  void syncLibrary();
+  // A newer release of the app: a notice, unless switched off in Settings › About.
+  void checkForUpdates();
 
   function onKey(e: KeyboardEvent) {
     if (handleUndoKeys(e)) return;
@@ -62,6 +70,7 @@
   {#if ui.newProfile}<NewProfileFlow />{/if}
   {#if ui.palette}<Palette />{/if}
   {#if ui.firstRun}<FirstRun />{/if}
+  <UpdateNotice />
   <DialogHost />
   <ToastHost />
 </div>

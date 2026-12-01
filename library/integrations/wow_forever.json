@@ -1,0 +1,7 @@
+{
+  "id": "wow_forever",
+  "subtitle": "Game mode · add-on bridge",
+  "category": "Games",
+  "needs": ["keypad","dial"],
+  "author": { "name": "Dawid Gorczyca", "github": "dawidgorczyca" }
+}
