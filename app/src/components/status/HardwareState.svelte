@@ -33,9 +33,13 @@
   }
   async function updated() {
     looking = true;
-    await reload().catch(() => undefined);
+    const reached = await reload().then(
+      () => hub.online,
+      () => false,
+    );
     looking = false;
-    if (outdated().length) toast({ text: 'The service still reports the old firmware', kind: 'warning' });
+    if (!reached) toast({ text: 'Could not reach the service. Is it running again?', kind: 'warning' });
+    else if (outdated().length) toast({ text: 'The service still reports the old firmware', kind: 'warning' });
   }
   async function closeVendor() {
     if (!vendor) return;
@@ -86,8 +90,8 @@
       <div class="badge warn"><Cpu size={22} /></div>
       <h1 class="t-section">{old.length === 1 ? `The ${old[0].kind} needs a firmware update` : 'Some modules need a firmware update'}</h1>
       <p>
-        {#each old as m, i (m.serial)}{i ? ', ' : ''}The {m.kind} runs firmware <b class="t-mono">{m.firmware}</b>{/each}. OpenMasterHUB needs
-        <b class="t-mono">{old[0].firmware_update}</b> or newer; on older firmware the dial shows a garbled band instead of images.
+        {#each old as m, i (m.serial)}{i ? '; the ' : 'The '}{m.kind} runs firmware <b class="t-mono">{m.firmware}</b> and OpenMasterHUB needs
+          <b class="t-mono">{m.firmware_update}</b> or newer{/each}. On older firmware the dial shows a garbled band instead of images.
       </p>
       <ol>
         <li><span class="n">1</span><span>Stop the service: {#if windows}end <b class="t-mono">masterhubd.exe</b> in Task Manager{:else}<code class="t-mono">systemctl --user stop masterhubd</code>{/if}</span></li>
@@ -144,22 +148,22 @@
   p {
     color: var(--color-text-2);
   }
+  pre,
+  code {
+    background: var(--color-sunken);
+    border-radius: var(--radius-well);
+    user-select: text;
+  }
   pre {
     margin: 0;
     padding: var(--space-2) var(--space-3);
     max-width: 100%;
     overflow-x: auto;
     color: var(--color-text-2);
-    background: var(--color-sunken);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-well);
-    user-select: text;
   }
   code {
     padding: 1px var(--space-1);
-    background: var(--color-sunken);
-    border-radius: var(--radius-well);
-    user-select: text;
   }
   ol {
     list-style: none;
