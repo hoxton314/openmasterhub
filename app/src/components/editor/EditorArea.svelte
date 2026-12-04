@@ -10,7 +10,7 @@
   import Inspector from '../inspector/Inspector.svelte';
   import PagesFolders from '../profiles/PagesFolders.svelte';
   import ProfileSettings from '../profiles/ProfileSettings.svelte';
-  import { hardwareIssue, vendorApp, type VendorApp } from '../status/hardware';
+  import { hardwareIssue, vendorApp, type VendorApp } from '../status/hardware.svelte';
   import HardwareState from '../status/HardwareState.svelte';
   import Layout from '../shell/Layout.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -24,7 +24,7 @@
   const sub = $derived(view === 'profile-settings' || view === 'pages');
   const banner = $derived(!isEditingLive() || showing.left > 0);
 
-  // Hardware trouble (no modules, replug, vendor app) replaces the canvas and inspector.
+  // Hardware trouble (no modules, replug, firmware update, vendor app) replaces the canvas and inspector.
   let vendor = $state<VendorApp | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
   onMount(() => {

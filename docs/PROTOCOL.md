@@ -135,7 +135,9 @@ Feature `0x31` returns `31 14 00…` and feature `0x36` returns `36 10 <5 bytes>
 - **Software mode:** SET `03 49 01` and then GET `0x03`. `03 4A` (a +0x10 port from the M4315) is wrong.
 - **Feature GETs** (they work once in software mode):
   - `0x47`: bootloader, "01.00.00.00"
-  - `0x48`: firmware, "01.00.04.00"
+  - `0x48`: firmware, "01.00.04.00". Images on **01.00.03.00** show as a garbled band (issue
+    #51) and the vendor app's update to 01.00.04.00 fixes it. The difference was not captured, so
+    the service only asks for the update (`ModuleKind::min_firmware`).
   - `0x4A`: serial number
   - `0x4B`: device info, `4b 0b 14 00 00 00 f0 00 f0 00 01 f0 f0`. That is 0 keys, a 240×240 screen and a 240×240 image.
   - `0x4C`: backlight, 100

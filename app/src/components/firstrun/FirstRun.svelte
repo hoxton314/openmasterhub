@@ -142,7 +142,7 @@
               <Check size={14} />
               <b>{KINDS[m.kind] ?? m.kind}</b>
               <span class="t-small muted">{where(m)}</span>
-              {#if m.needs_replug}<Chip variant="warning">needs a replug</Chip>{/if}
+              {#if m.needs_replug}<Chip variant="warning">needs a replug</Chip>{:else if m.firmware_update}<Chip variant="warning">firmware update</Chip>{/if}
             </div>
           {/each}
         </div>

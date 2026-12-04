@@ -285,6 +285,9 @@ Protocol documentation: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) and `docs/protoco
 - After the vendor app (or anything else) switches the keypad/dial to hardware mode, they
   ignore software mode until the MasterHUB is unplugged and replugged. `masterhubd` never sends
   hardware mode and tells you in its log when a replug is needed.
+- The dial needs firmware 01.00.04.00 or newer; on 01.00.03.00 it shows a garbled band instead of
+  images. The app and the log tell you when an update is needed: stop `masterhubd`, update the
+  firmware with Cooler Master's MasterHUB app, quit it, then replug the MasterHUB.
 - `tools/` contains the Python probe and usbmon scripts used while reverse-engineering.
 - Releases and the AUR package are built by CI; see [`docs/RELEASING.md`](docs/RELEASING.md).
 - What comes next: [`docs/ROADMAP.md`](docs/ROADMAP.md).

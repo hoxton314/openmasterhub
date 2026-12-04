@@ -6,6 +6,21 @@ pub fn parse_firmware_version(report: &[u8]) -> Option<String> {
     (!s.is_empty()).then(|| s.to_owned())
 }
 
+/// Whether firmware version `version` ("vv.vv.vv.vv") is older than `min`. Missing trailing parts
+/// count as zero ("01.00.04" equals "01.00.04.00"). Versions that do not parse are not reported as older.
+pub fn firmware_older(version: &str, min: &str) -> bool {
+    fn parts(v: &str) -> Option<Vec<u32>> {
+        v.trim().split('.').map(|p| p.parse().ok()).collect()
+    }
+    let (Some(mut v), Some(mut m)) = (parts(version), parts(min)) else {
+        return false;
+    };
+    let len = v.len().max(m.len());
+    v.resize(len, 0);
+    m.resize(len, 0);
+    v < m
+}
+
 /// Display geometry reported by the keypad (`0x3B`) and dial (`0x4B`) device-info query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisplayInfo {
@@ -37,6 +52,20 @@ pub fn parse_display_info(report: &[u8]) -> Option<DisplayInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firmware_versions_compare_numerically() {
+        assert!(firmware_older("01.00.03.00", "01.00.04.00"));
+        assert!(!firmware_older("01.00.04.00", "01.00.04.00"));
+        assert!(!firmware_older("01.00.10.00", "01.00.04.00"));
+        assert!(!firmware_older("02.00.00.00", "01.00.04.00"));
+        assert!(!firmware_older("garbage", "01.00.04.00"));
+        assert!(!firmware_older("", "01.00.04.00"));
+        assert!(!firmware_older("01.00.04", "01.00.04.00"));
+        assert!(!firmware_older("1.0.4.0", "01.00.04"));
+        assert!(firmware_older("01.00.03", "01.00.04.00"));
+        assert!(!firmware_older("01.00.04.01", "01.00.04"));
+    }
 
     fn bytes(hex: &str) -> Vec<u8> {
         hex.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()).collect()

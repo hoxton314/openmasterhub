@@ -2126,6 +2126,7 @@ impl Controller {
                     placement,
                     firmware: m.firmware.clone(),
                     needs_replug: m.needs_replug,
+                    firmware_update: m.info.kind.firmware_update(m.firmware.as_deref()).map(str::to_owned),
                 }
             })
             .collect();
