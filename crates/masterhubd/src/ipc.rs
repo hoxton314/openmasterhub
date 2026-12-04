@@ -36,6 +36,10 @@ impl Broadcaster {
     fn add(&self, client: Arc<Mutex<SendHalf>>) {
         self.clients.lock().unwrap().push(client);
     }
+
+    fn remove(&self, client: &Arc<Mutex<SendHalf>>) {
+        self.clients.lock().unwrap().retain(|c| !Arc::ptr_eq(c, client));
+    }
 }
 
 /// Start listening. Fails if another masterhubd already serves this user.
@@ -109,6 +113,8 @@ fn client(stream: Stream, controller: Sender<Msg>, snapshot: Arc<Mutex<Snapshot>
             break;
         }
     }
+    // Release the socket even when no subsequent event is broadcast.
+    broadcaster.remove(&send);
     for claim in claims {
         let _ = controller.send(Msg::Release { claim });
     }
@@ -361,6 +367,71 @@ fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn disconnected_clients_are_released_without_broadcasts() {
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let broadcaster = Arc::new(Broadcaster::default());
+        let (controller, _requests) = std::sync::mpsc::channel();
+        let snapshot = Arc::new(Mutex::new(Snapshot {
+            config: Config::parse("[[profile]]\nname = \"Desktop\"\n", std::path::Path::new(".")).unwrap(),
+            config_text: String::new(),
+            config_path: Default::default(),
+            modules: Vec::new(),
+            state: Default::default(),
+            displays: Default::default(),
+            sessions: Vec::new(),
+            claims: Vec::new(),
+        }));
+        let connect = || {
+            let (peer, server) = UnixStream::pair().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let stream = interprocess::os::unix::uds_local_socket::Stream::from(server).into();
+            let (controller, snapshot, broadcaster) = (controller.clone(), snapshot.clone(), broadcaster.clone());
+            let handler = thread::spawn(move || client(stream, controller, snapshot, broadcaster));
+            let mut peer = BufReader::new(peer);
+            write_line(peer.get_mut(), &RequestMsg { id: 1, request: Request::GetCapabilities }).unwrap();
+            let mut line = String::new();
+            peer.read_line(&mut line).unwrap();
+            assert!(matches!(serde_json::from_str::<ServerMsg>(&line).unwrap(), ServerMsg::Response(Response { id: 1, error: None, .. })));
+            (peer, handler)
+        };
+
+        let (mut live, live_handler) = connect();
+        let live_send = Arc::downgrade(&broadcaster.clients.lock().unwrap()[0]);
+        for i in 0..20 {
+            let (mut peer, handler) = connect();
+            let send = {
+                let clients = broadcaster.clients.lock().unwrap();
+                assert_eq!(clients.len(), 2);
+                Arc::downgrade(&clients[1])
+            };
+            // Exercise both EOF and a read error (invalid UTF-8).
+            if i % 2 == 1 {
+                peer.get_mut().write_all(b"\xff\n").unwrap();
+            }
+            drop(peer);
+            handler.join().unwrap();
+            assert!(send.upgrade().is_none(), "disconnected client's send half is still retained");
+            let clients = broadcaster.clients.lock().unwrap();
+            assert_eq!(clients.len(), 1);
+            assert!(Arc::ptr_eq(&clients[0], &live_send.upgrade().unwrap()));
+        }
+
+        // The surviving client still receives events after the other clients leave.
+        broadcaster.send(Event::ConfigChanged);
+        let mut line = String::new();
+        live.read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<ServerMsg>(&line).unwrap(), ServerMsg::Event(Event::ConfigChanged));
+        drop(live);
+        live_handler.join().unwrap();
+        assert!(broadcaster.clients.lock().unwrap().is_empty());
+        assert!(live_send.upgrade().is_none());
+    }
 
     #[test]
     fn capabilities_are_known_names() {
