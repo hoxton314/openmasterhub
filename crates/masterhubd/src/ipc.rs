@@ -138,6 +138,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::WIDGET_REFRESH,
     capability::IDENTIFY,
     capability::NEEDS_REPLUG,
+    capability::FIRMWARE_UPDATE,
     capability::SYSTEM_INFO,
     capability::PREVIEW_PROFILE,
     capability::RELEASE_CLAIM,
@@ -371,6 +372,7 @@ mod tests {
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
+            capability::FIRMWARE_UPDATE,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));
     }

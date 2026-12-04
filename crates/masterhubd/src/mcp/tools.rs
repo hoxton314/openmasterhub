@@ -44,7 +44,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "get_hub",
         title: "Hub status",
-        description: "Connected modules (kind, socket, placement, firmware, needs_replug), the live state (active setup, profile, page, focused app, why the profile is live, pin), the service's capabilities and version.",
+        description: "Connected modules (kind, socket, placement, firmware, needs_replug, firmware_update: the minimum firmware when the module needs an update), the live state (active setup, profile, page, focused app, why the profile is live, pin), the service's capabilities and version.",
         kind: Kind::Read,
         params: || (json!({}), &[]),
     },
@@ -684,7 +684,7 @@ fn get_hub(hub: &dyn Hub) -> Result<Value> {
     // Serials identify the user's devices and no tool needs them.
     let modules: Vec<Value> = modules
         .into_iter()
-        .map(|m| json!({ "kind": m.kind, "socket": m.socket, "placement": m.placement, "firmware": m.firmware, "needs_replug": m.needs_replug }))
+        .map(|m| json!({ "kind": m.kind, "socket": m.socket, "placement": m.placement, "firmware": m.firmware, "needs_replug": m.needs_replug, "firmware_update": m.firmware_update }))
         .collect();
     Ok(json!({
         "state": state,

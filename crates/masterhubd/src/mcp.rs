@@ -179,6 +179,7 @@ pub(crate) mod tests {
                     placement: None,
                     firmware: Some("1.0".into()),
                     needs_replug: false,
+                    firmware_update: None,
                 }])?,
                 Request::GetCapabilities => json!(["setups", "pin"]),
                 Request::GetOpenApps => json!(["firefox", "obs"]),

@@ -42,7 +42,7 @@ const local = Object.values(import.meta.glob('./snapshot.local.json', { eager: t
 const snapshot = structuredClone(local ?? sample) as unknown as Snapshot;
 
 /** Every capability, so design work sees every control; `?caps=none` hides them. */
-const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'widget_refresh', 'identify', 'needs_replug', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness'];
+const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'widget_refresh', 'identify', 'needs_replug', 'firmware_update', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness'];
 const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
 snapshot.capabilities = params.get('caps') === 'none' ? [] : (snapshot.capabilities ?? ALL_CAPABILITIES);
 

@@ -55,10 +55,16 @@ export function init({ snapshot }: MockContext) {
   if (service) snapshot.online = false;
   if (params.get('modules') === 'none') snapshot.modules = [];
   if (params.has('replug')) for (const m of snapshot.modules) if (m.kind === 'keypad') m.needs_replug = true;
+  if (params.has('oldfw'))
+    for (const m of snapshot.modules)
+      if (m.kind === 'dial') {
+        m.firmware = '01.00.03.00';
+        m.firmware_update = '01.00.04.00';
+      }
   if (params.has('firstrun') && snapshot.config?.app) delete snapshot.config.app.first_run_done;
 }
 
-/** Each `snapshot` request after the first is a reload ("Look again" / "I replugged it"): a replugged module is fine afterwards. */
+/** Each `snapshot` request after the first is a reload ("Look again" / "I replugged it"): a replugged module is fine afterwards. An updated dial is not: `?oldfw` stays until the page reloads. */
 let snapshots = 0;
 export function onSnapshot({ snapshot }: MockContext) {
   snapshots++;

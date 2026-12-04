@@ -65,6 +65,15 @@
   </div>
 {/if}
 
+{#if module.firmware_update}
+  <div class="pad">
+    <Banner kind="warning">
+      <strong class="t-body">Update this module's firmware</strong>
+      <p class="t-small muted">Firmware {module.firmware} is older than {module.firmware_update}, so images may show as a garbled band. Update it with Cooler Master's MasterHUB app while the service is stopped, then replug the hub.</p>
+    </Banner>
+  </div>
+{/if}
+
 <InspectorSection title="Module">
   <dl class="facts">
     <dt>Serial</dt><dd class="t-mono">{mask(module.serial)}</dd>

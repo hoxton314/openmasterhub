@@ -1,6 +1,6 @@
-<!-- Hardware problems (S06): no modules, a module that needs a replug, the vendor app running. Mount it in place of the hub drawing while `hardwareIssue()` says there is one. -->
+<!-- Hardware problems (S06): no modules, a module that needs a replug or a firmware update, the vendor app running. Mount it in place of the hub drawing while `hardwareIssue()` says there is one. -->
 <script lang="ts">
-  import { CircleOff, Plug, RefreshCw, TriangleAlert, X } from 'lucide-svelte';
+  import { CircleOff, Cpu, Plug, RefreshCw, TriangleAlert, X } from 'lucide-svelte';
   import { onDestroy, onMount } from 'svelte';
   import { invoke } from '../../lib/backend';
   import { hasCapability, hub, reload, toast } from '../../lib/hub.svelte';
@@ -8,13 +8,15 @@
   import Button from '../ui/Button.svelte';
   import Chip from '../ui/Chip.svelte';
   import EmptyHub from './EmptyHub.svelte';
-  import { hardwareIssue, vendorApp, type VendorApp } from './hardware';
+  import { dismissFirmware, hardwareIssue, outdated, vendorApp, type VendorApp } from './hardware.svelte';
 
   let vendor = $state<VendorApp | null>(null);
   let timer: ReturnType<typeof setInterval> | undefined;
   let looking = $state(false);
   const issue = $derived(hardwareIssue(vendor));
   const stuck = $derived(hub.modules.filter((m) => m.needs_replug));
+  const old = $derived(outdated());
+  const windows = navigator.userAgent.includes('Windows');
 
   onMount(() => {
     const check = async () => (vendor = await vendorApp());
@@ -28,6 +30,12 @@
     await reload().catch(() => undefined);
     looking = false;
     if (!hub.modules.length) toast('Still no modules found');
+  }
+  async function updated() {
+    looking = true;
+    await reload().catch(() => undefined);
+    looking = false;
+    if (outdated().length) toast({ text: 'The service still reports the old firmware', kind: 'warning' });
   }
   async function closeVendor() {
     if (!vendor) return;
@@ -73,6 +81,23 @@
         {#if hasCapability('identify')}
           {#each stuck as m (m.serial)}<Button variant="ghost" onclick={() => identify(m.serial)}>Identify {m.kind}</Button>{/each}
         {/if}
+      </div>
+    {:else if issue === 'firmware'}
+      <div class="badge warn"><Cpu size={22} /></div>
+      <h1 class="t-section">{old.length === 1 ? `The ${old[0].kind} needs a firmware update` : 'Some modules need a firmware update'}</h1>
+      <p>
+        {#each old as m, i (m.serial)}{i ? ', ' : ''}The {m.kind} runs firmware <b class="t-mono">{m.firmware}</b>{/each}. OpenMasterHUB needs
+        <b class="t-mono">{old[0].firmware_update}</b> or newer; on older firmware the dial shows a garbled band instead of images.
+      </p>
+      <ol>
+        <li><span class="n">1</span><span>Stop the service: {#if windows}end <b class="t-mono">masterhubd.exe</b> in Task Manager{:else}<code class="t-mono">systemctl --user stop masterhubd</code>{/if}</span></li>
+        <li><span class="n">2</span><span>Update the firmware in Cooler Master's MasterHUB app, then quit it</span></li>
+        <li><span class="n">3</span><span>Unplug the MasterHUB, plug it back in and start the service again</span></li>
+      </ol>
+      <p class="t-small">The two apps must not run at the same time: they fight over the modules.</p>
+      <div class="buttons">
+        <Button variant="primary" icon={RefreshCw} onclick={updated} disabled={looking}>I updated it</Button>
+        <Button variant="ghost" onclick={dismissFirmware}>Continue anyway</Button>
       </div>
     {:else}
       <div class="badge"><CircleOff size={22} /></div>
@@ -127,6 +152,12 @@
     color: var(--color-text-2);
     background: var(--color-sunken);
     border: 1px solid var(--color-border);
+    border-radius: var(--radius-well);
+    user-select: text;
+  }
+  code {
+    padding: 1px var(--space-1);
+    background: var(--color-sunken);
     border-radius: var(--radius-well);
     user-select: text;
   }

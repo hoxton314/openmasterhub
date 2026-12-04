@@ -80,6 +80,21 @@ impl ModuleKind {
         }
     }
 
+    /// Oldest application firmware this driver works with, if the module needs a minimum.
+    /// The dial shows a garbled band instead of images on 01.00.03.00 (issue #51).
+    pub fn min_firmware(self) -> Option<&'static str> {
+        match self {
+            Self::Dial => Some("01.00.04.00"),
+            _ => None,
+        }
+    }
+
+    /// The minimum firmware, when `firmware` is older than it and the module needs an update.
+    pub fn firmware_update(self, firmware: Option<&str>) -> Option<&'static str> {
+        let min = self.min_firmware()?;
+        crate::firmware_older(firmware?, min).then_some(min)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Base => "base",
@@ -102,5 +117,13 @@ mod tests {
         assert_eq!(ModuleKind::from_pid(0x0206), Some(ModuleKind::Dial));
         assert_eq!(ModuleKind::from_pid(0x9991), Some(ModuleKind::Fader));
         assert_eq!(ModuleKind::from_pid(0x1234), None);
+    }
+
+    #[test]
+    fn old_dial_firmware_needs_an_update() {
+        assert_eq!(ModuleKind::Dial.firmware_update(Some("01.00.03.00")), Some("01.00.04.00"));
+        assert_eq!(ModuleKind::Dial.firmware_update(Some("01.00.04.00")), None);
+        assert_eq!(ModuleKind::Dial.firmware_update(None), None);
+        assert_eq!(ModuleKind::Keypad.firmware_update(Some("00.00.01.00")), None);
     }
 }

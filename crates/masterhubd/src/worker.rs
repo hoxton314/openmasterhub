@@ -65,6 +65,16 @@ impl Worker {
         // Display modules only answer version queries once in software mode.
         let firmware = self.dev.get_feature(kind.firmware_report()).ok().and_then(|r| parse_firmware_version(&r));
         log::info!("{} {} connected (fw {})", kind.name(), self.dev.info.serial, firmware.as_deref().unwrap_or("?"));
+        if let Some(min) = kind.firmware_update(firmware.as_deref()) {
+            // Images are still sent: the module may cope, and the app shows the warning.
+            log::warn!(
+                "{} {} has firmware {}, older than {min}; images may show as a garbled band. \
+                 Update it with the Cooler Master MasterHUB app",
+                kind.name(),
+                self.dev.info.serial,
+                firmware.as_deref().unwrap_or("?")
+            );
+        }
         self.controller
             .send(Msg::Connected { info: self.dev.info.clone(), firmware, commands: tx, needs_replug })
             .context("controller gone")?;
