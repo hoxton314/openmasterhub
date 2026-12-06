@@ -1,5 +1,8 @@
 # Releasing
 
+> Releases cover Linux and Windows. There is no macOS installer or release job yet; see
+> [`ROADMAP.md`](ROADMAP.md).
+
 Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed:
 
 - **Linux:** a tarball, published to the AUR as

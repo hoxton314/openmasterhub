@@ -7,7 +7,7 @@
 <p align="center">
   <b>Your MasterHUB, without the vendor app.</b><br>
   Open-source driver, service and desktop app for the Cooler Master MasterHUB modular controller,
-  on Linux and Windows.
+  on Linux and Windows, with macOS support new and built from source.
 </p>
 
 <p align="center">
@@ -24,14 +24,15 @@
 ## Why OpenMasterHUB
 
 - **Every shipping module works:** Base, 15-key IPS keypad, 5 faders, 3 knobs, 2 rollers and the
-  dial with its 240×240 screen, all verified on hardware.
+  dial with its 240×240 screen, all verified on hardware on Linux and Windows. On macOS the
+  roller sends no input yet (see [macOS](#macos)).
 - **What you see is your hub.** The editor draws your modules where they sit on your desk, turned
   the way you placed them, with what every screen shows right now, flat or as a 3D model you can
   turn. Click anything to change it.
 - **Setups for every mood.** Let the hub follow the app in front, step through scenes by hand
   while you stream, or mix both and pin a profile for a while.
 - **Live keys.** Clock, CPU/GPU load and temperature, RAM, volume and now playing with cover art,
-  drawn right on the keys and the dial.
+  drawn right on the keys and the dial (now playing is not available on macOS).
 - **Make it yours.** Three built-in themes and your own as a small JSON file.
 - **Plain text config, small and native.** One TOML file for your dotfiles, a Rust background
   service and a Tauri app. No Electron, no account, no cloud.
@@ -47,7 +48,8 @@ it does on press, release and hold:
 
 - **Keys** sends shortcuts and media keys (`ctrl+shift+t`, `playpause`, `f13`).
 - **Volume** and **Mute** change the default output, another output, a microphone, one app
-  (Discord, Spotify) or a group of apps (all your games), on Linux and Windows alike.
+  (Discord, Spotify) or a group of apps (all your games), on Linux and Windows alike. macOS changes
+  output and input devices only; it has no per-app volume.
 - **Command** runs anything: scripts, `playerctl`, `hyprctl`, `cmd` on Windows.
 - **Page**, **Folder**, **Back**, **Profile**, **Setup** and **Pin** move around your own layouts,
   so 15 keys hold as many actions as you need.
@@ -88,7 +90,8 @@ A setup is a set of profiles plus how they switch:
 - **Follow** changes the profile with the app in front. Give each profile window classes (or
   `.exe` names on Windows) with `*` wildcards, pick them from the windows open right now, and
   try a window to see which profile it would get. Works on Hyprland and KDE Plasma (the KWin
-  script loads by itself) and on Windows.
+  script loads by itself), on Windows and on macOS (the frontmost app's bundle id, such as
+  `com.obsproject.obs-studio`).
 - **Manual** keeps the profiles in order and ignores focus: step through *Starting soon → Live →
   BRB → Ending* from the dial, a key or a shortcut.
 - **Hybrid** follows the app until you **pin** a profile, and the pin lets go on a timeout, the
@@ -192,6 +195,7 @@ tracking, draws the modules it found where they sit, and helps you pick your fir
 | --- | --- |
 | **Arch Linux** | `yay -S openmasterhub-bin` ([AUR](https://aur.archlinux.org/packages/openmasterhub-bin)) |
 | **Windows** | `OpenMasterHUB_<version>_x64-setup.exe` from the [latest release](https://github.com/hoxton314/openmasterhub/releases/latest) |
+| **macOS** | build from source, below (no installer or autostart yet) |
 | **Anything else** | build from source, below |
 
 Quit the vendor MasterHUB app first, because the two fight over the modules.
@@ -218,6 +222,33 @@ Volume uses Core Audio and now playing uses the Windows media sessions (Spotify,
 most players). Windows has no temperature sensors a normal user can read, so `cpu_temp` (and
 the GPU widgets without an NVIDIA driver) show values while
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) runs.
+
+### macOS
+
+New, and so far built from source only; there is no `.dmg`, notarised build or autostart yet.
+You need Rust, Node 22 and the Xcode command line tools. Quit the vendor app, then:
+
+```sh
+cargo run -p masterhubd -- --list      # the modules it finds
+cargo run -p masterhubd                # the service; on first run it writes a starter config
+```
+
+The config is `~/Library/Application Support/openmasterhub/config.toml`. To run the app against
+the service, follow *Developing the app* below (an empty
+`app/src-tauri/binaries/masterhubd-<host-triple>` file, for example
+`masterhubd-aarch64-apple-darwin`, must exist for `tauri-build`). What works and what does not, from the code:
+
+- **Modules:** found and driven through hidapi's IOKit backend. No Input Monitoring permission
+  is needed. The roller sends no input yet, see `docs/PROTOCOL.md`.
+- **Key presses** use `CGEventPost`: allow `masterhubd` (or the terminal that started it) in
+  System Settings › Privacy & Security › Accessibility, or macOS drops the keys silently.
+- **Focus profiles** follow the frontmost app's bundle id. Window titles need the Screen
+  Recording permission.
+- **Volume and mute** work for output and input devices; per-app volume and audio groups have no
+  effect.
+- **Widgets:** clock, CPU, RAM, GPU load, CPU and GPU temperature and volume. `now_playing` shows
+  nothing, because macOS only gives now-playing data to Apple's own apps.
+- The service socket is `openmasterhub.sock` in the user's private temp directory.
 
 ### From source (Linux)
 
@@ -256,7 +287,7 @@ a compositor with `wlr-layer-shell` (Hyprland, Sway, KDE; not GNOME).
 
 ```sh
 cd app
-npm install
+npm ci
 npx tauri dev        # the app, talking to a running masterhubd
 npm run dev          # just the UI in a browser at http://localhost:5174, with a sample hub
 ```
@@ -265,8 +296,9 @@ npm run dev          # just the UI in a browser at http://localhost:5174, with a
 
 Open **OpenMasterHUB**, click a key, knob, fader, roller or the dial, and edit it. Changes
 apply to the hardware immediately. The configuration lives in
-`~/.config/openmasterhub/config.toml` (Windows: `%APPDATA%\openmasterhub\config.toml`); see [`examples/config.toml`](examples/config.toml) for
-every option. The service reloads the file when it is edited by hand.
+`~/.config/openmasterhub/config.toml` (Windows: `%APPDATA%\openmasterhub\config.toml`, macOS:
+`~/Library/Application Support/openmasterhub/config.toml`); see
+[`examples/config.toml`](examples/config.toml) for every option. The service reloads the file when it is edited by hand.
 
 ## Components
 
@@ -274,11 +306,12 @@ every option. The service reloads the file when it is edited by hand.
 |---|---|
 | `masterhub-proto` | Wire protocol: command encoding and input decoding, no I/O |
 | `masterhub-core` | Config model, Base slot layout, face/widget rendering, IPC protocol and client |
-| `masterhubd` | Background service: drives the hardware over hidraw, profiles/pages/folders, live widgets, per-app profiles (Hyprland or KDE Plasma on Linux, focused program on Windows), local IPC for the app |
+| `masterhubd` | Background service: drives the hardware (hidraw on Linux, hidapi on Windows and macOS), profiles/pages/folders, live widgets, per-app profiles (Hyprland or KDE Plasma on Linux, focused program on Windows, frontmost app on macOS), local IPC for the app |
 | `masterhub-games` | Opt-in game modes over the live surface ([`docs/GAME_MODES.md`](docs/GAME_MODES.md)); `masterhub-games-render` draws their faces |
 | `app/` (`openmasterhub`) | Tauri desktop app (Svelte UI): live picture of your hub, click-to-configure editor, setups, library, themes |
 
-Protocol documentation: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) and `docs/protocol-*.md`.
+Protocol documentation: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (verified on hardware) and
+`docs/protocol-*.md` (reverse-engineering notes on the vendor's SDK).
 
 ## Notes
 
@@ -289,5 +322,9 @@ Protocol documentation: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) and `docs/protoco
   images. The app and the log tell you when an update is needed: stop `masterhubd`, update the
   firmware with Cooler Master's MasterHUB app, quit it, then replug the MasterHUB.
 - `tools/` contains the Python probe and usbmon scripts used while reverse-engineering.
+- `docs/protocol-*.md` and `docs/app-architecture.md` describe the *vendor's* SDK and app, as
+  decompiled, not this repository's code. [`docs/PROTOCOL.md`](docs/PROTOCOL.md) is what was
+  verified on hardware.
+- Contributing, including a first pull request: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - Releases and the AUR package are built by CI; see [`docs/RELEASING.md`](docs/RELEASING.md).
 - What comes next: [`docs/ROADMAP.md`](docs/ROADMAP.md).

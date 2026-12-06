@@ -6,10 +6,10 @@ the app around it.
 
 ## Where theme files live
 
-| | Linux | Windows |
-|---|---|---|
-| Your themes | `~/.config/openmasterhub/themes/*.json` | `%APPDATA%\openmasterhub\themes\*.json` |
-| Bundled themes | `app/src/themes/{dark,light,signal}.json` in this repository | |
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Your themes | `~/.config/openmasterhub/themes/*.json` | `%APPDATA%\openmasterhub\themes\*.json` | `~/Library/Application Support/openmasterhub/themes/*.json` |
+| Bundled themes | `app/src/themes/{dark,light,signal}.json` in this repository | | |
 
 Your themes show up in **Settings › Appearance**. A file that can't be used is listed there with
 the reason, and is never applied. A theme with the same `id` as a bundled one replaces it.

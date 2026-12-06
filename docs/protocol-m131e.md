@@ -1,5 +1,12 @@
 # CM_M131E "1.3” Dial Encoder" module: wire protocol
 
+> **This documents Cooler Master's vendor SDK and app (decompiled), not this repository.** File
+> names such as `stackaddon.node`, `background.pretty.js` and the `.dll` decompiles belong to the
+> vendor's software. The code in this repo that implements the protocol is
+> `crates/masterhub-proto/` (encoding and decoding, no I/O) and `crates/masterhubd/src/hid/`
+> (opening the devices and moving reports). The findings *verified on hardware* are in
+> [`PROTOCOL.md`](PROTOCOL.md); where this file disagrees with it, `PROTOCOL.md` and the code win.
+
 Device: VID `0x2516`, PID `0x0206`. The add-on falls back to PID **`0x9994`** when `0x0206` fails to open
 (`stackaddon.node.c:4953/4974`), which is probably the bootloader / recovery PID, as with M4315's `0x9997`.
 The app calls the module "1.3” Dial Encoder" (`dialEncoder`, `knobx1`, model type `'m131'`). Its firmware file is

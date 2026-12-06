@@ -20,7 +20,7 @@ the game's memory.
 
 ## Switching a game on
 
-**In the app** (Windows and Linux): open **Game modes** in the sidebar and click a game. The
+**In the app** (Windows and Linux; game modes are not tested on macOS): open **Game modes** in the sidebar and click a game. The
 dialog shows:
 
 - the game folder it found through Steam (**Browse…** picks another one: GOG, Heroic,

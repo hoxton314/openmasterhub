@@ -1,6 +1,6 @@
 # Roadmap
 
-Platform order: **Linux → Windows → macOS**. One GUI on every OS (Tauri + Svelte in `app/`),
+Platform order: **Linux → Windows → macOS** (macOS is under way). One GUI on every OS (Tauri + Svelte in `app/`),
 one service (`masterhubd`) with a thin platform layer per OS. Linux behaviour must stay
 identical while other platforms are added.
 
@@ -18,7 +18,7 @@ identical while other platforms are added.
     built by CI and attached to the release.
   - Verified in a Windows 11 VM with the modules passed through (see `docs/PROTOCOL.md`, Windows).
 
-- **Windows, W2 and the rest** (unreleased, not yet verified on hardware):
+- **Windows, W2 and the rest** (released by 2.1.0; not yet verified on hardware):
   - widgets: `volume` through Core Audio (`audio/windows.rs`), `now_playing` through SMTC with
     the thumbnail as cover art, `cpu_temp` and non-NVIDIA GPU widgets from
     LibreHardwareMonitor's (or OpenHardwareMonitor's) WMI namespace while it runs
@@ -34,11 +34,11 @@ identical while other platforms are added.
     whose process exited, as on Linux.
   - the service log is capped at 1 MiB (one previous log kept).
 
-- **Resume from suspend** (unreleased, issue 32): on Linux the service notices a resume
+- **Resume from suspend** (released by 2.1.0, issue 32): on Linux the service notices a resume
   (`CLOCK_BOOTTIME` vs `CLOCK_MONOTONIC`) and 2 s later reconnects every module, because the
   kernel may reset the keypad without disconnecting it. Not detected on Windows yet.
 
-- **Claude Code session keys** (unreleased): `claude_session` widget and `session` action, a
+- **Claude Code session keys** (released by 2.1.0): `claude_session` widget and `session` action, a
   Claude profile in `examples/config.toml`. `[status] sort` (`urgent` by default, `changed`, `started`)
   and paging through more sessions than keys with the left roller (`sessions` action). Finished
   sessions you have checked (focused in the desktop app, or brought up from the hub) are faded,
@@ -61,17 +61,33 @@ identical while other platforms are added.
    from the maintainer: a paid OV/EV certificate or Azure Trusted Signing. Then sign in
    `build-windows.yml`.
 
-## Then: macOS
+## macOS (in progress)
 
-- HID through hidapi (IOKit backend); check whether macOS needs Input Monitoring permission
-  for HID access.
-- Key injection: `CGEventPost` (needs Accessibility permission).
-- Focus: `NSWorkspace` frontmost application (bundle id).
-- Audio: output and input volume through CoreAudio; per-app volume needs a virtual audio
-  driver, so leave it out.
-- Widgets: CoreAudio volume, `MediaRemote` now playing (private framework) or skip, IOKit /
-  SMC temperatures.
-- Packaging: Tauri `.app`/`.dmg`, notarisation, LaunchAgent for the service.
+Landed in #57 to #60 (build baseline, HID and IPC, keyboard/focus/audio, GPU and temperature
+widgets). CI runs clippy and the tests on Apple silicon, and clippy on the Intel target.
+`docs/PROTOCOL.md` has what was checked on a Mac mini.
+
+- Done in the service:
+  - HID through hidapi (IOKit), socket detection from `LocationID`, no Input Monitoring needed
+    (`hid/macos.rs`, `hid/hidapi.rs`).
+  - Key injection with `CGEventPost`, which needs the Accessibility permission
+    (`keyboard/macos.rs`).
+  - Focus: the frontmost app's bundle id (`focus/macos.rs`).
+  - Audio: output and input volume and mute through CoreAudio (`audio/macos.rs`). Per-app
+    volume needs a virtual audio driver, so it is left out.
+  - Widgets: CPU, RAM, GPU load, and CPU and GPU temperature from the SMC (`stats/macos.rs`).
+  - Config in `~/Library/Application Support/openmasterhub/`, socket in the user temp directory,
+    starter config on first run.
+- To do:
+  - The roller sends no input reports on macOS; the next step is a USB capture
+    (`docs/PROTOCOL.md`).
+  - Now playing: `MediaRemote` only answers Apple's apps since macOS 15.4, so it stays
+    unavailable unless another source turns up.
+  - Packaging: Tauri `.app`/`.dmg`, notarisation, a LaunchAgent for the service (the app starts
+    `masterhubd` from next to itself when it is not running, but nothing starts it at login), and
+    the autostart switches in Settings › Service.
+  - Claude Code session keys and the Claude Desktop integration have macOS code paths but are
+    unchecked on a Mac; game modes are not ported.
 
 ## Anytime
 

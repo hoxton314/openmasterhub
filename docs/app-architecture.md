@@ -1,5 +1,25 @@
 # MasterHUB vendor app: application-level architecture
 
+> **This documents Cooler Master's own Windows app, not this repository.** File names such as
+> `background.pretty.js`, `hub_daemon/main.js`, `App.vue` or `stackaddon.node` belong to the
+> vendor's Electron app and were read from a decompiled copy of it. You will not find them here.
+> It is reverse-engineering background for people who want to know why the hardware behaves as it
+> does. The "On Linux ..." and "Suggested Linux behaviour" notes are advice written before the
+> driver existed. What OpenMasterHUB does today lives here:
+>
+> | Topic | In this repo |
+> |---|---|
+> | USB discovery, sockets (slots), reading and writing reports | `crates/masterhubd/src/hid/` (`linux.rs`, `windows.rs`, `macos.rs`, shared `hidapi.rs`), `crates/masterhub-core/src/layout.rs` |
+> | Command and input encoding | `crates/masterhub-proto/` |
+> | CPU, GPU, RAM, temperature and now-playing widgets | `crates/masterhubd/src/stats.rs`, with `stats/windows.rs` and `stats/macos.rs` |
+> | Volume and per-app volume | `crates/masterhubd/src/audio/` |
+> | Key presses | `crates/masterhubd/src/keyboard/` |
+> | Per-app profiles (focused window) | `crates/masterhubd/src/focus/` |
+> | Profiles, pages, setups, config file | `crates/masterhub-core/src/config.rs`, `crates/masterhubd/src/controller.rs` |
+> | The desktop app | `app/` (Tauri and Svelte, not Electron or Vue) |
+>
+> OpenMasterHUB does not read the vendor's `.mhz` profiles or use its socket.io daemon.
+
 Status: derived from static analysis of the vendor Windows app (Electron main
 `background.pretty.js`, the Vue renderer sources recovered from source maps
 under `hub_src/src`, the `stackaddon.node` native addon, and the
@@ -64,7 +84,7 @@ Notes:
 - It sends `replyBaseDeviceCheck {deviceM131, deviceM005S, deviceM002, deviceM003, deviceM4315, deviceM3704, deviceM4300, deviceM4600, deviceM5000, deviceBase, deviceM0x64}`.
 - If `VUE_APP_FORCE_SHOW_DEVICE` is set, main sends fabricated device lists instead (debug).
 
-On Linux, `portNumbers` is the sysfs path (`<bus>-<p1>.<p2>.<p3>…` gives `[p1,p2,p3…]`). Use `(busnum, p1)` instead of the address sum.
+On Linux (advice at the time), `portNumbers` is the sysfs path (`<bus>-<p1>.<p2>.<p3>…` gives `[p1,p2,p3…]`). Use `(busnum, p1)` instead of the address sum.
 
 ### 2.2 Parent and port resolution (`App.vue arrayContainsSerialNumber(deviceBase, basex64, moduleRow)`, line 572)
 
@@ -411,7 +431,7 @@ The renderer also uses `localStorage` for: `obsConnection {obsIp, obsPort, obsPw
 
 ### 5.6 System info (LCD "CPU/GPU temperature/usage" modes)
 
-`hub_daemon/main.js` is a separate Electron process that hosts a socket.io server on `:3636`. It calls `addonStack.initCpuid(cb)` and polls `fetchSysInfo()` every 1 s. The GUI sends `"message"` once a second and the daemon replies with `{cpuUtilization, cpuTemperature, gpuUtilization:[…], gpuTemperature:[…]}`. The renderer maps that into `systemRTInfo.cpuLoad/cpuTemp/gpuLoad/gpuTemp`, using GPU index 0, and the dial LCD redraws every 1 s. On Linux use hwmon/`/proc/stat` plus the NVML/amdgpu sysfs equivalents directly.
+`hub_daemon/main.js` is a separate Electron process that hosts a socket.io server on `:3636`. It calls `addonStack.initCpuid(cb)` and polls `fetchSysInfo()` every 1 s. The GUI sends `"message"` once a second and the daemon replies with `{cpuUtilization, cpuTemperature, gpuUtilization:[…], gpuTemperature:[…]}`. The renderer maps that into `systemRTInfo.cpuLoad/cpuTemp/gpuLoad/gpuTemp`, using GPU index 0, and the dial LCD redraws every 1 s. This repo has no such daemon: `masterhubd` reads the values itself in `crates/masterhubd/src/stats.rs` (Linux: `/proc/stat`, hwmon, NVML, amdgpu sysfs; Windows: `stats/windows.rs`; macOS: `stats/macos.rs`).
 
 ---
 
@@ -428,7 +448,7 @@ What the code shows:
 - ARGB LEDs keep running the last mode, colour and brightness that was sent, because the effect runs in the module MCU. The app always passes `saveFw=false`, so whether settings survive a power cycle depends on firmware defaults. The default seen in the app is rainbow, `#743ADF`, brightness 50.
 - LCD backlight levels are likewise only set at runtime.
 
-Suggested Linux behaviour:
+Suggested Linux behaviour (written before the driver; `masterhubd` never sends hardware mode, see "Firmware quirk" in `PROTOCOL.md`, and blanks the screens on exit instead):
 
 - On start: enumerate, then `Set_Sw_Mode(true)` on every M4315 and M131E, then push the current page.
 - On exit, suspend (logind `PrepareForSleep`) or crash-safe shutdown: `Set_Sw_Mode(false)`, so the device falls back to its own animation instead of showing stale images.
@@ -436,7 +456,7 @@ Suggested Linux behaviour:
 
 ---
 
-## 7. Implications for the Linux app (summary)
+## 7. Implications for the Linux app (summary, written before the driver existed)
 
 1. **Discovery.** Use udev/sysfs (or libusb) and match VID `2516` against **both** PID sets. For each Base, find the topmost `067b:2586` ancestor that has the Base MCU at least 2 levels below it. The port suffix below that hub, joined as digits, is the slot key. Look up `(module type, port string)` → (cells, rotation) using §2.3. Group by Base. Re-scan on udev add/remove instead of polling every 2 s.
 2. **Input.** One reader per hidraw node, blocking or epoll. Do not poll at 20 ms with single reads. Keys are edge-triggered (press **and** release: hotkeys are held). Faders are absolute 0..100, so diff them to find the moved fader. Encoders and rollers send ±1 per report. Dial long-press is ≥600 ms.

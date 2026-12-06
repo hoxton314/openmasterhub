@@ -1,8 +1,10 @@
 # OpenMasterHUB — notes for agents
 
 Open-source driver, service and app for the Cooler Master MasterHUB. Read `README.md` for the
-layout, `docs/ROADMAP.md` for what to do next, `docs/PROTOCOL.md` for the wire protocol and
-`docs/RELEASING.md` for releases.
+layout, `CONTRIBUTING.md` for how to add a widget or template, `docs/ROADMAP.md` for what to do
+next, `docs/PROTOCOL.md` for the wire protocol (verified on hardware) and `docs/RELEASING.md` for
+releases. `docs/protocol-*.md` and `docs/app-architecture.md` describe the *vendor's* SDK and app,
+decompiled; their file names (`hub_daemon/main.js`, ...) are not in this repo.
 
 ## Hardware rules
 
@@ -20,7 +22,7 @@ layout, `docs/ROADMAP.md` for what to do next, `docs/PROTOCOL.md` for the wire p
 ## Building
 
 ```sh
-cargo clippy --locked --all-targets -- -D warnings   # CI runs this on Linux and Windows
+cargo clippy --locked --all-targets -- -D warnings   # CI runs this on Linux, Windows and macOS
 cargo test --locked
 cargo run -p masterhubd -- --list                     # list connected modules
 cargo run -p masterhubd -- --config path.toml --check # validate a config
@@ -33,6 +35,18 @@ The app crate is `openmasterhub-app`. `tauri-build` requires the sidecar file
 to exist; for clippy/dev empty files are enough (CI touches them), for an installer copy the
 real binaries there.
 
+### macOS
+
+- Rust stable and Node 22. CI runs clippy and the tests on Apple silicon, and clippy on the Intel target.
+- Config: `~/Library/Application Support/openmasterhub/config.toml`. The socket is
+  `openmasterhub.sock` in the user's private temp directory (`confstr`), not `$TMPDIR`.
+- Keys need the Accessibility permission for the process that runs `masterhubd`; window titles
+  need Screen Recording. The modules are opened exclusively (hidapi's default); shared access
+  can leave the keypad and dial stuck (`docs/PROTOCOL.md`).
+- No installer, LaunchAgent or autostart yet; `now_playing` and per-app volume are unavailable.
+- For `tauri-build` the placeholder is `binaries/masterhubd-aarch64-apple-darwin` (or
+  `x86_64-apple-darwin`).
+
 ### Windows
 
 - Rust stable (MSVC toolchain), Node 22, WebView2 (preinstalled on Windows 11).
@@ -43,8 +57,8 @@ real binaries there.
 
 ## Conventions
 
-- Platform code lives behind `cfg` in `crates/masterhubd/src/{hid,keyboard,focus,audio}/{linux,windows}.rs`,
-  `stats/windows.rs` and small `#[cfg(windows)]` functions (`stats.rs`, `actions.rs`,
+- Platform code lives behind `cfg` in `crates/masterhubd/src/{hid,keyboard,focus,audio}/{linux,windows,macos}.rs`
+  (`hid/hidapi.rs` is shared by Windows and macOS), `stats/{windows,macos}.rs` and small `#[cfg(windows)]` functions (`stats.rs`, `actions.rs`,
   `claude.rs`). Keep Linux behaviour unchanged. The local `mod windows` shadows the `windows`
   crate, so import it as `self::windows`.
 - Match the existing style: short doc comments, `anyhow` errors, `log` for diagnostics.
