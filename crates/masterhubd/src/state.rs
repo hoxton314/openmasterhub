@@ -19,11 +19,14 @@ pub struct State {
 }
 
 /// `$XDG_STATE_HOME/openmasterhub/state.json` (`~/.local/state/…`), on Windows
-/// `%LOCALAPPDATA%\openmasterhub\state.json`.
+/// `%LOCALAPPDATA%\openmasterhub\state.json`, on macOS
+/// `~/Library/Application Support/openmasterhub/state.json`.
 pub fn default_path() -> Option<PathBuf> {
     #[cfg(windows)]
     let dir = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let dir = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"));
+    #[cfg(not(any(windows, target_os = "macos")))]
     let dir = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|d| d.is_absolute())

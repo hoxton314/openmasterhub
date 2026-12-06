@@ -526,7 +526,20 @@ fn find_default_font() -> Option<PathBuf> {
     ["segoeuib.ttf", "arialbd.ttf", "segoeui.ttf"].into_iter().map(|f| fonts.join(f)).find(|p| p.exists())
 }
 
-#[cfg(not(windows))]
+/// A bold sans font that ships with macOS (`ab_glyph` reads single `.ttf`, not `.ttc`).
+#[cfg(target_os = "macos")]
+fn find_default_font() -> Option<PathBuf> {
+    [
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Verdana Bold.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|p| p.exists())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn find_default_font() -> Option<PathBuf> {
     let out = std::process::Command::new("fc-match").args(["-f", "%{file}", "sans:bold"]).output().ok()?;
     let p = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());

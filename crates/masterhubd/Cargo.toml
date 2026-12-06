@@ -29,7 +29,12 @@ pulseaudio = "0.3.2"
 zbus = "5.19.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Exclusive opening (hidapi's macOS default) detaches the system HID driver, whose own requests
+# can leave the keypad and dial not responding; it also keeps other programs off the modules.
+hidapi = { version = "2.6.7", default-features = false }
 libc = "0.2.190"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
 
 [target.'cfg(windows)'.dependencies]
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }

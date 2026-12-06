@@ -167,3 +167,29 @@ Feature `0x31` returns `31 14 00…` and feature `0x36` returns `36 10 <5 bytes>
 Windows HID detail: a feature GET that a module answers with zero bytes is reported by Windows as an error rather than as 0 bytes, so `command()` treats that as an empty read-back.
 
 Not yet verified: socket detection from `DEVPKEY_Device_LocationPaths`. A VM only sees the passed-through HID devices, not the Base's internal hubs, so this needs a real Windows PC.
+
+## macOS (verified 2026-12-06, Mac mini, Apple silicon, macOS 27)
+
+`masterhubd` (hidapi's IOKit backend) finds and drives the modules:
+- discovery, software mode and read-back, firmware GETs
+- input from the keypad, dial, knobs and the Base (tilt sensor)
+- socket detection: hidapi's path is `DevSrvsID:<IORegistry entry ID>`; the `IOHIDDevice` there
+  has a `LocationID` whose hex digits after the top byte are the hub ports from the root down
+  (`0x00114300` → `1.1.4.3`), the same numbers Linux shows in sysfs
+- no Input Monitoring permission is needed: the modules are Consumer Control (`0x0C`/`0x01`)
+  devices with vendor reports, not keyboards or mice
+
+**Open the modules exclusively** (`kIOHIDOptionsTypeSeizeDevice`, hidapi's macOS default). macOS
+attaches its own HID event driver to them; with shared access the keypad and dial intermittently
+stop answering control transfers (`IOHIDDeviceGetReport`/`SetReport` fail with `0xE00002ED`
+"device not responding", then every SET times out with `0xE00002D6`) until they are replugged.
+It looks like the firmware's "ignored the switch to software mode" case, but the screens stay
+blank instead of going back to the logo. Shared: the keypad or dial got stuck in 2 of 6 service
+starts and in the first of 5 quick restarts; exclusive: 10 of 10 restarts clean, with gaps down
+to 2 s.
+
+A feature GET a module ignores comes back as 0 bytes, as on Linux.
+
+Not working yet: the **roller** sends no input reports on macOS, in shared or exclusive mode,
+although it opens and answers its firmware GET (01.00.03.01). It once dropped off USB for 5 s
+while being rolled. The same module works on Linux.

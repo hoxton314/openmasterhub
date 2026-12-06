@@ -8,22 +8,21 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{HidDevice, enumerate};
 
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub use self::windows::{HidDevice, enumerate};
-
+#[cfg(any(windows, target_os = "macos"))]
+mod hidapi;
+#[cfg(any(windows, target_os = "macos"))]
+pub use self::hidapi::{HidDevice, enumerate};
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::{HidDevice, enumerate};
+#[cfg(windows)]
+mod windows;
 
 /// A connected MasterHUB module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleInfo {
     pub kind: ModuleKind,
     pub serial: String,
-    /// OS device path (`/dev/hidrawN`, `\\?\HID#VID_2516…`).
+    /// OS device path (`/dev/hidrawN`, `\\?\HID#VID_2516…`, `DevSrvsID:4294971234`).
     pub path: String,
     /// USB port numbers from the root hub down (`3-1.2.2` → `[1, 2, 2]`), used to work out
     /// which Base socket the module is in.
@@ -43,9 +42,26 @@ pub(crate) fn parse_location_path(path: &str) -> Option<Vec<u8>> {
     (!ports.is_empty() && path.contains("USBROOT(")).then_some(ports)
 }
 
+/// macOS USB location ID → USB port numbers: the top byte is the controller, then one hex digit
+/// per hub port from the root down, ending at the first zero: `0x00114300` → `[1, 1, 4, 3]`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn parse_location_id(id: u32) -> Option<Vec<u8>> {
+    let ports: Vec<u8> = (0..6).rev().map(|i| ((id >> (i * 4)) & 0xF) as u8).take_while(|&p| p != 0).collect();
+    (!ports.is_empty()).then_some(ports)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_location_path;
+    use super::{parse_location_id, parse_location_path};
+
+    #[test]
+    fn location_ids() {
+        assert_eq!(parse_location_id(0x0012_3000), Some(vec![1, 2, 3]));
+        assert_eq!(parse_location_id(0x0011_4300), Some(vec![1, 1, 4, 3]));
+        assert_eq!(parse_location_id(0x0211_4300), Some(vec![1, 1, 4, 3]));
+        assert_eq!(parse_location_id(0x0012_3456), Some(vec![1, 2, 3, 4, 5, 6]));
+        assert_eq!(parse_location_id(0x0100_0000), None);
+    }
 
     #[test]
     fn location_paths() {
