@@ -219,7 +219,21 @@ pub fn process_table() -> std::collections::HashMap<u32, (u32, String)> {
     procs
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+fn claude_pid() -> Option<u32> {
+    const SHELLS: [&str; 6] = ["sh", "bash", "dash", "zsh", "fish", "ksh"];
+    let mut pid = std::os::unix::process::parent_id();
+    for _ in 0..8 {
+        let name = crate::focus::program_name(pid)?;
+        if !SHELLS.contains(&name.as_str()) {
+            return Some(pid);
+        }
+        pid = crate::focus::parent_pid(pid)?;
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn claude_pid() -> Option<u32> {
     None
 }
@@ -341,7 +355,8 @@ pub fn bring_up(pid: Option<u32>, file: Option<&SessionFile>) {
 
 #[cfg(not(windows))]
 fn open_link(link: &str) -> anyhow::Result<()> {
-    std::process::Command::new("xdg-open").arg(link).spawn()?;
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(link).spawn()?;
     Ok(())
 }
 

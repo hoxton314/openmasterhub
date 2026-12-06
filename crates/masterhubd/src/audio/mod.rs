@@ -1,6 +1,7 @@
 //! Volume and mute of output and input devices and of apps, for `volume`/`mute` actions and the
 //! volume widget. Linux: the PulseAudio protocol, served by PulseAudio or `pipewire-pulse`.
-//! Windows: Core Audio (`IAudioEndpointVolume`, `ISimpleAudioVolume` per audio session).
+//! Windows: Core Audio (`IAudioEndpointVolume`, `ISimpleAudioVolume` per audio session). macOS:
+//! CoreAudio device volume and mute only; per-app volume would need a virtual audio driver.
 //!
 //! A fader that sets an app's level is remembered, so apps that start playing later (a game
 //! launched after the fader moved) get the same level and mute state.
@@ -264,7 +265,6 @@ fn started_by_steam(pid: u32) -> bool {
 }
 
 /// The first device whose name or description matches `pattern`.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn pick<'a, T>(items: &'a [T], pattern: &str, names: impl Fn(&T) -> [&str; 2]) -> Result<&'a T> {
     match items.iter().find(|d| names(d).iter().any(|n| glob_match(pattern, n))) {
         Some(d) => Ok(d),

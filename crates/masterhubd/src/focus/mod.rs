@@ -1,6 +1,7 @@
 //! Follows the focused application and reports it to the controller (`Msg::ActiveApp`) for
 //! per-app profiles. Linux: the window class from Hyprland, or from KWin on KDE Plasma. Windows:
-//! the focused program's exe name (`obs64.exe`). Also brings a process's window to the front
+//! the focused program's exe name (`obs64.exe`). macOS: the frontmost app's bundle id
+//! (`com.obsproject.obs-studio`). Also brings a process's window to the front
 //! (`raise`) and lists the apps with open windows (`open_apps`).
 
 #[cfg(target_os = "linux")]
@@ -36,7 +37,12 @@ pub fn backend() -> Option<&'static str> {
     Some("win32")
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+pub fn backend() -> Option<&'static str> {
+    Some("macos")
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn backend() -> Option<&'static str> {
     None
 }
@@ -53,7 +59,10 @@ pub fn program_name(pid: u32) -> Option<String> {
     exe_name(pid)
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+pub use self::macos::program_name;
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn program_name(_pid: u32) -> Option<String> {
     None
 }
@@ -67,13 +76,16 @@ fn window_list() -> anyhow::Result<Vec<(String, String)>> {
 #[cfg(windows)]
 use self::windows::window_list;
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+use self::macos::window_list;
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn window_list() -> anyhow::Result<Vec<(String, String)>> {
     Ok(Vec::new())
 }
 
 /// No focus source on this platform yet: per-app profiles stay inactive.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn spawn(_controller: std::sync::mpsc::Sender<crate::controller::Msg>) {
     log::warn!("following the focused application is not supported on this platform yet");
 }
@@ -115,8 +127,13 @@ mod windows;
 #[cfg(windows)]
 pub use self::windows::{exe_name, raise, spawn};
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use self::macos::{parent_pid, raise, spawn};
+
 /// Focus the window of a process, or of its nearest ancestor that has one.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn raise(_pid: u32, _title: Option<&str>) -> anyhow::Result<()> {
     anyhow::bail!("not supported on this platform")
 }
