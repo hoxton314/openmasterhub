@@ -1,5 +1,7 @@
 # Live surface
 
+> Tested on Linux and Windows, not on macOS.
+
 Other programs can take over hub controls through the service's local socket. These are
 newline-delimited JSON requests, the same as the rest of the IPC in `docs/app-architecture.md`.
 A client claims controls, draws its own keys and dial, sets LEDs and gets the inputs. The

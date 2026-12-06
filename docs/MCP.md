@@ -45,6 +45,8 @@ On Windows the installer does not put `masterhubd.exe` on `PATH`; use its full p
 folder the app is installed in. Settings › AI agents shows both snippets with the right path
 for your install, and a copy button.
 
+The MCP server has not been tested on macOS.
+
 Then ask, for example: *"Make an OBS profile: scene keys on the first row, mute the mic on the
 dial press, and use it in my Stream setup."*
 

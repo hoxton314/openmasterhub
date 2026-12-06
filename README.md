@@ -24,7 +24,8 @@
 ## Why OpenMasterHUB
 
 - **Every shipping module works:** Base, 15-key IPS keypad, 5 faders, 3 knobs, 2 rollers and the
-  dial with its 240×240 screen, all verified on hardware.
+  dial with its 240×240 screen, all verified on hardware on Linux and Windows. On macOS the
+  roller sends no input yet (see [macOS](#macos)).
 - **What you see is your hub.** The editor draws your modules where they sit on your desk, turned
   the way you placed them, with what every screen shows right now, flat or as a 3D model you can
   turn. Click anything to change it.

@@ -11,7 +11,7 @@ On the Base, with several sessions open, the most urgent one wins:
 | working | `#0060ff` | every other session is busy, or waits for its background agents |
 | (none) | your `[leds] base` colour | no Claude Code session is open, or all are finished and checked |
 
-Works on Linux and Windows. The service forgets a session whose `claude` process has exited,
+Works on Linux and Windows; not tested on macOS. The service forgets a session whose `claude` process has exited,
 even if it never sent `SessionEnd`.
 
 ### Sessions over SSH
