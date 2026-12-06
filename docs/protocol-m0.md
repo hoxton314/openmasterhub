@@ -1,5 +1,12 @@
 # M0 family wire protocol (Base, Fader, Knob, Roller)
 
+> **This documents Cooler Master's vendor SDK and app (decompiled), not this repository.** File
+> names such as `stackaddon.node`, `background.pretty.js` and the `.dll` decompiles belong to the
+> vendor's software. The code in this repo that implements the protocol is
+> `crates/masterhub-proto/` (encoding and decoding, no I/O) and `crates/masterhubd/src/hid/`
+> (opening the devices and moving reports). The findings *verified on hardware* are in
+> [`PROTOCOL.md`](PROTOCOL.md); where this file disagrees with it, `PROTOCOL.md` and the code win.
+
 Status: **static analysis only**. Nothing here has been checked against a USB capture yet.
 
 Sources:
@@ -347,7 +354,7 @@ Windows `hid_open_path` also calls `HidD_SetNumInputBuffers(…, 0x40)`, so 64 i
 | 9 | `hid_init` failed or the device could not be opened |
 | 10 | already connected (`Connect_*` called on an open handle) |
 
-## 8. Minimal Linux implementation notes
+## 8. Minimal Linux implementation notes (advice from before the driver; the real one is `crates/masterhubd/src/hid/linux.rs`)
 
 - Use hidraw:
   - writes: `write(fd, [0x02, op, args…] zero-padded to 64)`;

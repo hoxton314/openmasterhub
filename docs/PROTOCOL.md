@@ -1,6 +1,12 @@
 # MasterHUB USB protocol notes
 
-Status: **in progress**, descriptor-level facts are confirmed and everything else is a hypothesis until captured.
+What was seen on real hardware, and the entry point to the protocol docs. The wire format is
+implemented in `crates/masterhub-proto/` and driven by `crates/masterhubd/src/hid/`. The
+`protocol-*.md` files and [`app-architecture.md`](app-architecture.md) are different: they are
+reverse-engineering notes on the **vendor's** SDK and Windows app (static analysis of their
+decompiled code, not code from this repo).
+
+Status: the sections marked "verified" or "confirmed" were checked on hardware. Anything else (in particular the `protocol-*.md` files) is static analysis of vendor code and a hypothesis until captured.
 
 ## Topology
 
@@ -53,13 +59,14 @@ Raw descriptors are saved in `docs/descriptors/`.
 | M0         | `0x0202` / `0x9996` | Knob                    |
 | M0         | `0x0204` / `0x9995` | Roller (Wheel)          |
 | M4315      | `0x01fe` / `0x9997` | 15xKey w/ IPS           |
-| M131E      | `0x0206` / `0x9994` | display module (TBD)    |
+| M131E      | `0x0206` / `0x9994` | 1.3" dial encoder       |
 | M3700/M3704/M4300/M4600/M5000 | `0x9988` `0x9989` `0x9998` `0x9993` `0x9992` | other/legacy modules |
 
-Detailed specs:
+Detailed specs (vendor reverse-engineering, see the note at the top of each):
 - [`protocol-m0.md`](protocol-m0.md): Base, Fader, Knob, Roller
 - [`protocol-m4315.md`](protocol-m4315.md): 15-key IPS keypad
-- [`app-architecture.md`](app-architecture.md): topology detection, event loop, actions, profiles
+- [`protocol-m131e.md`](protocol-m131e.md): dial, as a diff against the keypad
+- [`app-architecture.md`](app-architecture.md): what the vendor app does: topology detection, event loop, actions, profiles
 
 ### Confirmed so far (M0)
 - Feature `0x31` ("Get_Device_Infos") is a 32-byte get; byte[2] is the device info.

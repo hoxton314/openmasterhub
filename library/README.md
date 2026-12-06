@@ -15,7 +15,8 @@ Every pull request here is reviewed by the maintainer before it is merged.
 
 1. In the app, build the profile, then **Profile settings → Save as template**. The file lands in
    `<config dir>/templates/<id>.json` (`~/.config/openmasterhub/` on Linux,
-   `%APPDATA%\openmasterhub\` on Windows).
+   `%APPDATA%\openmasterhub\` on Windows, `~/Library/Application Support/openmasterhub/` on
+   macOS).
 2. Copy it to `library/templates/<id>.json`. The file name must equal its `id`.
 3. Fill in the header (below), remove every `image`, and set a real `category`.
 4. Run `cd app && npm ci && npx vitest run src/lib/templates`.
@@ -72,7 +73,8 @@ templates by `id`.
 - **Your own work, under MIT.** By submitting you release the template under this repository's
   licence.
 - Keys are the keypad's 5×3, indices 0 to 14. Templates up to 64 KB.
-- App names in `apps` should cover Linux (window class) and Windows (`Name*.exe`) when you know both.
+- App names in `apps` should cover Linux (window class), Windows (`Name*.exe`) and macOS (bundle
+  id, such as `com.krita.krita`) when you know them.
 
 `app/src/lib/templates/validate.ts` holds the exact checks.
 

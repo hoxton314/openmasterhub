@@ -1,5 +1,12 @@
 # CM_M4315 "15xKey w/ IPS" module: wire protocol
 
+> **This documents Cooler Master's vendor SDK and app (decompiled), not this repository.** File
+> names such as `stackaddon.node`, `background.pretty.js` and the `.dll` decompiles belong to the
+> vendor's software. The code in this repo that implements the protocol is
+> `crates/masterhub-proto/` (encoding and decoding, no I/O) and `crates/masterhubd/src/hid/`
+> (opening the devices and moving reports). The findings *verified on hardware* are in
+> [`PROTOCOL.md`](PROTOCOL.md); where this file disagrees with it, `PROTOCOL.md` and the code win.
+
 Device: VID `0x2516`, PID `0x01fe` (USB high-speed). The add-on also tries PID **`0x9997`** when
 `0x01fe` fails to open, which is probably the bootloader / recovery PID.
 Product string: `15xKey w/ IPS`, serial prefix `MHKD15`. The app calls it "15 Keys Control Pad".
