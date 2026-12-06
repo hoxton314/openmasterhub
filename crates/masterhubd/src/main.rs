@@ -218,7 +218,8 @@ fn ctl_action(args: &[String]) -> Result<config::Action> {
 }
 
 /// Log to stderr, or on Windows without a console (started at login) to
-/// `%LOCALAPPDATA%\openmasterhub\masterhubd.log` (see `open_log`).
+/// `%LOCALAPPDATA%\openmasterhub\masterhubd.log`, on macOS when stderr is not a terminal
+/// (started by the app or launchd) to `~/Library/Logs/openmasterhub/masterhubd.log` (see `open_log`).
 fn init_logging() {
     let mut builder = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     #[cfg(windows)]
@@ -235,12 +236,23 @@ fn init_logging() {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::IsTerminal;
+        if !std::io::stderr().is_terminal()
+            && let Some(dir) = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Logs/openmasterhub"))
+            && std::fs::create_dir_all(&dir).is_ok()
+            && let Ok(file) = open_log(&dir)
+        {
+            builder.target(env_logger::Target::Pipe(Box::new(file)));
+        }
+    }
     builder.init();
 }
 
 /// `masterhubd.log` in `dir`, appended to. Past 1 MiB it becomes `masterhubd.old.log` (replacing
 /// the previous one), so the log cannot grow without bound.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn open_log(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
     const MAX_LOG: u64 = 1 << 20;
     let log = dir.join("masterhubd.log");

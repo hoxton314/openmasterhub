@@ -105,6 +105,10 @@ jobs:
           npm ci
           npm run build
 
+      # tauri-build checks that the sidecar exists; the real one is only needed for bundling.
+      - name: Placeholder sidecar
+        run: touch "app/src-tauri/binaries/masterhubd-aarch64-apple-darwin" "app/src-tauri/binaries/masterhubd-x86_64-apple-darwin"
+
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 

@@ -213,7 +213,7 @@ fn restart_service() -> Result<(), String> {
     launch_service().map_err(err)
 }
 
-/// End a running masterhubd so a new one can take the pipe. On Linux, `launch_service`
+/// End a running masterhubd so a new one can take the pipe or socket. On Linux, `launch_service`
 /// restarts the systemd unit itself.
 fn stop_service() {
     #[cfg(windows)]
@@ -226,6 +226,15 @@ fn stop_service() {
             .creation_flags(CREATE_NO_WINDOW)
             .status();
         std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        *system::CHILD.lock().unwrap() = None;
+        let pids: Vec<String> = system::process_ids("masterhubd").iter().map(u32::to_string).collect();
+        if !pids.is_empty() {
+            let _ = std::process::Command::new("kill").args(&pids).status();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
     }
 }
 
@@ -375,6 +384,8 @@ pub fn run() {
             {
                 let _ = window.show();
             }
+            #[cfg(target_os = "macos")]
+            system::request_accessibility();
             overlay::create(app.handle());
             forward_events(app.handle().clone(), rx);
             // Windows/macOS: the service is bundled with the app; start it if it isn't running
