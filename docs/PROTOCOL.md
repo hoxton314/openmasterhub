@@ -192,4 +192,8 @@ A feature GET a module ignores comes back as 0 bytes, as on Linux.
 
 Not working yet: the **roller** sends no input reports on macOS, in shared or exclusive mode,
 although it opens and answers its firmware GET (01.00.03.01). It once dropped off USB for 5 s
-while being rolled. The same module works on Linux.
+while being rolled. The same module works on Linux. Ruled out (2026-12-06): another socket and
+hub branch of the Base, a replug, and a browser holding a USB user client on the modules (Edge
+closed). macOS logs no USB or HID error while it is rolled, and its IORegistry entry (HID
+descriptor, report interval, drivers) matches the knob's, which works. The next step would be a
+USB capture to see whether the roller sends interrupt-IN data on macOS at all.

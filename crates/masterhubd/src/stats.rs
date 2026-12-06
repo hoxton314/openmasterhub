@@ -35,6 +35,8 @@ pub struct Stats {
     media: self::windows::Media,
     #[cfg(windows)]
     sensors: self::windows::Sensors,
+    #[cfg(target_os = "macos")]
+    smc: Option<self::macos::Smc>,
 }
 
 impl Stats {
@@ -57,6 +59,8 @@ impl Stats {
             media: self::windows::Media::new(),
             #[cfg(windows)]
             sensors: self::windows::Sensors::new(),
+            #[cfg(target_os = "macos")]
+            smc: self::macos::Smc::open(),
         }
     }
 
@@ -134,7 +138,7 @@ impl Stats {
             Some(s.trim().parse::<f32>().ok()? / 100.0)
         }
         #[cfg(target_os = "macos")]
-        None
+        self::macos::gpu_usage()
     }
 
     fn gpu_temp(&mut self) -> Option<f32> {
@@ -151,10 +155,10 @@ impl Stats {
             read_millideg(&hwmon.join("temp1_input"))
         }
         #[cfg(target_os = "macos")]
-        None
+        self.smc.as_ref()?.gpu_temp()
     }
 
-    /// Linux: hwmon. Windows: LibreHardwareMonitor, while it runs. macOS: none yet.
+    /// Linux: hwmon. Windows: LibreHardwareMonitor, while it runs. macOS: the SMC.
     fn cpu_temp(&mut self) -> Option<f32> {
         #[cfg(windows)]
         {
@@ -165,7 +169,7 @@ impl Stats {
             read_millideg(self.cpu_temp_path.as_deref()?)
         }
         #[cfg(target_os = "macos")]
-        None
+        self.smc.as_ref()?.cpu_temp()
     }
 
     /// The playing (or most recent) media session, with its cover art.
@@ -222,7 +226,8 @@ impl Stats {
         Some(LiveData::Media { title, artist, art })
     }
 
-    /// No now-playing source on macOS (`MediaRemote` is private and closed to other apps).
+    /// No now-playing source on macOS: `MediaRemote` is private, and since macOS 15.4 it only
+    /// answers Apple's own apps.
     #[cfg(target_os = "macos")]
     fn now_playing(&mut self) -> Option<LiveData> {
         None
