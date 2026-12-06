@@ -40,7 +40,6 @@ pub enum Msg {
     Connected { info: ModuleInfo, firmware: Option<String>, commands: Sender<DeviceCmd>, needs_replug: bool },
     Disconnected { serial: String },
     Input { serial: String, report: InputReport },
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     ActiveApp(String),
     /// The focused window's title; sent just before its `ActiveApp` (and when it changes).
     /// Only the Hyprland backend sends it so far.
@@ -2171,7 +2170,14 @@ pub fn process_alive(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// `kill(pid, 0)` succeeds, or fails only for lack of permission.
+#[cfg(target_os = "macos")]
+pub fn process_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 sends nothing; it only checks that the process exists.
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn process_alive(_pid: u32) -> bool {
     true
 }
