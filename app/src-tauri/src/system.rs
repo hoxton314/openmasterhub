@@ -45,6 +45,7 @@ pub fn command(program: &str) -> Command {
 }
 
 /// Standard output of a successful command, `None` when it fails or cannot start.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn output(cmd: &mut Command) -> Option<String> {
     let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())

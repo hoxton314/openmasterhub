@@ -14,6 +14,11 @@ mod windows;
 #[cfg(windows)]
 use self::windows as imp;
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as imp;
+
 /// Sends key combinations; the OS device is created on first use.
 pub struct Keyboard {
     device: Option<imp::Device>,

@@ -21,14 +21,15 @@ serde = "1.0.229"
 serde_json = "1.0.154"
 toml = "1.1.8"
 
-# MPRIS (now playing) over D-Bus.
-[target.'cfg(not(windows))'.dependencies]
-zbus = "5.19.0"
-
 [target.'cfg(target_os = "linux")'.dependencies]
 evdev = "0.13.2"
 libc = "0.2.190"
 pulseaudio = "0.3.2"
+# MPRIS (now playing) and the KWin focus script over D-Bus.
+zbus = "5.19.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.190"
 
 [target.'cfg(windows)'.dependencies]
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }

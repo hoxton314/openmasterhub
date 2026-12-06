@@ -72,6 +72,12 @@ fn window_list() -> anyhow::Result<Vec<(String, String)>> {
     Ok(Vec::new())
 }
 
+/// No focus source on this platform yet: per-app profiles stay inactive.
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn spawn(_controller: std::sync::mpsc::Sender<crate::controller::Msg>) {
+    log::warn!("following the focused application is not supported on this platform yet");
+}
+
 /// Apps with an open window (window classes, `.exe` names on Windows), sorted, without the
 /// OpenMasterHUB app itself: suggestions for a profile's `apps`.
 pub fn open_apps() -> anyhow::Result<Vec<String>> {
