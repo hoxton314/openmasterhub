@@ -1,14 +1,13 @@
 # Releasing
 
-> Releases cover Linux and Windows. There is no macOS installer or release job yet; see
-> [`ROADMAP.md`](ROADMAP.md).
-
 Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed:
 
 - **Linux:** a tarball, published to the AUR as
   [`openmasterhub-bin`](https://aur.archlinux.org/packages/openmasterhub-bin)
 - **Windows:** an NSIS installer (`OpenMasterHUB_<ver>_x64-setup.exe`) with the app and the bundled
   service. It installs per user, starts the service at login and asks for no admin rights.
+- **macOS:** a DMG for Apple silicon (`OpenMasterHUB_<ver>_aarch64.dmg`) with the app and the
+  bundled service, signed ad hoc only (no Developer ID yet; see `docs/MACOS.md`).
 
 Nothing is published before a manual approval.
 
@@ -27,7 +26,9 @@ Nothing is published before a manual approval.
    - It renders the AUR `PKGBUILD` with the real sha256 and **builds the package with makepkg**.
    - It uploads the tarball to a **draft** GitHub release.
    In parallel, the **windows** job builds the service and the app on `windows-latest` and uploads
-   the installer to the same draft (`.github/workflows/build-windows.yml`).
+   the installer to the same draft (`.github/workflows/build-windows.yml`), and the **macos** job
+   builds the DMG on `macos-latest` (`.github/workflows/build-macos.yml`). The publish job waits
+   for both.
 4. Check the draft release, then open the workflow run in *Actions*. The **publish** job waits
    for approval of the `aur` environment, so click **Review deployments → Approve**. It then:
    - publishes the GitHub release
@@ -44,7 +45,7 @@ A version with a suffix (`0.7.0-beta.1`, `0.7.0-rc.2`) goes through the same ste
 
 - marks the GitHub release as a **pre-release** and does not make it the latest, so the
   release page and links to the latest release keep pointing at the last stable version;
-- builds the Linux tarball and the Windows installer as usual;
+- builds the Linux tarball, the Windows installer and the macOS DMG as usual;
 - skips the AUR package (makepkg does not allow `-` in `pkgver`, and AUR users should only get
   stable releases).
 
@@ -78,3 +79,9 @@ cargo build --release
 Run **Actions → Build Windows installer → Run workflow** (also runs on pull requests that
 touch the app or the service) and download the `windows-installer` artifact. The installer is
 not code-signed yet, so SmartScreen warns on first run (*More info → Run anyway*).
+
+## macOS DMG without a release
+
+Run **Actions → Build macOS app → Run workflow** (also runs on pull requests that touch the app
+or the service) and download the `macos-dmg` artifact. It is not notarised, so macOS refuses it
+until you choose **Open Anyway** in System Settings › Privacy & Security (`docs/MACOS.md`).

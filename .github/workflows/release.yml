@@ -5,6 +5,7 @@ name: Release
 #   2. `linux` checks, tests and builds on Arch, stages the tarball, renders the AUR PKGBUILD
 #      with the real checksum, builds the package with makepkg and uploads the tarball.
 #      `windows` builds the NSIS installer (app + bundled service) and uploads it.
+#      `macos` builds the Apple silicon DMG (app + bundled service, unsigned) and uploads it.
 #   3. `publish` waits for manual approval (environment `aur`), then publishes the GitHub
 #      release and pushes the PKGBUILD to the AUR. Releasing to the AUR only after the draft
 #      is public matters: draft assets cannot be downloaded by makepkg.
@@ -140,8 +141,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "$GITHUB_REF_NAME" windows/*-setup.exe -R "$GITHUB_REPOSITORY" --clobber
 
+  macos:
+    needs: draft
+    uses: ./.github/workflows/build-macos.yml
+    secrets: inherit
+
+  macos-upload:
+    needs: [draft, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-dmg
+          path: macos
+
+      - name: Upload the DMG to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" macos/*.dmg -R "$GITHUB_REPOSITORY" --clobber
+
   publish:
-    needs: [draft, linux, windows-upload]
+    needs: [draft, linux, windows-upload, macos-upload]
     runs-on: ubuntu-latest
     # Protected environment: requires a reviewer to approve before this job starts.
     environment:

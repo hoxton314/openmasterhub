@@ -1,0 +1,77 @@
+name: Build macOS app
+
+# Builds the macOS app (.app in a .dmg) for Apple silicon, with masterhubd bundled as a sidecar.
+# Called by release.yml; can also be run by hand (Actions → Build macOS app) to get a DMG artifact
+# for testing without releasing. Signed ad hoc only: see docs/MACOS.md for Developer ID signing
+# and notarisation, which the APPLE_* secrets switch on once they exist.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'crates/**'
+      - 'Cargo.*'
+      - '.github/workflows/build-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # Apple silicon runner; the app is built for its own arch (aarch64-apple-darwin).
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build the service
+        run: cargo build --release --locked -p masterhubd
+
+      # Tauri bundles sidecars named <name>-<target-triple> from app/src-tauri/binaries.
+      - name: Stage the service as the app's sidecar
+        run: |
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          cp target/release/masterhubd "app/src-tauri/binaries/masterhubd-$triple"
+
+      - name: Build the app and DMG
+        working-directory: app
+        env:
+          # Empty unless the secrets exist; then tauri signs and notarises (docs/MACOS.md).
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        # Unset the empty ones: tauri treats a set but empty variable as a value. CI=true (set by
+        # Actions) skips the Finder styling of the DMG, which needs a logged-in Finder.
+        run: |
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!v}" ]; then unset "$v"; fi
+          done
+          npm ci
+          npx tauri build --bundles app,dmg -- --locked
+
+      - name: Check the bundle
+        run: |
+          app=target/release/bundle/macos/OpenMasterHUB.app
+          test -x "$app/Contents/MacOS/masterhubd"
+          codesign --verify --deep --strict "$app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: target/release/bundle/dmg/*.dmg
+          if-no-files-found: error

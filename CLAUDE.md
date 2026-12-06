@@ -55,6 +55,25 @@ real binaries there.
   before running a dev build, so two services do not drive the modules at once.
 - Installer without a release: Actions → *Build Windows installer* → Run workflow.
 
+### macOS
+
+- Apple silicon only (`aarch64-apple-darwin`); CI also runs clippy for `x86_64-apple-darwin`.
+  User docs, permissions and limits: `docs/MACOS.md`.
+- Config: `~/Library/Application Support/openmasterhub/config.toml`; log (when not started from
+  a terminal): `~/Library/Logs/openmasterhub/masterhubd.log`; socket in `$TMPDIR`.
+- Keep hidapi's **exclusive** open (no `macos-shared-device` feature): shared access wedges the
+  keypad and dial until a replug. The roller sends no input on macOS (open issue).
+- Key actions need **Accessibility**, which macOS grants to the responsible *app*: Terminal (or
+  your terminal) when you run `masterhubd` from a shell, OpenMasterHUB when the app or its
+  LaunchAgent starts it. A running process does not see a new grant until restarted, and a
+  rebuilt unsigned app is a new app: remove the stale OpenMasterHUB entry, reopen the app, switch
+  the new entry on, reopen again. On macOS 27 the list is called *Device Control and Data Access*.
+- Bundle locally with `CI=true npx tauri build --bundles app,dmg` after copying the release
+  `masterhubd` to `app/src-tauri/binaries/masterhubd-aarch64-apple-darwin`; without `CI=true`
+  the DMG step waits on Finder (Automation permission) and times out.
+- Quit the app (and `launchctl bootout gui/$(id -u)/org.openmasterhub.masterhubd` if autostart
+  loaded it) before running a dev build, so two services do not drive the modules at once.
+
 ## Conventions
 
 - Platform code lives behind `cfg` in `crates/masterhubd/src/{hid,keyboard,focus,audio}/{linux,windows,macos}.rs`

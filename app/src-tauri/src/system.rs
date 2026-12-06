@@ -45,7 +45,6 @@ pub fn command(program: &str) -> Command {
 }
 
 /// Standard output of a successful command, `None` when it fails or cannot start.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn output(cmd: &mut Command) -> Option<String> {
     let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -166,7 +165,7 @@ fn raw_log(n: usize) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `%LOCALAPPDATA%\openmasterhub\masterhubd.log` (and the one it replaced when it grew).
+/// `masterhubd.log` in the log folder (and the one it replaced when it grew).
 #[cfg(not(target_os = "linux"))]
 fn raw_log(n: usize) -> Vec<String> {
     let Some(dir) = log_dir_path() else { return Vec::new() };
@@ -210,9 +209,15 @@ pub fn service_log_dir() -> String {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// `%LOCALAPPDATA%\openmasterhub` on Windows, `~/Library/Logs/openmasterhub` on macOS.
+#[cfg(windows)]
 fn log_dir_path() -> Option<std::path::PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("openmasterhub"))
+}
+
+#[cfg(target_os = "macos")]
+fn log_dir_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Logs/openmasterhub"))
 }
 
 // ───────────────────────────── autostart ─────────────────────────────
@@ -267,6 +272,50 @@ impl Autostart {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl Autostart {
+    /// The launchd label, also the LaunchAgent's file name.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Service => "org.openmasterhub.masterhubd",
+            Self::Games => "org.openmasterhub.masterhub-games",
+            Self::App => "org.openmasterhub.app",
+        }
+    }
+
+    /// `~/Library/LaunchAgents/<label>.plist`.
+    fn agent(self) -> Option<std::path::PathBuf> {
+        Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join("Library/LaunchAgents").join(format!("{}.plist", self.label())))
+    }
+
+    /// What the agent starts: the service or game modes bundled next to the app, or the app in
+    /// the tray.
+    fn program(self) -> Result<Vec<String>, String> {
+        let exe = std::env::current_exe().map_err(err)?;
+        let sibling = |name: &str| exe.parent().map(|d| d.join(name)).filter(|p| p.exists()).ok_or(format!("{name} is not installed next to the app"));
+        Ok(match self {
+            Self::Service => vec![sibling("masterhubd")?.display().to_string()],
+            Self::Games => vec![sibling("masterhub-games")?.display().to_string()],
+            Self::App => vec![exe.display().to_string(), HIDDEN_ARG.to_owned()],
+        })
+    }
+}
+
+/// A LaunchAgent that runs `program` once at login.
+#[cfg(target_os = "macos")]
+fn launch_agent(label: &str, program: &[String]) -> String {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let args: String = program.iter().map(|a| format!("\n        <string>{}</string>", esc(a))).collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n    <key>Label</key>\n    <string>{}</string>\n    \
+         <key>ProgramArguments</key>\n    <array>{args}\n    </array>\n    <key>RunAtLoad</key>\n    <true/>\n    \
+         <key>ProcessType</key>\n    <string>Interactive</string>\n</dict>\n</plist>\n",
+        esc(label)
+    )
+}
+
 /// The XDG autostart entry that starts the app in the tray.
 #[cfg(target_os = "linux")]
 fn app_desktop_entry() -> Option<std::path::PathBuf> {
@@ -278,7 +327,7 @@ fn app_desktop_entry() -> Option<std::path::PathBuf> {
 }
 
 /// Whether `item` starts with the session (systemd unit enabled or an XDG autostart entry on
-/// Linux; the Run key on Windows).
+/// Linux; the Run key on Windows; a LaunchAgent on macOS).
 pub fn autostart_enabled(item: Autostart) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -291,7 +340,11 @@ pub fn autostart_enabled(item: Autostart) -> bool {
     {
         output(command("reg").args(["query", RUN_KEY, "/v", item.run_value()])).is_some()
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        item.agent().is_some_and(|p| p.exists())
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = item;
         false
@@ -344,7 +397,24 @@ pub fn set_autostart(item: Autostart, on: bool) -> Result<(), String> {
         // Deleting a value that is not there fails, which is what was asked for.
         if ok.is_ok_and(|s| s.success()) || !on { Ok(()) } else { Err("could not write the Run key".into()) }
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    // The agent is only written or removed: launchd reads it at the next login, as the Run key
+    // works on Windows, so turning it on does not start a second copy now.
+    #[cfg(target_os = "macos")]
+    {
+        let path = item.agent().ok_or("no home directory ($HOME is not set)")?;
+        if !on {
+            return match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+                _ => Ok(()),
+            };
+        }
+        let plist = launch_agent(item.label(), &item.program()?);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(err)?;
+        }
+        std::fs::write(&path, plist).map_err(err)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = (item, on);
         Err("autostart is not supported on this platform".into())
@@ -354,13 +424,17 @@ pub fn set_autostart(item: Autostart, on: bool) -> Result<(), String> {
 // ───────────────────────────── processes ─────────────────────────────
 
 /// Ids of the processes named `name` (an `.exe` name on Windows; the program name elsewhere).
-fn process_ids(name: &str) -> Vec<u32> {
+pub fn process_ids(name: &str) -> Vec<u32> {
     #[cfg(windows)]
     {
         let exe = if name.to_ascii_lowercase().ends_with(".exe") { name.to_owned() } else { format!("{name}.exe") };
         output(command("tasklist").args(["/FI", &format!("IMAGENAME eq {exe}"), "/FO", "CSV", "/NH"])).map(|t| parse_tasklist(&t)).unwrap_or_default()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        output(command("pgrep").args(["-x", name])).map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
         // `comm` holds the first 15 characters of the program name.
@@ -480,6 +554,16 @@ pub fn system_checks(state: State<AppState>) -> Vec<Check> {
         Err(_) => check("focus", "Focus tracking", "off", "Unknown", "needs the service"),
     });
 
+    #[cfg(target_os = "macos")]
+    out.push(if accessibility_allowed() {
+        check("accessibility", "Accessibility", "success", "Allowed", "the service can send keys and media keys")
+    } else {
+        Check {
+            help: Some("System Settings › Privacy & Security › Accessibility (Device Control and Data Access): turn on OpenMasterHUB, then restart the app. After an update, remove the old entry with − first.".into()),
+            ..check("accessibility", "Accessibility", "warning", "Not allowed", "key and media-key actions need it; volume, widgets and screens work without")
+        }
+    });
+
     #[cfg(windows)]
     out.push(if process_ids("LibreHardwareMonitor").is_empty() {
         check("lhm", "Temperatures", "off", "Optional", "Need LibreHardwareMonitor running. SmartScreen may warn once; choose More info › Run anyway.")
@@ -502,7 +586,34 @@ fn backend_name(b: &str) -> &str {
         "hyprland" => "Hyprland",
         "kwin" => "KWin",
         "win32" => "Windows",
+        "macos" => "macOS",
         other => other,
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightPostEventAccess() -> bool;
+    fn CGRequestPostEventAccess() -> bool;
+}
+
+/// Whether this app may send input events (Accessibility). macOS grants it to the responsible
+/// app, which for the service the app starts is the app itself, so this answers for both.
+#[cfg(target_os = "macos")]
+fn accessibility_allowed() -> bool {
+    // SAFETY: no arguments; reads the permission of this process.
+    unsafe { CGPreflightPostEventAccess() }
+}
+
+/// Ask for Accessibility if it is missing: macOS shows its prompt (once per app) naming
+/// OpenMasterHUB. The service cannot ask itself, since it has no window.
+#[cfg(target_os = "macos")]
+pub fn request_accessibility() {
+    if !accessibility_allowed() {
+        // SAFETY: as above; shows the system prompt.
+        let allowed = unsafe { CGRequestPostEventAccess() };
+        log::info!("Accessibility for sending keys: {}", if allowed { "allowed" } else { "asked for" });
     }
 }
 
@@ -676,6 +787,15 @@ mod tests {
     fn tasklist_output() {
         assert_eq!(parse_tasklist("\"MasterHUB.exe\",\"8812\",\"Console\",\"1\",\"123,456 K\"\r\n\"MasterHUB.exe\",\"9001\",\"Console\",\"1\",\"9 K\"\r\n"), vec![8812, 9001]);
         assert!(parse_tasklist("INFO: No tasks are running which match the specified criteria.").is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn launch_agents() {
+        let p = launch_agent("org.openmasterhub.app", &["/Applications/A & B.app/Contents/MacOS/app".into(), HIDDEN_ARG.into()]);
+        assert!(p.contains("<string>org.openmasterhub.app</string>"));
+        assert!(p.contains("<string>/Applications/A &amp; B.app/Contents/MacOS/app</string>\n        <string>--hidden</string>"));
+        assert!(p.contains("<key>RunAtLoad</key>\n    <true/>"));
     }
 
     #[test]

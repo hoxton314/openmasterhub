@@ -1,6 +1,6 @@
 # Roadmap
 
-Platform order: **Linux → Windows → macOS** (macOS is under way). One GUI on every OS (Tauri + Svelte in `app/`),
+Platform order: **Linux → Windows → macOS**. One GUI on every OS (Tauri + Svelte in `app/`),
 one service (`masterhubd`) with a thin platform layer per OS. Linux behaviour must stay
 identical while other platforms are added.
 
@@ -61,33 +61,34 @@ identical while other platforms are added.
    from the maintainer: a paid OV/EV certificate or Azure Trusted Signing. Then sign in
    `build-windows.yml`.
 
-## macOS (in progress)
+## macOS (unreleased, phases M1–M5)
 
-Landed in #57 to #60 (build baseline, HID and IPC, keyboard/focus/audio, GPU and temperature
-widgets). CI runs clippy and the tests on Apple silicon, and clippy on the Intel target.
-`docs/PROTOCOL.md` has what was checked on a Mac mini.
+Apple silicon only; verified on a Mac mini (M1, macOS 27) with a real MasterHUB. User docs:
+`docs/MACOS.md`.
 
-- Done in the service:
-  - HID through hidapi (IOKit), socket detection from `LocationID`, no Input Monitoring needed
-    (`hid/macos.rs`, `hid/hidapi.rs`).
-  - Key injection with `CGEventPost`, which needs the Accessibility permission
-    (`keyboard/macos.rs`).
-  - Focus: the frontmost app's bundle id (`focus/macos.rs`).
-  - Audio: output and input volume and mute through CoreAudio (`audio/macos.rs`). Per-app
-    volume needs a virtual audio driver, so it is left out.
-  - Widgets: CPU, RAM, GPU load, and CPU and GPU temperature from the SMC (`stats/macos.rs`).
-  - Config in `~/Library/Application Support/openmasterhub/`, socket in the user temp directory,
-    starter config on first run.
-- To do:
-  - The roller sends no input reports on macOS; the next step is a USB capture
-    (`docs/PROTOCOL.md`).
-  - Now playing: `MediaRemote` only answers Apple's apps since macOS 15.4, so it stays
-    unavailable unless another source turns up.
-  - Packaging: Tauri `.app`/`.dmg`, notarisation, a LaunchAgent for the service (the app starts
-    `masterhubd` from next to itself when it is not running, but nothing starts it at login), and
-    the autostart switches in Settings › Service.
-  - Claude Code session keys and the Claude Desktop integration have macOS code paths but are
-    unchecked on a Mac; game modes are not ported.
+- M1: builds, clippy and tests on macOS; CI job (`macos-latest`, plus clippy for Intel).
+- M2: hidapi (IOKit, exclusive open), socket positions from the USB location ID, IPC socket in
+  `$TMPDIR`, config in `~/Library/Application Support/openmasterhub`. No Input Monitoring needed.
+- M3: keys and media keys through `CGEventPost` (Accessibility), focus by bundle id from the
+  window server list, CoreAudio volume and mute for outputs and inputs.
+- M4: GPU load (IOAccelerator) and CPU/GPU temperature (SMC) widgets.
+- M5: `.app`/`.dmg` with the bundled service (ad hoc signed), LaunchAgent autostart, log in
+  `~/Library/Logs/openmasterhub`, Accessibility in the first-run checks, `build-macos.yml`,
+  DMG in the release.
+
+Still open:
+- **Roller** sends no input on macOS (works on Linux); next step is a USB capture. See
+  `docs/PROTOCOL.md`, macOS.
+- **Developer ID signing and notarisation**: needs a paid Apple account (maintainer decision).
+  Also makes the Accessibility grant survive updates. Prepared in `build-macos.yml`.
+- Game modes (`masterhub-games`) are not bundled on macOS; most supported games are
+  Windows-first.
+- Now playing (`MediaRemote` is closed to other apps since macOS 15.4), per-app volume (needs a
+  virtual audio driver), GPU temperature on Macs whose SMC has no GPU sensor.
+- Intel build, if anyone asks.
+- Claude Code session keys and the Claude Desktop integration have macOS code paths but are
+  unchecked on a Mac.
+- UI: shortcut labels say Ctrl where macOS uses ⌘ (⌘K already works).
 
 ## Anytime
 

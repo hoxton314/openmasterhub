@@ -103,8 +103,9 @@ impl Device {
         if !CGPreflightPostEventAccess() && !CGRequestPostEventAccess() {
             bail!(
                 "macOS has not allowed masterhubd to send keys: in System Settings › Privacy & \
-                 Security › Accessibility turn on the app that starts it (Terminal when run from a \
-                 shell), then restart masterhubd"
+                 Security › Accessibility (Device Control and Data Access) turn on OpenMasterHUB, \
+                 or the terminal it runs from, then restart masterhubd. After an update, remove \
+                 the old entry first (docs/MACOS.md)"
             );
         }
         Ok(Self)

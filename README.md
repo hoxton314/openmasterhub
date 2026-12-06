@@ -7,7 +7,7 @@
 <p align="center">
   <b>Your MasterHUB, without the vendor app.</b><br>
   Open-source driver, service and desktop app for the Cooler Master MasterHUB modular controller,
-  on Linux and Windows, with macOS support new and built from source.
+  on Linux, Windows and macOS.
 </p>
 
 <p align="center">
@@ -195,7 +195,7 @@ tracking, draws the modules it found where they sit, and helps you pick your fir
 | --- | --- |
 | **Arch Linux** | `yay -S openmasterhub-bin` ([AUR](https://aur.archlinux.org/packages/openmasterhub-bin)) |
 | **Windows** | `OpenMasterHUB_<version>_x64-setup.exe` from the [latest release](https://github.com/hoxton314/openmasterhub/releases/latest) |
-| **macOS** | build from source, below (no installer or autostart yet) |
+| **macOS** (Apple silicon) | `OpenMasterHUB_<version>_aarch64.dmg` from the [latest release](https://github.com/hoxton314/openmasterhub/releases/latest); see [macOS](#macos) |
 | **Anything else** | build from source, below |
 
 Quit the vendor MasterHUB app first, because the two fight over the modules.
@@ -225,30 +225,18 @@ the GPU widgets without an NVIDIA driver) show values while
 
 ### macOS
 
-New, and so far built from source only; there is no `.dmg`, notarised build or autostart yet.
-You need Rust, Node 22 and the Xcode command line tools. Quit the vendor app, then:
+Open the DMG and drag OpenMasterHUB to Applications. The app is not notarised yet, so the first
+time macOS refuses it: choose **Open Anyway** in System Settings › Privacy & Security, or run
+`xattr -dr com.apple.quarantine /Applications/OpenMasterHUB.app`. The app starts the bundled
+service and asks for **Accessibility**, which key and media-key actions need. Switch
+OpenMasterHUB on in that list and reopen the app. **After every update, remove the old
+OpenMasterHUB entry from the list and switch the new one on**: unsigned builds are a new app to
+macOS each time, and the old entry silently stops applying.
 
-```sh
-cargo run -p masterhubd -- --list      # the modules it finds
-cargo run -p masterhubd                # the service; on first run it writes a starter config
-```
-
-The config is `~/Library/Application Support/openmasterhub/config.toml`. To run the app against
-the service, follow *Developing the app* below (an empty
-`app/src-tauri/binaries/masterhubd-<host-triple>` file, for example
-`masterhubd-aarch64-apple-darwin`, must exist for `tauri-build`). What works and what does not, from the code:
-
-- **Modules:** found and driven through hidapi's IOKit backend. No Input Monitoring permission
-  is needed. The roller sends no input yet, see `docs/PROTOCOL.md`.
-- **Key presses** use `CGEventPost`: allow `masterhubd` (or the terminal that started it) in
-  System Settings › Privacy & Security › Accessibility, or macOS drops the keys silently.
-- **Focus profiles** follow the frontmost app's bundle id. Window titles need the Screen
-  Recording permission.
-- **Volume and mute** work for output and input devices; per-app volume and audio groups have no
-  effect.
-- **Widgets:** clock, CPU, RAM, GPU load, CPU and GPU temperature and volume. `now_playing` shows
-  nothing, because macOS only gives now-playing data to Apple's own apps.
-- The service socket is `openmasterhub.sock` in the user's private temp directory.
+Config: `~/Library/Application Support/openmasterhub/config.toml`; log:
+`~/Library/Logs/openmasterhub/masterhubd.log`. The roller does not send input on macOS yet, and
+per-app volume and now playing are not available. Details, permissions and limits:
+[`docs/MACOS.md`](docs/MACOS.md).
 
 ### From source (Linux)
 
@@ -276,8 +264,8 @@ use NVML (NVIDIA) or sysfs (AMD).
 
 **Tray and shortcuts.** The app lives in the tray (on Linux this needs `libayatana-appindicator`;
 without it the window just quits on close). Settings › Service chooses what starts at login: the
-service, the app in the tray (`openmasterhub --hidden`, through the Run key on Windows or an XDG
-autostart entry on Linux) and the game-mode service. Global shortcuts work on X11 and Windows; on Wayland
+service, the app in the tray (`openmasterhub --hidden`, through the Run key on Windows, a LaunchAgent on
+macOS or an XDG autostart entry on Linux) and the game-mode service. Global shortcuts work on X11 and Windows; on Wayland
 bind `masterhubd ctl setup NAME|next|prev`, `masterhubd ctl profile NAME|next|prev` and
 `masterhubd ctl pin` in your compositor. The switch toast is off by default
 (`[app.feedback] toast = true`, or Settings › Feedback); on Wayland it needs `gtk-layer-shell` and
@@ -297,8 +285,8 @@ npm run dev          # just the UI in a browser at http://localhost:5174, with a
 Open **OpenMasterHUB**, click a key, knob, fader, roller or the dial, and edit it. Changes
 apply to the hardware immediately. The configuration lives in
 `~/.config/openmasterhub/config.toml` (Windows: `%APPDATA%\openmasterhub\config.toml`, macOS:
-`~/Library/Application Support/openmasterhub/config.toml`); see
-[`examples/config.toml`](examples/config.toml) for every option. The service reloads the file when it is edited by hand.
+`~/Library/Application Support/openmasterhub/config.toml`); see [`examples/config.toml`](examples/config.toml) for
+every option. The service reloads the file when it is edited by hand.
 
 ## Components
 
@@ -306,7 +294,7 @@ apply to the hardware immediately. The configuration lives in
 |---|---|
 | `masterhub-proto` | Wire protocol: command encoding and input decoding, no I/O |
 | `masterhub-core` | Config model, Base slot layout, face/widget rendering, IPC protocol and client |
-| `masterhubd` | Background service: drives the hardware (hidraw on Linux, hidapi on Windows and macOS), profiles/pages/folders, live widgets, per-app profiles (Hyprland or KDE Plasma on Linux, focused program on Windows, frontmost app on macOS), local IPC for the app |
+| `masterhubd` | Background service: drives the hardware over hidraw, profiles/pages/folders, live widgets, per-app profiles (Hyprland or KDE Plasma on Linux, focused program on Windows, frontmost app's bundle id on macOS), local IPC for the app |
 | `masterhub-games` | Opt-in game modes over the live surface ([`docs/GAME_MODES.md`](docs/GAME_MODES.md)); `masterhub-games-render` draws their faces |
 | `app/` (`openmasterhub`) | Tauri desktop app (Svelte UI): live picture of your hub, click-to-configure editor, setups, library, themes |
 
