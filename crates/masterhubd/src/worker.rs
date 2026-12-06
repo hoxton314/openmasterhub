@@ -93,6 +93,7 @@ impl Worker {
             }
             match self.dev.read_timeout(&mut buf, Duration::from_millis(15)) {
                 Ok(Some(n)) => {
+                    log::trace!("{} input {:02x?}", kind.name(), &buf[..n.min(16)]);
                     if let Some(report) = decode_input(kind, &buf[..n])
                         && !matches!(report, InputReport::Unknown { .. })
                     {

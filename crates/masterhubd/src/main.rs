@@ -34,11 +34,13 @@ use crate::controller::{Controller, Snapshot};
 
 #[cfg(windows)]
 const DEFAULT_CONFIG: &str = r"%APPDATA%\openmasterhub\config.toml";
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const DEFAULT_CONFIG: &str = "~/Library/Application Support/openmasterhub/config.toml";
+#[cfg(not(any(windows, target_os = "macos")))]
 const DEFAULT_CONFIG: &str = "$XDG_CONFIG_HOME/openmasterhub/config.toml";
 
-/// Written on first run on Windows, where the installer leaves no config behind.
-#[cfg(windows)]
+/// Written on first run on Windows and macOS, where the installer leaves no config behind.
+#[cfg(any(windows, target_os = "macos"))]
 const STARTER_CONFIG: &str = include_str!("../../../examples/starter.toml");
 
 fn usage() -> String {
@@ -103,10 +105,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let first_run = config_path.is_none() && !check;
     let path = config_path.unwrap_or_else(config::default_path);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if first_run && !path.exists() {
         match path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, STARTER_CONFIG)) {
             Ok(()) => log::info!("first run: wrote the starter config to {}", path.display()),

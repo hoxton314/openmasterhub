@@ -491,10 +491,27 @@ pub fn socket_name() -> Result<Name<'static>> {
 
 /// Unix socket path: `$XDG_RUNTIME_DIR/openmasterhub.sock` (a directory only the user can
 /// enter), else the user's temp directory.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn socket_path() -> std::path::PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     dir.join("openmasterhub.sock")
+}
+
+/// macOS: the user's private temp directory (`/var/folders/…/T/`), asked of the system rather
+/// than read from `$TMPDIR`, which a LaunchAgent and an app started from Finder need not share.
+#[cfg(target_os = "macos")]
+pub fn socket_path() -> std::path::PathBuf {
+    darwin_user_temp_dir().unwrap_or_else(std::env::temp_dir).join("openmasterhub.sock")
+}
+
+#[cfg(target_os = "macos")]
+fn darwin_user_temp_dir() -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = [0u8; 1024];
+    // SAFETY: `buf` is valid for its length; confstr writes a NUL-terminated string into it and
+    // returns the length it needs including the NUL (0 on error).
+    let n = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr().cast(), buf.len()) };
+    (n > 1 && n <= buf.len()).then(|| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..n - 1])))
 }
 
 /// Write one message as a JSON line.

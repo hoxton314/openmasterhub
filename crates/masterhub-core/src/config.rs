@@ -1621,8 +1621,17 @@ pub fn default_path() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("openmasterhub").join("config.toml")
 }
 
+/// `~/Library/Application Support/openmasterhub/config.toml` on macOS.
+#[cfg(target_os = "macos")]
+pub fn default_path() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join("Library/Application Support"))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("openmasterhub/config.toml")
+}
+
 /// `$XDG_CONFIG_HOME/openmasterhub/config.toml`
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn default_path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
