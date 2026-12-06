@@ -2,9 +2,9 @@
 //! for widgets currently on screen.
 
 use std::collections::HashMap;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 use image::RgbaImage;
@@ -15,18 +15,21 @@ use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 
 use crate::audio;
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
 pub struct Stats {
     cpu_prev: Option<(u64, u64)>,
     nvml: Option<Nvml>,
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     cpu_temp_path: Option<PathBuf>,
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     amd_gpu: Option<PathBuf>,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     art_cache: HashMap<String, Option<RgbaImage>>,
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     session: Option<zbus::blocking::Connection>,
     #[cfg(windows)]
     media: self::windows::Media,
@@ -43,12 +46,12 @@ impl Stats {
         Self {
             cpu_prev: None,
             nvml,
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
             cpu_temp_path: find_cpu_temp(),
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
             amd_gpu: find_amd_gpu(),
             art_cache: HashMap::new(),
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
             session: zbus::blocking::Connection::session().ok(),
             #[cfg(windows)]
             media: self::windows::Media::new(),
@@ -125,11 +128,13 @@ impl Stats {
         {
             self.sensors.read(self::windows::Sensor::GpuLoad)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
             let s = std::fs::read_to_string(self.amd_gpu.as_ref()?.join("gpu_busy_percent")).ok()?;
             Some(s.trim().parse::<f32>().ok()? / 100.0)
         }
+        #[cfg(target_os = "macos")]
+        None
     }
 
     fn gpu_temp(&mut self) -> Option<f32> {
@@ -140,23 +145,27 @@ impl Stats {
         {
             self.sensors.read(self::windows::Sensor::GpuTemp)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
             let hwmon = std::fs::read_dir(self.amd_gpu.as_ref()?.join("hwmon")).ok()?.flatten().next()?.path();
             read_millideg(&hwmon.join("temp1_input"))
         }
+        #[cfg(target_os = "macos")]
+        None
     }
 
-    /// Linux: hwmon. Windows: LibreHardwareMonitor, while it runs.
+    /// Linux: hwmon. Windows: LibreHardwareMonitor, while it runs. macOS: none yet.
     fn cpu_temp(&mut self) -> Option<f32> {
         #[cfg(windows)]
         {
             self.sensors.read(self::windows::Sensor::CpuTemp)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
             read_millideg(self.cpu_temp_path.as_deref()?)
         }
+        #[cfg(target_os = "macos")]
+        None
     }
 
     /// The playing (or most recent) media session, with its cover art.
@@ -173,7 +182,7 @@ impl Stats {
         Some(LiveData::Media { title: p.title, artist: p.artist, art })
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     fn now_playing(&mut self) -> Option<LiveData> {
         let conn = self.session.as_ref()?;
         let dbus = zbus::blocking::fdo::DBusProxy::new(conn).ok()?;
@@ -213,8 +222,14 @@ impl Stats {
         Some(LiveData::Media { title, artist, art })
     }
 
+    /// No now-playing source on macOS (`MediaRemote` is private and closed to other apps).
+    #[cfg(target_os = "macos")]
+    fn now_playing(&mut self) -> Option<LiveData> {
+        None
+    }
+
     /// Cover art from `file://` or `http(s)://` (fetched once with curl and cached).
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     fn art(&mut self, url: &str) -> Option<RgbaImage> {
         self.art_cached(url, || {
             if let Some(path) = url.strip_prefix("file://") {
@@ -233,6 +248,7 @@ impl Stats {
     }
 
     /// Cover art by `key`, loaded once, scaled to the dial and cached.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn art_cached(&mut self, key: &str, load: impl FnOnce() -> Option<image::DynamicImage>) -> Option<RgbaImage> {
         if let Some(cached) = self.art_cache.get(key) {
             return cached.clone();
@@ -251,7 +267,7 @@ fn gauge(fraction: f32, text: String, caption: &str) -> LiveData {
 }
 
 /// Cumulative (idle, total) CPU time since boot.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn cpu_times() -> Option<(u64, u64)> {
     let stat = std::fs::read_to_string("/proc/stat").ok()?;
     let nums: Vec<u64> = stat.lines().next()?.split_whitespace().skip(1).filter_map(|n| n.parse().ok()).collect();
@@ -270,6 +286,9 @@ fn cpu_times() -> Option<(u64, u64)> {
     (unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0).then(|| (ft(idle), ft(kernel) + ft(user)))
 }
 
+#[cfg(target_os = "macos")]
+use self::macos::{cpu_times, ram_usage};
+
 #[cfg(windows)]
 fn ram_usage() -> Option<f32> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -279,7 +298,7 @@ fn ram_usage() -> Option<f32> {
     (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then(|| 1.0 - m.ullAvailPhys as f32 / m.ullTotalPhys as f32)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn ram_usage() -> Option<f32> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
     let field = |name: &str| -> Option<f32> {
@@ -289,13 +308,13 @@ fn ram_usage() -> Option<f32> {
     Some(1.0 - avail / total)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn read_millideg(path: &Path) -> Option<f32> {
     Some(std::fs::read_to_string(path).ok()?.trim().parse::<f32>().ok()? / 1000.0)
 }
 
 /// CPU package temperature: k10temp (AMD) Tctl or coretemp (Intel) package.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn find_cpu_temp() -> Option<PathBuf> {
     for dir in std::fs::read_dir("/sys/class/hwmon").ok()?.flatten() {
         let name = std::fs::read_to_string(dir.path().join("name")).unwrap_or_default();
@@ -306,7 +325,7 @@ fn find_cpu_temp() -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn find_amd_gpu() -> Option<PathBuf> {
     std::fs::read_dir("/sys/class/drm")
         .ok()?
@@ -315,7 +334,7 @@ fn find_amd_gpu() -> Option<PathBuf> {
         .find(|d| d.join("gpu_busy_percent").exists())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -339,7 +358,7 @@ fn percent_decode(s: &str) -> String {
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn decodes_file_urls() {
         assert_eq!(percent_decode("/tmp/My%20Song.jpg"), "/tmp/My Song.jpg");

@@ -13,6 +13,11 @@ mod windows;
 #[cfg(windows)]
 pub use self::windows::{HidDevice, enumerate};
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{HidDevice, enumerate};
+
 /// A connected MasterHUB module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleInfo {

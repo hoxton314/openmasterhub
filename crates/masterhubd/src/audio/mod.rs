@@ -22,6 +22,11 @@ use linux as imp;
 mod windows;
 #[cfg(windows)]
 use self::windows as imp;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as imp;
 #[cfg(windows)]
 pub use self::windows::com_init;
 
@@ -74,6 +79,7 @@ pub struct Stream {
     pub pid: Option<u32>,
     pub level: f32,
     pub muted: bool,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     handle: imp::StreamHandle,
 }
 
@@ -258,6 +264,7 @@ fn started_by_steam(pid: u32) -> bool {
 }
 
 /// The first device whose name or description matches `pattern`.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn pick<'a, T>(items: &'a [T], pattern: &str, names: impl Fn(&T) -> [&str; 2]) -> Result<&'a T> {
     match items.iter().find(|d| names(d).iter().any(|n| glob_match(pattern, n))) {
         Some(d) => Ok(d),
