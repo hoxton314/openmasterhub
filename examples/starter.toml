@@ -1,4 +1,4 @@
-# OpenMasterHUB starter configuration, written on first run (Windows) when there is no config.
+# OpenMasterHUB starter configuration, written on first run (Windows and macOS) when there is no config.
 # Only built-in actions, so it works on every OS. Edit it in the app, or see
 # examples/config.toml for every option.
 
