@@ -2,7 +2,8 @@
 
 Open-source driver, service and app for the Cooler Master MasterHUB. Read `README.md` for the
 layout, `CONTRIBUTING.md` for how to add a widget or template, `docs/ROADMAP.md` for what to do
-next, `docs/PROTOCOL.md` for the wire protocol (verified on hardware) and `docs/RELEASING.md` for
+next, `docs/PROTOCOL.md` for the wire protocol (verified on hardware), `docs/HARDWARE.md` for open hardware
+questions (the "DisplayPort" port, chaining Bases, custom modules) and `docs/RELEASING.md` for
 releases. `docs/protocol-*.md` and `docs/app-architecture.md` describe the *vendor's* SDK and app,
 decompiled; their file names (`hub_daemon/main.js`, ...) are not in this repo.
 
