@@ -24,6 +24,9 @@ The trailing "4xN" in the product string looks like the module's footprint in gr
 
 Each device exposes one HID interface (class 3, no boot protocol) with EP1 IN plus EP2 OUT (interrupt).
 
+The Base's connectors (including the USB-C ports labelled "DisplayPort") are covered in
+[`HARDWARE.md`](HARDWARE.md).
+
 ## HID report descriptor (common skeleton)
 
 Usage Page `0x0C` (Consumer), Usage `0x01`, then everything is vendor usage `0xFF00`,

@@ -98,3 +98,11 @@ Still open:
   and feature `0x35` is empty, so `auto` stays landscape until a report arrives. Still to confirm:
   which edge down gives `1` (issue 13 reports it may be inverted).
 - Confirm which physical roller is "left" when the roller module is rotated.
+- More than one Base: `masterhubd` assumes a single Base (`base_serial()` in
+  `crates/masterhubd/src/controller.rs` takes the first one it finds). Supporting several means
+  grouping modules by the Base they sit under (the USB port path already tells), placing sockets
+  per Base, and showing each Base in the app (the vendor app shows one at a time). Each Base needs
+  its own cable to the PC or a powered hub: the Bases can probably not be chained, because one
+  Base already uses 3 of the 5 hub levels USB allows (`docs/HARDWARE.md`).
+- What the Base's "DisplayPort" USB-C ports are for: a plan (continuity map, PD sniffing,
+  teardown) and what was tested so far are in `docs/HARDWARE.md`.

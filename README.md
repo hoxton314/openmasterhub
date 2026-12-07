@@ -299,7 +299,8 @@ every option. The service reloads the file when it is edited by hand.
 | `app/` (`openmasterhub`) | Tauri desktop app (Svelte UI): live picture of your hub, click-to-configure editor, setups, library, themes |
 
 Protocol documentation: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (verified on hardware) and
-`docs/protocol-*.md` (reverse-engineering notes on the vendor's SDK).
+`docs/protocol-*.md` (reverse-engineering notes on the vendor's SDK). Open hardware questions
+(the "DisplayPort" USB-C port, chaining Bases, custom modules): [`docs/HARDWARE.md`](docs/HARDWARE.md).
 
 ## Notes
 
@@ -309,7 +310,8 @@ Protocol documentation: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (verified on hard
 - The dial needs firmware 01.00.04.00 or newer; on 01.00.03.00 it shows a garbled band instead of
   images. The app and the log tell you when an update is needed: stop `masterhubd`, update the
   firmware with Cooler Master's MasterHUB app, quit it, then replug the MasterHUB.
-- `tools/` contains the Python probe and usbmon scripts used while reverse-engineering.
+- `tools/` contains the Python probe and usbmon scripts used while reverse-engineering, and
+  `typec-probe.sh` for the USB-C tests in `docs/HARDWARE.md`.
 - `docs/protocol-*.md` and `docs/app-architecture.md` describe the *vendor's* SDK and app, as
   decompiled, not this repository's code. [`docs/PROTOCOL.md`](docs/PROTOCOL.md) is what was
   verified on hardware.
