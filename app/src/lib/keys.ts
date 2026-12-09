@@ -46,7 +46,7 @@ const PRETTY: Record<string, string> = {
   minus: '-', equal: '=', leftbrace: '[', rightbrace: ']', backslash: '\\', semicolon: ';', apostrophe: "'", grave: '`', comma: ',', dot: '.', slash: '/',
   kpplus: 'Numpad +', kpminus: 'Numpad -', kpasterisk: 'Numpad *', kpslash: 'Numpad /', kpdot: 'Numpad .', kpenter: 'Numpad Enter',
   playpause: 'Play/Pause', nextsong: 'Next track', previoussong: 'Previous track', stopcd: 'Stop', mute: 'Mute', volumeup: 'Volume up', volumedown: 'Volume down',
-  sysrq: 'PrtSc', print: 'PrtSc',
+  sysrq: 'PrtSc', print: 'PrtSc', printscreen: 'PrtSc', prtsc: 'PrtSc', prtscr: 'PrtSc', prtscn: 'PrtSc',
 };
 
 /** The longest `keys` hold the service accepts (`MAX_HOLD_MS` in masterhub-core). */

@@ -12,7 +12,7 @@
     "name": "OpenMasterHUB",
     "github": "hoxton314"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "profile": {
     "name": "Desktop",
     "color": "#5B6170",
@@ -88,7 +88,7 @@
             "index": 0,
             "label": "Screenshot",
             "press": {
-              "keys": "printscreen"
+              "keys": "sysrq"
             }
           },
           {

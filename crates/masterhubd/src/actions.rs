@@ -215,6 +215,51 @@ mod tests {
         assert!(validate_config(&shortcut).unwrap_err().to_string().contains("shortcut"));
     }
 
+    /// Every `keys` action and setup shortcut in the bundled Library templates is one this OS's
+    /// keyboard can send (the first-run wizard saves them, and a bad name fails the save).
+    #[test]
+    fn library_templates_use_known_keys() {
+        fn walk(v: &serde_json::Value, setup: bool, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    match m.get("keys") {
+                        Some(serde_json::Value::String(c)) => out.push(c.clone()),
+                        Some(serde_json::Value::Object(h)) => out.extend(h.get("combo").and_then(|c| c.as_str()).map(str::to_owned)),
+                        _ => {}
+                    }
+                    // A setup's shortcuts (its `pin` is a shortcut too, unlike the `pin` action).
+                    let is_setup = setup && m.contains_key("mode");
+                    for key in ["shortcut", "next", "prev", "pin"].into_iter().filter(|k| *k == "shortcut" || is_setup) {
+                        out.extend(m.get(key).and_then(|c| c.as_str()).map(str::to_owned));
+                    }
+                    for (k, child) in m {
+                        walk(child, setup || k == "setup", out);
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter().for_each(|c| walk(c, setup, out)),
+                _ => {}
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/templates");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let mut combos = Vec::new();
+            walk(&json, false, &mut combos);
+            for c in combos {
+                if let Err(e) = crate::keyboard::validate(&c) {
+                    panic!("{}: {c:?}: {e:#}", path.display());
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 50, "only {checked} key combinations found in {}", dir.display());
+    }
+
     #[test]
     fn hold_over_the_limit_is_rejected_everywhere() {
         let over = masterhub_core::config::MAX_HOLD_MS + 1;
