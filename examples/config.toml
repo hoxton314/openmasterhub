@@ -27,10 +27,15 @@
 #   { profile = "<profile name>" }  switch profile
 #   { session = 0 }                 bring up a Claude Code session by slot (see the widget)
 #   { sessions = "next" }           scroll the session keys by a page: "next" or "prev"
+#   { obs = { scene = "Live" } }    OBS Studio over its WebSocket server ([obs] below):
+#                                   scene, scenes = "next"|"prev", record, stream, replay,
+#                                   virtualcam, mute, volume, source, hotkey (docs/OBS.md)
 #
 # Widgets (key or dial face): { kind = "clock", format = "%H:%M" }, cpu_usage, cpu_temp,
 #   ram_usage, gpu_usage, gpu_temp, volume, now_playing, and { kind = "claude_session", slot = 0 }
 #   (an open Claude Code session, in [status] sort order: its name and status; see docs/CLAUDE_CODE.md).
+#   { kind = "obs", show = "record" } shows OBS's state: scene (with name = "<scene>": lit while
+#   live), record, stream, replay, virtualcam, mute (name = "<input>"); see docs/OBS.md.
 #   On Windows, cpu_temp (and the GPU widgets without an NVIDIA driver) read
 #   LibreHardwareMonitor while it runs. On macOS now_playing shows nothing.
 # Images: PNG/JPEG, or GIF (animated).
@@ -67,6 +72,11 @@
 # { keys = { combo = "o", hold = 700 } }; dial `long_press`; faces `fit = "fit" | "fill" |
 # "center"`, `label_over_image`, widget `refresh = <seconds>`; [status] `blink_on_setup`;
 # [leds] `knob_volume`, `knob_mute_red`; and [app] for the app's own settings (theme, …).
+
+# OBS Studio's WebSocket server (Tools → WebSocket Server Settings in OBS), for obs actions
+# and widgets. Both optional: url defaults to ws://127.0.0.1:4455.
+# [obs]
+# password = "..."
 
 backlight = 80
 # Or one per screen: backlight = { keypad = 80, dial = 40 }
@@ -237,13 +247,13 @@ name = "Scenes"
 index = 0
 label = "Scene 1"
 background = "#6a1b9a"
-press = { keys = "ctrl+alt+f1" }
+press = { keys = "ctrl+shift+f1" }
 
 [[profile.page.key]]
 index = 1
 label = "Scene 2"
 background = "#6a1b9a"
-press = { keys = "ctrl+alt+f2" }
+press = { keys = "ctrl+shift+f2" }
 
 [[profile.page.key]]
 index = 4

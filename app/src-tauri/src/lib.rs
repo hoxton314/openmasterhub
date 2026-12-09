@@ -202,6 +202,15 @@ fn audio_info(state: State<AppState>) -> masterhub_core::ipc::AudioInfo {
     })
 }
 
+/// OBS's websocket connection, scenes and inputs (services with capability `obs`).
+#[tauri::command]
+fn obs_info(state: State<AppState>) -> masterhub_core::ipc::ObsInfo {
+    state.client.obs().unwrap_or_else(|e| {
+        log::debug!("obs info: {e:#}");
+        Default::default()
+    })
+}
+
 #[tauri::command]
 fn start_service() -> Result<(), String> {
     launch_service().map_err(err)
@@ -417,6 +426,7 @@ pub fn run() {
             preview_face,
             open_window_classes,
             audio_info,
+            obs_info,
             start_service,
             restart_service,
             system::service_status,

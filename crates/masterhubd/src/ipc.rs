@@ -152,6 +152,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::WINDOW_TITLES,
     capability::PAUSE,
     capability::MODULE_BRIGHTNESS,
+    capability::OBS,
 ];
 
 /// Live-surface claim ids, unique for the service's lifetime.
@@ -242,6 +243,7 @@ fn handle(
         }
         Request::GetOpenApps => json(crate::focus::open_apps()?),
         Request::GetAudio => json(crate::audio::info()),
+        Request::GetObs => json(crate::obs::info()),
         Request::GetVolume => {
             let (level, muted) = crate::audio::get().context("no default output")?;
             json(serde_json::json!({ "level": level, "muted": muted }))
@@ -443,7 +445,7 @@ mod tests {
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
-            capability::FIRMWARE_UPDATE,
+            capability::FIRMWARE_UPDATE, capability::OBS,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));
     }

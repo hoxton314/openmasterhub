@@ -3,6 +3,7 @@
 
 import { audioTargetName } from '../../lib/hub.svelte';
 import { prettyKeys } from '../../lib/keys';
+import { shortObs } from '../../lib/obs';
 import type { ControlRef } from '../../lib/model';
 import type { Action, Selection } from '../../lib/types';
 
@@ -37,6 +38,7 @@ export function shortAction(a: Action | undefined): string {
   if ('setup' in a) return 'Setups';
   if ('pin' in a) return 'Pin';
   if ('session' in a || 'sessions' in a) return 'Sessions';
+  if ('obs' in a) return shortObs(a.obs);
   if ('profile' in a) return a.profile === 'next' || a.profile === 'prev' || a.profile === 'pick' ? 'Profiles' : a.profile;
   return '';
 }

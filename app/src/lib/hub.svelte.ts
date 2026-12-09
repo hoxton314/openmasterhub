@@ -4,6 +4,7 @@
 
 import { invoke, listen } from './backend';
 import { activeSetup } from './model/setups';
+import { describeObs } from './obs';
 import { adoptAppSettings } from './theme/theme.svelte';
 import type { Action, AudioTarget, Capability, ClaimInfo, Config, Display, HubState, InputMsg, KeyConfig, ModuleState, Page, Profile, Selection, Snapshot, Side } from './types';
 import { ui, type ToastSpec } from './ui.svelte';
@@ -384,6 +385,7 @@ export function describe(a: Action | undefined): string {
   }
   if ('session' in a) return `Open Claude session ${a.session + 1}`;
   if ('sessions' in a) return a.sessions === 'prev' ? 'Previous Claude sessions' : 'Next Claude sessions';
+  if ('obs' in a) return describeObs(a.obs);
   if (a.profile === 'next') return 'Next profile';
   if (a.profile === 'prev') return 'Previous profile';
   if (a.profile === 'pick') return 'Pick a profile on the dial';

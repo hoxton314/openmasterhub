@@ -1,4 +1,5 @@
-//! Executes actions on a dedicated thread: shell commands, virtual key presses and volume.
+//! Executes actions on a dedicated thread: shell commands, virtual key presses and volume
+//! (OBS actions go on to the OBS thread).
 
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
@@ -62,6 +63,7 @@ fn run(rx: Receiver<Request>) {
                     }
                     None => log::error!("mute {m:?}: unknown audio group, or no focused app"),
                 },
+                Action::Obs(o) => crate::obs::run_action(o, req.value),
                 // Navigation and sessions are handled by the controller and never reach this thread.
                 Action::Page(_)
                 | Action::Folder(_)

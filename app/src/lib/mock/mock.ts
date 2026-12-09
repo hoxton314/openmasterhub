@@ -6,7 +6,7 @@
 // apply URL switches to the shared snapshot) and `onSnapshot(ctx)` (each time the app asks for
 // the snapshot, with listeners registered: schedule events). Nobody overrides `snapshot` itself,
 // so every URL switch composes: `?service=…`, `?modules=none`, `?replug`, `?vendor`, `?firstrun`,
-// `?demo=claim`, `?states=…`, `?claims=none`, `?hooks=missing`, `?game=…`, `?caps=none`.
+// `?demo=claim`, `?states=…`, `?claims=none`, `?hooks=missing`, `?game=…`, `?caps=none`, `?obs=off`.
 
 import sample from './snapshot.json';
 import type { Face, Snapshot } from '../types';
@@ -42,7 +42,7 @@ const local = Object.values(import.meta.glob('./snapshot.local.json', { eager: t
 const snapshot = structuredClone(local ?? sample) as unknown as Snapshot;
 
 /** Every capability, so design work sees every control; `?caps=none` hides them. */
-const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'widget_refresh', 'identify', 'needs_replug', 'firmware_update', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness'];
+const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'widget_refresh', 'identify', 'needs_replug', 'firmware_update', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness', 'obs'];
 const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
 snapshot.capabilities = params.get('caps') === 'none' ? [] : (snapshot.capabilities ?? ALL_CAPABILITIES);
 
@@ -66,7 +66,8 @@ function preview(face: Face): string {
   g.font = '600 34px Inter Variable, sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  const live = face.widget?.kind === 'claude_session' ? `Session ${(face.widget.slot ?? 0) + 1}` : face.widget ? '42%' : '';
+  const w = face.widget;
+  const live = w?.kind === 'claude_session' ? `Session ${(w.slot ?? 0) + 1}` : w?.kind === 'obs' ? (w.show === 'scene' ? (w.name ?? 'Live') : w.show === 'record' || w.show === 'stream' ? '0:42' : w.show) : w ? '42%' : '';
   g.fillText(face.label ?? live, 72, 72, 130);
   return c.toDataURL();
 }
@@ -120,6 +121,9 @@ async function base(cmd: string, args?: Record<string, unknown>): Promise<unknow
       return ['firefox', 'com.mitchellh.ghostty', 'obs', 'steam', 'code-oss', 'blender'];
     case 'audio_info':
       return { apps: ['Discord', 'firefox', 'spotify'], outputs: ['Speakers', 'Headphones'], inputs: ['USB Microphone', 'Webcam'] };
+    case 'obs_info':
+      if (params.get('obs') === 'off') return { connected: false, error: 'connection refused (is OBS running?)', scenes: [], inputs: [] };
+      return { connected: true, version: '31.0.2', scenes: ['Starting soon', 'Live', 'BRB', 'Ending'], inputs: ['Mic/Aux', 'Desktop Audio'], scene: 'Live' };
     case 'themes_list':
       return userThemes;
     case 'themes_dir':

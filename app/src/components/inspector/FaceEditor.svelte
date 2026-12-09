@@ -4,7 +4,8 @@
   import { ImagePlus, TriangleAlert as AlertTriangle, X } from 'lucide-svelte';
   import { invoke, pickImage } from '../../lib/backend';
   import { hasCapability } from '../../lib/hub.svelte';
-  import type { Face, Widget } from '../../lib/types';
+  import { OBS_SHOWS } from '../../lib/obs';
+  import type { Face, ObsInfo, ObsShow, Widget } from '../../lib/types';
   import Button from '../ui/Button.svelte';
   import ColorField from '../ui/ColorField.svelte';
   import Field from '../ui/Field.svelte';
@@ -16,6 +17,8 @@
   import TextField from '../ui/TextField.svelte';
   import { FACE_TEXT } from '../../lib/palette';
   import Hint from './Hint.svelte';
+  import NamePicker from './NamePicker.svelte';
+  import ObsHint from './ObsHint.svelte';
   import ToggleRow from './ToggleRow.svelte';
   import { WIDGETS } from './widgets';
 
@@ -76,7 +79,17 @@
     if (t !== 'widget' && face.widget) onchange((f) => (f.widget = undefined));
   }
   const pickWidget = (kind: Widget['kind']) =>
-    onchange((f) => (f.widget = { kind, ...(f.widget?.refresh ? { refresh: f.widget.refresh } : {}) } as Widget));
+    onchange((f) => (f.widget = { kind, ...(kind === 'obs' ? { show: 'scene' } : {}), ...(f.widget?.refresh ? { refresh: f.widget.refresh } : {}) } as Widget));
+
+  // Widgets the service lacks are hidden, unless this face already uses one.
+  const widgets = $derived(WIDGETS.filter((w) => !w.cap || hasCapability(w.cap) || face.widget?.kind === w.kind));
+
+  // OBS widgets: scene and input names from the running OBS.
+  let obs = $state<ObsInfo | undefined>();
+  $effect(() => {
+    if (face.widget?.kind === 'obs' && !obs) invoke<ObsInfo>('obs_info').then((i) => (obs = i)).catch(() => {});
+  });
+  const setObs = (show: ObsShow, name?: string) => onchange((f) => (f.widget = { ...f.widget!, kind: 'obs', show, name: name || undefined } as Widget));
 </script>
 
 <InspectorSection title="Face">
@@ -139,7 +152,7 @@
       {#if !fit}<Hint warn>Fit and label over image need a newer service.</Hint>{/if}
     {:else}
       <div class="widgets" role="radiogroup" aria-label="Widget">
-        {#each WIDGETS as w (w.kind)}
+        {#each widgets as w (w.kind)}
           <button type="button" class="widget" class:on={face.widget?.kind === w.kind} role="radio" aria-checked={face.widget?.kind === w.kind} onclick={() => pickWidget(w.kind)}>
             <w.icon size={16} />
             <span class="t-chip">{w.label}</span>
@@ -154,7 +167,25 @@
         {:else if w.kind === 'claude_session'}
           <Select label="Session" size="sm" value={w.slot ?? 0} onchange={(n) => onchange((f) => (f.widget = { ...f.widget!, kind: 'claude_session', slot: n } as Widget))} options={Array.from({ length: 15 }, (_, n) => ({ value: n, label: `Session ${n + 1}` }))} />
           <Hint>Shows the Claude Code session in that slot (waiting for you first, or as set by the sort order): its name and status colour. Pair it with the Claude action to bring the session up.</Hint>
+        {:else if w.kind === 'obs'}
+          <Select label="Shows" size="sm" value={w.show} onchange={(s) => setObs(s, s === w.show ? w.name : undefined)} options={OBS_SHOWS.map((o) => ({ value: o.show, label: o.label }))} />
+          {#if w.show === 'scene'}
+            <span class="t-label">Tally scene</span>
+            <NamePicker label="Tally scene" value={w.name ?? ''} suggestions={obs?.scenes ?? []} live={obs?.scene} placeholder="Any: show the live scene" onchange={(n) => setObs('scene', n)} />
+            <Hint>{w.name ? 'Lights up while this scene is live, like a tally light.' : 'Shows the name of the live scene. Name a scene to light up only while it is live.'}</Hint>
+          {:else if w.show === 'mute'}
+            <span class="t-label">Audio input</span>
+            <NamePicker label="Audio input" value={w.name ?? ''} suggestions={obs?.inputs ?? []} placeholder="Mic/Aux" onchange={(n) => setObs('mute', n)} />
+            <Hint warn={!w.name}>{w.name ? 'Lights up while this input is muted.' : 'Name the audio input to watch.'}</Hint>
+          {:else if w.show === 'record' || w.show === 'stream'}
+            <Hint>Lights up with the elapsed time while {w.show === 'record' ? 'recording' : 'live'}.</Hint>
+          {:else}
+            <Hint>Lights up while the {w.show === 'replay' ? 'replay buffer' : 'virtual camera'} is on.</Hint>
+          {/if}
+          <ObsHint info={obs} />
         {/if}
+        <!-- OBS widgets follow OBS's events. -->
+        {#if w.kind !== 'obs'}
         <div class="refresh">
           <span class="t-body">Refresh every</span>
           <Segmented
@@ -166,6 +197,7 @@
           />
         </div>
         {#if !refresh}<Hint warn>A custom refresh interval needs a newer service.</Hint>{/if}
+        {/if}
       {/if}
     {/if}
   </fieldset>

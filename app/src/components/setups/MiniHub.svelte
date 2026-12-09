@@ -17,9 +17,12 @@
   </div>
   <button type="button" class="dial" class:selected={selected === 'dial'} class:active={active.includes('dial')} aria-pressed={selected === 'dial'} aria-label="{LABEL.dial}{active.includes('dial') ? ' (switches)' : ''}" onclick={() => onpick('dial')}></button>
   <div class="knobs" aria-hidden="true"><span></span><span></span><span></span></div>
-  {#each ['left', 'right'] as side (side)}
-    <button type="button" class="roller {side}" class:selected={selected === side} class:active={active.includes(side as HubControl)} aria-pressed={selected === side} aria-label="{LABEL[side as HubControl]}{active.includes(side as HubControl) ? ' (switches)' : ''}" onclick={() => onpick(side as HubControl)}></button>
-  {/each}
+  <!-- One roller module above the keypad: the left and right rollers side by side, as in the editor. -->
+  <div class="rollers">
+    {#each ['left', 'right'] as side (side)}
+      <button type="button" class="roller {side}" class:selected={selected === side} class:active={active.includes(side as HubControl)} aria-pressed={selected === side} aria-label="{LABEL[side as HubControl]}{active.includes(side as HubControl) ? ' (switches)' : ''}" onclick={() => onpick(side as HubControl)}></button>
+    {/each}
+  </div>
 </div>
 
 <style>
@@ -36,7 +39,8 @@
     box-shadow: var(--hub-base-shadow);
   }
   .keys {
-    grid-row: 1 / 3;
+    grid-row: 2 / 4;
+    grid-column: 1;
     display: grid;
     grid-template-columns: repeat(5, 1fr);
     gap: 3px;
@@ -57,6 +61,9 @@
     outline-offset: 3px;
   }
   .dial {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    align-self: center;
     width: 54px;
     height: 54px;
     justify-self: center;
@@ -65,6 +72,9 @@
     box-shadow: 0 0 0 3px var(--hub-dial-ring-2), 0 0 0 4px var(--hub-dial-ring-1);
   }
   .knobs {
+    grid-row: 3;
+    grid-column: 2;
+    align-self: center;
     display: flex;
     justify-content: space-between;
     padding: 0 4px;
@@ -75,19 +85,18 @@
     background: radial-gradient(circle at 35% 30%, var(--hub-knob-light), var(--hub-knob-dark));
     border-radius: 50%;
   }
+  .rollers {
+    grid-row: 1;
+    grid-column: 1;
+    display: flex;
+    gap: 6px;
+  }
   .roller {
-    grid-row: 3;
+    flex: 1;
     height: 16px;
     background: linear-gradient(var(--hub-roller-light), var(--hub-roller-dark));
     border-radius: var(--hub-roller-radius);
     box-shadow: var(--hub-roller-shadow);
-  }
-  .left {
-    grid-column: 1;
-  }
-  .right {
-    grid-column: 1 / 3;
-    grid-row: 4;
   }
   .active {
     box-shadow: 0 0 0 2px var(--color-accent);

@@ -33,11 +33,24 @@ impl Keyboard {
     /// them that long first (games that act on a held key, e.g. `"o@700"`).
     pub fn send(&mut self, combo: &str) -> Result<()> {
         let (keys, hold) = parse_hold(combo)?;
+        if cfg!(target_os = "linux") && switches_vt(combo) {
+            bail!("not sent: Ctrl+Alt+F1..F12 switches the virtual terminal on Linux and can take down the desktop session; pick another shortcut");
+        }
         if self.device.is_none() {
             self.device = Some(imp::Device::new()?);
         }
         self.device.as_mut().expect("just created").tap(&keys, hold)
     }
+}
+
+/// Ctrl+Alt+F1..F12: the kernel (and compositors) switch to another virtual terminal, which
+/// leaves the graphical session and can crash it, whatever else is held.
+fn switches_vt(combo: &str) -> bool {
+    let Ok((keys, _)) = masterhub_core::config::split_hold(combo) else { return false };
+    let names: Vec<String> = keys.split('+').map(canonical).collect();
+    let has = |a: &str, b: &str| names.iter().any(|n| n == a || n == b);
+    let fkey = names.iter().any(|n| n.strip_prefix('f').and_then(|d| d.parse::<u8>().ok()).is_some_and(|d| (1..=12).contains(&d)));
+    has("leftctrl", "rightctrl") && has("leftalt", "rightalt") && fkey
 }
 
 /// Check a combination without sending it (config validation).
@@ -86,6 +99,17 @@ fn canonical(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn vt_switch_combos_are_recognised() {
+        for c in ["ctrl+alt+f9", "Alt+Ctrl+F1", "ctrl+alt+shift+f12", "rightctrl+rightalt+f2@200"] {
+            assert!(switches_vt(c), "{c}");
+        }
+        for c in ["ctrl+alt+f13", "ctrl+f9", "alt+f4", "ctrl+alt+t", "ctrl+alt+delete"] {
+            assert!(!switches_vt(c), "{c}");
+        }
+    }
+
     use super::*;
 
     #[test]

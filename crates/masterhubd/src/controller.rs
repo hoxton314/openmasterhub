@@ -72,6 +72,8 @@ pub enum Msg {
     Claim { claim: u64, name: String, controls: Controls, apps: Vec<String>, priority: i32, pid: Option<u32>, program: Option<String> },
     Release { claim: u64 },
     Backlight { claim: u64, level: Option<u8> },
+    /// What OBS widgets show changed (see [`crate::obs`]).
+    ObsChanged,
     /// An action from a client (`run_action`).
     RunAction { action: Action, value: Option<u8> },
     Frame { claim: u64, target: u8, jpeg: Arc<Vec<u8>> },
@@ -326,6 +328,7 @@ impl Controller {
             preview: None,
             sampled: HashMap::new(),
         };
+        crate::obs::configure(&c.config.obs, c.config.uses_obs());
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
         // manual setup's choice.
         if let Some((name, reason)) = c.engine.decide(&c.config, None) {
@@ -494,6 +497,16 @@ impl Controller {
                 }
             }
             Msg::RunAction { action, value } => self.run_action(action, value, None),
+            Msg::ObsChanged => {
+                for w in self.visible_widgets() {
+                    if let Widget::Obs { show, name } = &w {
+                        let live = crate::obs::live(*show, name.as_deref());
+                        self.live.insert(w, live);
+                    }
+                }
+                self.refresh_all();
+                self.flush_displays();
+            }
             Msg::Frame { claim, target, jpeg } => {
                 let Some(c) = self.claims.get_mut(claim) else { return };
                 c.frames.insert(target, jpeg);
@@ -692,6 +705,7 @@ impl Controller {
         }
         let mut old_setup = self.engine.active(&self.config).name;
         let old_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
+        crate::obs::configure(&config.obs, config.uses_obs());
         self.config = config;
         // The active setup renamed (same place, a name that is new): keep it active.
         let new_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
@@ -1272,7 +1286,8 @@ impl Controller {
             | Action::Volume(_)
             | Action::Mute(_)
             | Action::Session(_)
-            | Action::Sessions(_) => return false,
+            | Action::Sessions(_)
+            | Action::Obs(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();
