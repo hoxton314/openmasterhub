@@ -54,6 +54,11 @@ it does on press, release and hold:
 - **Page**, **Folder**, **Back**, **Profile**, **Setup** and **Pin** move around your own layouts,
   so 15 keys hold as many actions as you need.
 
+A key or the dial can have a **second look** while something holds: a mic key turns red with
+*Muted* while the microphone (or an app, or an audio group) is muted, a key lights up while OBS
+records, or while any shell command succeeds (`pgrep -x obs`). The Base light, knob rings and
+fader tracks can change colour or effect the same way, set under each light in the editor.
+
 Every edit reaches the hardware at once and can be undone (`Ctrl Z`). Badges on the canvas show
 which keys are pinned on every profile, drawn by another program, or inherited from a base
 profile, and **Why Desktop?** explains in one line why the hub shows what it shows.

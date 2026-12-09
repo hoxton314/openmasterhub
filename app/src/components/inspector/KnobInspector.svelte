@@ -9,6 +9,7 @@
   import Hint from './Hint.svelte';
   import LedBrightness from './LedBrightness.svelte';
   import LedColor from './LedColor.svelte';
+  import LedRules from './LedRules.svelte';
   import OwnerNotice from './OwnerNotice.svelte';
   import ToggleRow from './ToggleRow.svelte';
   import Trigger from './Trigger.svelte';
@@ -23,6 +24,7 @@
   );
   const readonly = $derived(owner.kind === 'base' || (owner.kind === 'claim' && !unlocked));
   const ring = $derived(hasCapability('knob_volume'));
+  const muteRed = $derived(hasCapability('knob_mute_red'));
   const label = $derived(`Knob ${index + 1}`);
   const setFlag = (key: 'knob_volume' | 'knob_mute_red', v: boolean) => edit((c) => ((c.leds ??= {})[key] = v || undefined), { label: 'change knob rings' });
 </script>
@@ -41,9 +43,11 @@
 <InspectorSection title="Ring light">
   <LedColor kind="knob" {index} />
   <LedBrightness kind="knob" {index} label="Ring brightness" />
+  <LedRules zone={{ knob: index }} />
   <ToggleRow label="Show volume level on the ring" checked={!!hub.config.leds?.knob_volume} disabled={!ring} title={ring ? undefined : 'Not available yet'} onchange={(v) => setFlag('knob_volume', v)} />
-  <ToggleRow label="Turn red while muted" checked={!!hub.config.leds?.knob_mute_red} disabled={!ring} title={ring ? undefined : 'Not available yet'} onchange={(v) => setFlag('knob_mute_red', v)} />
-  {#if ring}<Hint>These two apply to all knob rings.</Hint>{:else}<Hint>Ring level and mute colour are not available yet. They will come in a later version.</Hint>{/if}
+  <ToggleRow label="Turn red while muted" checked={!!hub.config.leds?.knob_mute_red} disabled={!muteRed} title={muteRed ? undefined : 'Needs a newer service'} onchange={(v) => setFlag('knob_mute_red', v)} />
+  {#if muteRed}<Hint>Applies to every knob ring whose turn action changes a volume: red while that output, app or group is muted.</Hint>{/if}
+  {#if !ring}<Hint>The volume level on the ring is not available yet. It will come in a later version.</Hint>{/if}
 </InspectorSection>
 {#if !readonly}<ControlFooter {ctl} {label} />{/if}
 

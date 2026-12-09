@@ -15,6 +15,7 @@
   import Hint from './Hint.svelte';
   import LedBrightness from './LedBrightness.svelte';
   import LedColor from './LedColor.svelte';
+  import LedRules from './LedRules.svelte';
   import ToggleRow from './ToggleRow.svelte';
 
   let { module }: { module: ModuleState } = $props();
@@ -101,6 +102,7 @@
   </InspectorSection>
   <InspectorSection title="Base light">
     <LedColor kind="base" />
+    <LedRules zone="base" />
   </InspectorSection>
 {/if}
 

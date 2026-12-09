@@ -107,6 +107,18 @@ pub fn get() -> Option<(f32, bool)> {
     imp::device_get(&Device { input: false, name: None }).ok()
 }
 
+/// Whether `target` is muted: a device, or apps whose matching streams are all muted (with
+/// none playing, what a mute key last set). `None` if the sound server cannot tell.
+pub fn muted(target: &Target) -> Option<bool> {
+    match target {
+        Target::Device(d) => imp::device_get(d).ok().map(|(_, m)| m),
+        Target::Apps(apps) => {
+            let streams: Vec<Stream> = imp::streams().ok()?.into_iter().filter(|s| apps.matches(s)).collect();
+            Some(if streams.is_empty() { remembered_mute(apps) } else { streams.iter().all(|s| s.muted) })
+        }
+    }
+}
+
 pub fn set_volume(target: &Target, change: VolumeChange) -> Result<()> {
     match target {
         Target::Device(d) => imp::device_set_volume(d, change),

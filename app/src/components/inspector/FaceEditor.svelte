@@ -29,6 +29,7 @@
     round = false,
     readonly = false,
     caption,
+    title = 'Face',
     onchange,
   }: {
     face: Face;
@@ -40,6 +41,7 @@
     readonly?: boolean;
     /** Right of the section title: "Key 5". */
     caption?: string;
+    title?: string;
     onchange: (f: (face: Face) => void) => void;
   } = $props();
 
@@ -92,7 +94,7 @@
   const setObs = (show: ObsShow, name?: string) => onchange((f) => (f.widget = { ...f.widget!, kind: 'obs', show, name: name || undefined } as Widget));
 </script>
 
-<InspectorSection title="Face">
+<InspectorSection {title}>
   {#snippet action()}{#if caption}<span class="t-small muted">{caption}</span>{/if}{/snippet}
 
   <div class="previews">

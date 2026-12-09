@@ -349,6 +349,52 @@ pub struct Leds {
     /// Knob rings turn red while their volume target is muted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob_mute_red: Option<bool>,
+    /// `[[leds.rule]]`: LEDs that change while a condition holds. A profile's list replaces
+    /// the global one; for the same LED a later rule wins.
+    #[serde(default, rename = "rule", skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<LedRule>>,
+}
+
+/// An LED override while `when` holds. Fields left out keep the LED's own setting.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedRule {
+    pub when: Condition,
+    /// `"base"`, `{ knob = 0 }`, `{ fader = 2 }` or a list of them.
+    pub led: OneOrMany<crate::ipc::LedZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    /// Default `static` when a colour is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<LedEffect>,
+    /// 0..=100; 0 turns the LED off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<u8>,
+}
+
+impl LedRule {
+    pub fn zones(&self) -> Vec<crate::ipc::LedZone> {
+        match &self.led {
+            OneOrMany::One(z) => vec![*z],
+            OneOrMany::Many(v) => v.clone(),
+        }
+    }
+}
+
+/// An LED effect, as the module runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LedEffect {
+    Off,
+    Static,
+    Breathing,
+    Strobe,
+    Spring,
+    Cycling,
+    Random,
+    Wave,
+    Water,
+    Rainbow,
 }
 
 impl Leds {
@@ -561,6 +607,115 @@ pub struct Face {
     pub label_over_image: Option<bool>,
 }
 
+impl Face {
+    /// `self` with every field it leaves out taken from `base`.
+    pub fn over(&self, base: &Face) -> Face {
+        Face {
+            label: self.label.clone().or_else(|| base.label.clone()),
+            image: self.image.clone().or_else(|| base.image.clone()),
+            background: self.background.or(base.background),
+            text_color: self.text_color.or(base.text_color),
+            widget: self.widget.clone().or_else(|| base.widget.clone()),
+            fit: self.fit.or(base.fit),
+            label_over_image: self.label_over_image.or(base.label_over_image),
+        }
+    }
+}
+
+fn face_now(face: &Face, when: Option<&Condition>, active: Option<&Face>, on: impl Fn(&Condition) -> bool) -> Face {
+    match (when, active) {
+        (Some(w), Some(a)) if on(w) => a.over(face),
+        _ => face.clone(),
+    }
+}
+
+/// When a key's or the dial's `active` face, or an LED rule, applies:
+/// `{ muted = { input = "default" } }`, `{ obs = { show = "record" } }` or
+/// `{ command = "pgrep -x obs" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "ConditionRepr", into = "ConditionRepr")]
+pub enum Condition {
+    /// While an output, input, app or audio group is muted (`{}`: the default output). Apps
+    /// count as muted when every stream that matches is muted.
+    Muted(AudioTarget),
+    /// While an `obs` widget with the same `show` and `name` would light up.
+    Obs { show: ObsShow, name: Option<String> },
+    /// While a shell command exits with 0, checked every [`Condition::COMMAND_EVERY_SECS`].
+    Command(String),
+}
+
+impl Condition {
+    pub const COMMAND_EVERY_SECS: u64 = 2;
+
+    /// Audio groups must exist. An empty command or an OBS input without a name is allowed
+    /// (the app saves while it is being filled in) and is never on.
+    pub fn validate(&self, groups: &[AudioGroup]) -> Result<()> {
+        match self {
+            Self::Muted(AudioTarget::Group(g)) if !groups.iter().any(|x| &x.name == g) => bail!("audio group {g:?} does not exist"),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConditionRepr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    muted: Option<MutedRepr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    obs: Option<ObsConditionRepr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MutedRepr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObsConditionRepr {
+    show: ObsShow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+impl TryFrom<ConditionRepr> for Condition {
+    type Error = String;
+    fn try_from(r: ConditionRepr) -> Result<Self, String> {
+        let muted = r.muted.map(|m| TargetKeys { output: m.output, input: m.input, app: m.app, group: m.group }.try_into().map(Self::Muted));
+        let obs = r.obs.map(|o| Ok(Self::Obs { show: o.show, name: o.name.filter(|n| !n.is_empty()) }));
+        let mut all = [muted, obs, r.command.map(|c| Ok(Self::Command(c)))].into_iter().flatten();
+        let first = all.next().ok_or("when: set one of muted, obs and command")?;
+        if all.next().is_some() {
+            return Err("when: use only one of muted, obs and command".into());
+        }
+        first
+    }
+}
+
+impl From<Condition> for ConditionRepr {
+    fn from(c: Condition) -> Self {
+        match c {
+            Condition::Muted(t) => {
+                let k = TargetKeys::from(t);
+                Self { muted: Some(MutedRepr { output: k.output, input: k.input, app: k.app, group: k.group }), ..Self::default() }
+            }
+            Condition::Obs { show, name } => Self { obs: Some(ObsConditionRepr { show, name }), ..Self::default() },
+            Condition::Command(c) => Self { command: Some(c), ..Self::default() },
+        }
+    }
+}
+
 /// How a face's image is placed on its screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -670,11 +825,16 @@ pub struct KeyConfig {
     pub press: Option<Action>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<Action>,
+    /// While this holds, the fields `active` sets replace the face's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Condition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<Face>,
 }
 
 impl KeyConfig {
     pub fn new(index: u8) -> Self {
-        Self { index, face: Face::default(), press: None, release: None }
+        Self { index, face: Face::default(), press: None, release: None, when: None, active: None }
     }
 }
 
@@ -756,13 +916,25 @@ impl Face {
 impl KeyConfig {
     /// Sets anything beyond its index; an entry that does not falls through to the base.
     pub fn is_set(&self) -> bool {
-        self.press.is_some() || self.release.is_some() || self.face.is_set()
+        self.press.is_some() || self.release.is_some() || self.face.is_set() || self.when.is_some()
+    }
+
+    /// The face to draw: `active` over the face while `when` holds (`on` tells).
+    pub fn face_now(&self, on: impl Fn(&Condition) -> bool) -> Face {
+        face_now(&self.face, self.when.as_ref(), self.active.as_ref(), on)
     }
 }
 
 impl DialConfig {
     pub fn is_set(&self) -> bool {
-        self.face.is_set() || [&self.cw, &self.ccw, &self.press, &self.release, &self.long_press].iter().any(|a| a.is_some())
+        self.face.is_set()
+            || self.when.is_some()
+            || [&self.cw, &self.ccw, &self.press, &self.release, &self.long_press].iter().any(|a| a.is_some())
+    }
+
+    /// The face to draw: `active` over the face while `when` holds (`on` tells).
+    pub fn face_now(&self, on: impl Fn(&Condition) -> bool) -> Face {
+        face_now(&self.face, self.when.as_ref(), self.active.as_ref(), on)
     }
 }
 
@@ -901,6 +1073,7 @@ impl Config {
             };
             leds.knob_volume = o.knob_volume.or(leds.knob_volume);
             leds.knob_mute_red = o.knob_mute_red.or(leds.knob_mute_red);
+            leds.rules = o.rules.clone().or(leds.rules);
         }
         leds
     }
@@ -922,6 +1095,11 @@ pub struct DialConfig {
     /// Held down for a while.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long_press: Option<Action>,
+    /// While this holds, the fields `active` sets replace the face's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Condition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<Face>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1230,7 +1408,7 @@ pub enum Mute {
 }
 
 /// What a `volume` or `mute` action applies to.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum AudioTarget {
     /// The default output device.
     #[default]
@@ -1511,8 +1689,42 @@ impl Config {
             bail!("backlight must be 0..=100");
         }
         let led_sets = std::iter::once(&self.leds).chain(self.profiles.iter().filter_map(|p| p.leds.as_ref()));
-        for b in led_sets.filter_map(|l| l.brightness.as_ref()) {
-            b.check()?;
+        for leds in led_sets {
+            if let Some(b) = &leds.brightness {
+                b.check()?;
+            }
+            for r in leds.rules.iter().flatten() {
+                r.when.validate(&self.audio_groups)?;
+                if r.brightness.is_some_and(|b| b > 100) {
+                    bail!("LED rule: brightness must be 0..=100");
+                }
+                for z in r.zones() {
+                    match z {
+                        crate::ipc::LedZone::Knob(i) if i > 2 => bail!("LED rule: knob {i} out of range 0..=2"),
+                        crate::ipc::LedZone::Fader(i) if i > 4 => bail!("LED rule: fader {i} out of range 0..=4"),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let states = self
+            .profiles
+            .iter()
+            .flat_map(|p| {
+                let keys = p.pages.iter().chain(&p.folders).flat_map(|pg| &pg.keys).map(move |k| (p.name.clone(), &k.when, &k.active));
+                keys.chain(p.dial.iter().map(move |d| (p.name.clone(), &d.when, &d.active)))
+            })
+            .chain(self.pinned.iter().map(|p| ("pinned key".to_owned(), &p.key.when, &p.key.active)));
+        for (owner, when, active) in states {
+            if let Some(w) = when {
+                w.validate(&self.audio_groups).with_context(|| owner.clone())?;
+            }
+            if active.is_some() && when.is_none() {
+                bail!("{owner}: an active face needs a when condition");
+            }
+            if active.as_ref().and_then(|a| a.widget.as_ref()).is_some_and(|w| w.refresh == Some(0)) {
+                bail!("{owner}: widget refresh must be at least 1 second");
+            }
         }
         let mut names = std::collections::HashSet::new();
         for p in &self.profiles {
@@ -1736,12 +1948,21 @@ impl Config {
 
 impl Config {
     /// Whether anything talks to OBS: an `[obs]` section, an `obs` action or an `obs` widget.
+    /// Every `when` condition: of keys, pinned keys, dials and LED rules.
+    pub fn conditions(&self) -> impl Iterator<Item = &Condition> {
+        let keys = self.profiles.iter().flat_map(|p| p.pages.iter().chain(&p.folders)).flat_map(|p| &p.keys).chain(self.pinned.iter().map(|p| &p.key));
+        let dials = self.profiles.iter().filter_map(|p| p.dial.as_ref()).filter_map(|d| d.when.as_ref());
+        let leds = std::iter::once(&self.leds).chain(self.profiles.iter().filter_map(|p| p.leds.as_ref()));
+        keys.filter_map(|k| k.when.as_ref()).chain(dials).chain(leds.flat_map(|l| l.rules.iter().flatten()).map(|r| &r.when))
+    }
+
     pub fn uses_obs(&self) -> bool {
         let pinned = self.pinned.iter().map(|p| &p.key);
         let keys = self.profiles.iter().flat_map(|p| p.pages.iter().chain(&p.folders)).flat_map(|p| &p.keys).chain(pinned.clone());
         let faces = keys.map(|k| &k.face).chain(self.profiles.iter().filter_map(|p| p.dial.as_ref()).map(|d| &d.face));
         let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release]).flatten());
         !self.obs.is_empty()
+            || self.conditions().any(|c| matches!(c, Condition::Obs { .. }))
             || actions.into_iter().any(|a| matches!(a, Action::Obs(_)))
             || faces.into_iter().any(|f| matches!(f.widget.as_ref().map(|w| &w.widget), Some(Widget::Obs { .. })))
     }
@@ -2320,4 +2541,88 @@ change = { obs = { volume = { input = "Mic/Aux", level = "{value}" } } }
         assert!(!plain.uses_obs());
     }
 
+
+    #[test]
+    fn conditional_faces_and_led_rules() {
+        let text = r##"
+[[audio_group]]
+name = "Games"
+apps = ["*"]
+
+[[leds.rule]]
+when = { muted = { input = "default" } }
+led = [{ knob = 0 }, "base"]
+color = "#ff0000"
+effect = "breathing"
+
+[[profile]]
+name = "A"
+[[profile.page]]
+name = "P"
+[[profile.page.key]]
+index = 0
+label = "Mic"
+background = "#1a7f37"
+press = { mute = { state = "toggle", input = "default" } }
+when = { muted = { input = "default" } }
+active = { label = "Muted", background = "#c62828" }
+[[profile.page.key]]
+index = 1
+when = { obs = { show = "record" } }
+active = { background = "#ff0000" }
+[[profile.page.key]]
+index = 2
+when = { command = "pgrep -x obs" }
+active = { text_color = "#00ff00" }
+[profile.dial]
+when = { muted = { group = "Games" } }
+active = { label = "Games muted" }
+"##;
+        let cfg = Config::parse(text, Path::new(".")).unwrap();
+        let key = |i: u8| cfg.profiles[0].pages[0].key(i).unwrap().clone();
+        let mic = Condition::Muted(AudioTarget::Input);
+        assert_eq!(key(0).when, Some(mic.clone()));
+        assert_eq!(key(1).when, Some(Condition::Obs { show: ObsShow::Record, name: None }));
+        assert_eq!(key(2).when, Some(Condition::Command("pgrep -x obs".into())));
+        assert!(cfg.uses_obs());
+        assert_eq!(cfg.conditions().count(), 5);
+
+        // The active face replaces only what it sets.
+        assert_eq!(key(0).face_now(|_| false).label.as_deref(), Some("Mic"));
+        let on = key(0).face_now(|c| *c == mic);
+        assert_eq!((on.label.as_deref(), on.background), (Some("Muted"), Color::parse("#c62828")));
+        let on = key(2).face_now(|_| true);
+        assert_eq!((on.label, on.text_color), (None, Color::parse("#00ff00")));
+
+        let rule = &cfg.leds.rules.as_ref().unwrap()[0];
+        assert_eq!(rule.zones(), vec![crate::ipc::LedZone::Knob(0), crate::ipc::LedZone::Base]);
+        assert_eq!(rule.effect, Some(LedEffect::Breathing));
+
+        // Round trip.
+        assert_eq!(Config::parse(&cfg.to_toml().unwrap(), Path::new(".")).unwrap(), cfg);
+        // The default output is `muted = {}`.
+        let short = "[[profile]]\nname='A'\n[[profile.page]]\nname='P'\n[[profile.page.key]]\nindex=0\nwhen={muted={}}\nactive={label='x'}\n";
+        let cfg = Config::parse(short, Path::new(".")).unwrap();
+        assert_eq!(cfg.profiles[0].pages[0].keys[0].when, Some(Condition::Muted(AudioTarget::Output)));
+    }
+
+    #[test]
+    fn bad_conditions_are_rejected() {
+        let key = |extra: &str| format!("[[profile]]\nname='A'\n[[profile.page]]\nname='P'\n[[profile.page.key]]\nindex=0\n{extra}\n");
+        let bad = [
+            "when={}\nactive={label='x'}",
+            "when={muted={}, command='true'}\nactive={label='x'}",
+            "when={muted={group='Nope'}}\nactive={label='x'}",
+            "active={label='x'}",
+            "when={muted={input='default', app='x'}}",
+        ];
+        for b in bad {
+            assert!(Config::parse(&key(b), Path::new(".")).is_err(), "{b}");
+        }
+        let rule = |r: &str| format!("[[leds.rule]]\n{r}\n[[profile]]\nname='A'\n");
+        for b in ["when={muted={}}\nled={knob=3}", "when={muted={}}\nled={fader=5}", "when={muted={}}\nled='base'\nbrightness=101", "when={muted={}}\nled='base'\neffect='disco'"] {
+            assert!(Config::parse(&rule(b), Path::new(".")).is_err(), "{b}");
+        }
+        assert!(Config::parse(&rule("when={muted={}}\nled='base'\ncolor='#ff0000'"), Path::new(".")).is_ok());
+    }
 }
