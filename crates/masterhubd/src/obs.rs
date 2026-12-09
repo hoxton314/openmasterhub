@@ -35,6 +35,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a read waits for OBS while the thread also watches for actions.
 const POLL: Duration = Duration::from_millis(15);
 const MAX_BACKOFF: Duration = Duration::from_secs(15);
+/// The shortest time between two scene switches from `scenes` steps; the steps of a fast dial
+/// turn in between add up, so it jumps several scenes at once instead of piling up switches.
+const SCENE_STEP_GAP: Duration = Duration::from_millis(150);
+/// How long the scene asked for stays the base for the next step, while OBS has not yet
+/// reported it as the program scene (it does when its transition starts).
+const ASKED_FRESH: Duration = Duration::from_secs(2);
 
 const RED: Color = Color::new(200, 30, 30);
 const AMBER: Color = Color::new(200, 130, 0);
@@ -184,6 +190,9 @@ fn run(rx: Receiver<Cmd>, wake: Sender<Msg>) {
     let mut last_try: Option<Instant> = None;
     let mut backoff = Duration::from_secs(1);
     let mut last_error: Option<String> = None;
+    // `scenes` steps not sent yet (+ next, - previous) and when the last switch went out.
+    let mut steps: i64 = 0;
+    let mut last_step: Option<Instant> = None;
     let changed = |wake: &Sender<Msg>| {
         let _ = wake.send(Msg::ObsChanged);
     };
@@ -216,6 +225,7 @@ fn run(rx: Receiver<Cmd>, wake: Sender<Msg>) {
                     used = u;
                 }
                 Cmd::Poke => poked = true,
+                Cmd::Run(ObsAction::Scenes(dir), _) => steps += if dir == "prev" { -1 } else { 1 },
                 Cmd::Run(a, v) => actions.push((a, v)),
             }
         }
@@ -223,7 +233,8 @@ fn run(rx: Receiver<Cmd>, wake: Sender<Msg>) {
 
         let now = Instant::now();
         let recent = last_try.is_some_and(|t| now.duration_since(t) < Duration::from_secs(2));
-        if conn.is_none() && ((used && now >= next_try) || ((poked || !actions.is_empty()) && !recent)) {
+        let asking = !actions.is_empty() || steps != 0;
+        if conn.is_none() && ((used && now >= next_try) || ((poked || asking) && !recent)) {
             last_try = Some(now);
             match Conn::open(&settings) {
                 Ok(mut c) => {
@@ -255,6 +266,9 @@ fn run(rx: Receiver<Cmd>, wake: Sender<Msg>) {
                 let why = with_state(|st| st.info.error.clone()).unwrap_or_else(|| "not connected".into());
                 log::error!("obs {a:?}: OBS at {}: {why}", settings.url());
             }
+            if std::mem::take(&mut steps) != 0 {
+                log::error!("obs scenes: OBS at {}: not connected", settings.url());
+            }
             continue;
         };
         for (a, v) in actions {
@@ -264,6 +278,12 @@ fn run(rx: Receiver<Cmd>, wake: Sender<Msg>) {
             if c.broken {
                 break;
             }
+        }
+        if steps != 0 && !c.broken && last_step.is_none_or(|t| t.elapsed() >= SCENE_STEP_GAP) {
+            if let Err(e) = c.step_scenes(std::mem::take(&mut steps)) {
+                log::error!("obs scenes: {e:#}");
+            }
+            last_step = Some(Instant::now());
         }
         if !c.broken
             && let Err(e) = c.pump()
@@ -308,6 +328,8 @@ fn coalesce(actions: &mut Vec<(ObsAction, Option<u8>)>) {
 struct Conn {
     ws: WebSocket<TcpStream>,
     next_id: u64,
+    /// The program scene last asked for, until OBS confirms it.
+    asked: Option<(String, Instant)>,
     /// The socket failed or OBS closed it.
     broken: bool,
     /// Widget state changed since the controller was last told.
@@ -337,7 +359,7 @@ impl Conn {
         stream.set_read_timeout(Some(CONNECT_TIMEOUT))?;
         let _ = stream.set_nodelay(true);
         let (ws, _) = tungstenite::client(url, stream).map_err(|e| anyhow!("websocket handshake: {e}"))?;
-        let mut c = Self { ws, next_id: 0, broken: false, changed: true, dirty_scenes: true, dirty_inputs: true, dirty_outputs: true };
+        let mut c = Self { ws, next_id: 0, asked: None, broken: false, changed: true, dirty_scenes: true, dirty_inputs: true, dirty_outputs: true };
 
         let hello = c.expect(0)?;
         let mut identify = json!({ "rpcVersion": 1, "eventSubscriptions": EVENTS });
@@ -454,6 +476,9 @@ impl Conn {
         match d["eventType"].as_str().unwrap_or_default() {
             "CurrentProgramSceneChanged" => {
                 let scene = name("sceneName");
+                if self.asked.as_ref().is_some_and(|(s, _)| *s == scene) {
+                    self.asked = None;
+                }
                 with_state(|st| st.info.scene = Some(scene));
             }
             "SceneListChanged" | "SceneCreated" | "SceneRemoved" | "SceneNameChanged" => self.dirty_scenes = true,
@@ -545,12 +570,13 @@ impl Conn {
             ObsSwitch::Stop => stop,
         };
         let (kind, data) = match action {
-            ObsAction::Scene(s) => ("SetCurrentProgramScene", json!({ "sceneName": s })),
-            ObsAction::Scenes(dir) => {
-                let (scenes, current) = with_state(|st| (st.info.scenes.clone(), st.info.scene.clone()));
-                let Some(scene) = step(&scenes, current.as_deref(), dir == "prev") else { bail!("OBS has no scenes") };
-                ("SetCurrentProgramScene", json!({ "sceneName": scene }))
+            ObsAction::Scene(s) => {
+                self.request("SetCurrentProgramScene", json!({ "sceneName": s }))?;
+                self.asked = Some((s.clone(), Instant::now()));
+                return Ok(());
             }
+            // The thread adds these up and sends them through `step_scenes`.
+            ObsAction::Scenes(dir) => return self.step_scenes(if dir == "prev" { -1 } else { 1 }),
             ObsAction::Record(r) => {
                 let kind = match r {
                     ObsRecord::Toggle => "ToggleRecord",
@@ -611,18 +637,34 @@ impl Conn {
     }
 }
 
-/// The scene after (or before) `current` in the list, wrapping around.
-fn step<'a>(scenes: &'a [String], current: Option<&str>, back: bool) -> Option<&'a String> {
-    let n = scenes.len();
+impl Conn {
+    /// Move the program scene `by` places in OBS's list (negative: up), from the scene last
+    /// asked for if OBS has not caught up with it yet.
+    fn step_scenes(&mut self, by: i64) -> Result<()> {
+        let (scenes, live) = with_state(|st| (st.info.scenes.clone(), st.info.scene.clone()));
+        let asked = self.asked.as_ref().filter(|(_, t)| t.elapsed() < ASKED_FRESH).map(|(s, _)| s.clone());
+        let base = asked.filter(|s| scenes.contains(s)).or(live);
+        let Some(scene) = step(&scenes, base.as_deref(), by).cloned() else { bail!("OBS has no scenes") };
+        if base.as_deref() == Some(scene.as_str()) {
+            return Ok(()); // a whole number of laps
+        }
+        self.request("SetCurrentProgramScene", json!({ "sceneName": scene }))?;
+        self.asked = Some((scene, Instant::now()));
+        Ok(())
+    }
+}
+
+/// The scene `by` places after `current` in the list (negative: before), wrapping around.
+fn step<'a>(scenes: &'a [String], current: Option<&str>, by: i64) -> Option<&'a String> {
+    let n = scenes.len() as i64;
     if n == 0 {
         return None;
     }
     let i = match current.and_then(|c| scenes.iter().position(|s| s == c)) {
-        Some(i) if back => (i + n - 1) % n,
-        Some(i) => (i + 1) % n,
+        Some(i) => (i as i64 + by).rem_euclid(n),
         None => 0,
     };
-    scenes.get(i)
+    scenes.get(i as usize)
 }
 
 /// obs-websocket's authentication string.
@@ -692,10 +734,12 @@ mod tests {
     #[test]
     fn steps_wrap() {
         let s: Vec<String> = ["A", "B", "C"].map(String::from).into();
-        assert_eq!(step(&s, Some("C"), false).unwrap(), "A");
-        assert_eq!(step(&s, Some("A"), true).unwrap(), "C");
-        assert_eq!(step(&s, None, false).unwrap(), "A");
-        assert!(step(&[], None, false).is_none());
+        assert_eq!(step(&s, Some("C"), 1).unwrap(), "A");
+        assert_eq!(step(&s, Some("A"), -1).unwrap(), "C");
+        assert_eq!(step(&s, Some("A"), 5).unwrap(), "C");
+        assert_eq!(step(&s, Some("B"), -7).unwrap(), "A");
+        assert_eq!(step(&s, None, 1).unwrap(), "A");
+        assert!(step(&[], None, 1).is_none());
     }
 
     #[test]

@@ -34,7 +34,7 @@ Pick **OBS** as a control's action in the editor, or write one of these:
 | Action | Does |
 |---|---|
 | `{ obs = { scene = "Live" } }` | switch the program scene |
-| `{ obs = { scenes = "next" } }` | the next (`"prev"`: previous) scene in OBS's list, wrapping; good on the dial, a knob or a roller |
+| `{ obs = { scenes = "next" } }` | the next (`"prev"`: previous) scene in OBS's list, wrapping; good on the dial, a knob or a roller (a fast turn jumps several scenes, switching at most every 150 ms) |
 | `{ obs = { record = "toggle" } }` | `toggle`, `start`, `stop` or `pause` (pause or resume) the recording |
 | `{ obs = { stream = "toggle" } }` | `toggle`, `start` or `stop` the stream |
 | `{ obs = { replay = "save" } }` | `save`, `toggle`, `start` or `stop` the replay buffer |
