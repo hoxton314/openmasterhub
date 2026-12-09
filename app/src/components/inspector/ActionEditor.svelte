@@ -16,6 +16,7 @@
   import { KINDS, kindAvailable, kindIcon, kindLabel, kindOf, type Kind } from './actions';
   import AudioEditor from './AudioEditor.svelte';
   import Hint from './Hint.svelte';
+  import ObsEditor from './ObsEditor.svelte';
   import RadioList from './RadioList.svelte';
 
   let {
@@ -74,6 +75,7 @@
       case 'profile': return cycle ? { profile: 'next' } : profileNames[0] ? { profile: profileNames[0] } : undefined;
       case 'setup': return setupAction ? { setup: 'next' } : pin ? { pin: 'toggle' } : undefined;
       case 'session': return { session: 0 };
+      case 'obs': return fader ? undefined : { obs: { record: 'toggle' } };
       default: return undefined;
     }
   }
@@ -293,6 +295,8 @@
         </RadioList>
       {/if}
     </div>
+  {:else if kind === 'obs'}
+    <ObsEditor {value} defaultVolume={volumeDefault} {onchange} />
   {:else if kind === 'session'}
     <div class="stack">
       <Segmented

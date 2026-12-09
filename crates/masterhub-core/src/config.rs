@@ -46,6 +46,9 @@ pub struct Config {
     /// Named sets of apps that one `volume` or `mute` action controls together.
     #[serde(default, rename = "audio_group", skip_serializing_if = "Vec::is_empty")]
     pub audio_groups: Vec<AudioGroup>,
+    /// OBS Studio's websocket server, for `obs` actions and widgets.
+    #[serde(default, skip_serializing_if = "ObsSettings::is_empty")]
+    pub obs: ObsSettings,
 }
 
 impl Default for Config {
@@ -62,6 +65,7 @@ impl Default for Config {
             setups: Vec::new(),
             profiles: Vec::new(),
             audio_groups: Vec::new(),
+            obs: ObsSettings::default(),
         }
     }
 }
@@ -617,10 +621,16 @@ pub enum Widget {
         #[serde(default)]
         slot: u8,
     },
+    /// OBS Studio state over obs-websocket (see [`ObsShow`]). `name`: a scene or an input.
+    Obs {
+        show: ObsShow,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
 }
 
 impl Widget {
-    pub const ALL: [Widget; 9] = [
+    pub const ALL: [Widget; 10] = [
         Widget::Clock { format: None },
         Widget::CpuUsage,
         Widget::CpuTemp,
@@ -630,6 +640,7 @@ impl Widget {
         Widget::Volume,
         Widget::NowPlaying,
         Widget::ClaudeSession { slot: 0 },
+        Widget::Obs { show: ObsShow::Scene, name: None },
     ];
 
     pub fn title(&self) -> &'static str {
@@ -643,6 +654,7 @@ impl Widget {
             Self::Volume => "Volume",
             Self::NowPlaying => "Now playing",
             Self::ClaudeSession { .. } => "Claude Code session",
+            Self::Obs { .. } => "OBS",
         }
     }
 }
@@ -987,6 +999,8 @@ pub enum Action {
     Session(u8),
     /// Scroll the Claude Code session keys by a page: `"next"` or `"prev"`.
     Sessions(String),
+    /// Control OBS Studio over obs-websocket (see [`ObsAction`] and [`ObsSettings`]).
+    Obs(ObsAction),
 }
 
 /// A `keys` action: a combination tapped (`"ctrl+c"`, `"o@700"`) or held (`{ combo, hold }`).
@@ -1004,6 +1018,161 @@ pub struct KeysHold {
     pub combo: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<u32>,
+}
+
+/// An `obs` action: one request to OBS Studio over obs-websocket 5 (OBS 28 or newer).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum ObsAction {
+    /// Switch the program scene to this scene.
+    Scene(String),
+    /// Step through the scene list: `"next"` or `"prev"` (wraps around).
+    Scenes(String),
+    Record(ObsRecord),
+    Stream(ObsSwitch),
+    Replay(ObsReplay),
+    Virtualcam(ObsSwitch),
+    /// Mute an audio input (`Mic/Aux`, a source name).
+    Mute(ObsMute),
+    /// Volume of an audio input, as OBS's mixer slider shows it.
+    Volume(ObsVolume),
+    /// Show or hide a source in a scene.
+    Source(ObsSource),
+    /// Trigger an OBS hotkey by its internal name, e.g. `"OBSBasic.Screenshot"`.
+    Hotkey(String),
+}
+
+impl ObsAction {
+    /// Names must be set, steps and levels must parse.
+    pub fn validate(&self) -> Result<()> {
+        let named = |what: &str, name: &str| {
+            if name.trim().is_empty() {
+                bail!("obs {what}: the name is empty");
+            }
+            Ok(())
+        };
+        match self {
+            Self::Scene(s) => named("scene", s),
+            Self::Scenes(d) if d != "next" && d != "prev" => bail!("obs scenes {d:?} must be \"next\" or \"prev\""),
+            Self::Mute(m) => named("mute", &m.input),
+            Self::Volume(v) => {
+                named("volume", &v.input)?;
+                if VolumeChange::parse(&v.level, None).is_none() {
+                    bail!("obs volume {:?} must be like \"+2\", \"-2\", \"40\" or \"{{value}}\"", v.level);
+                }
+                Ok(())
+            }
+            Self::Source(s) => named("source", &s.name),
+            Self::Hotkey(h) => named("hotkey", h),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Start, stop or toggle an output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObsSwitch {
+    #[default]
+    Toggle,
+    Start,
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObsRecord {
+    Toggle,
+    Start,
+    Stop,
+    /// Pause or resume a running recording.
+    Pause,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObsReplay {
+    Toggle,
+    Start,
+    Stop,
+    /// Save the replay buffer.
+    Save,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObsMute {
+    pub input: String,
+    #[serde(default = "mute_toggle", skip_serializing_if = "is_mute_toggle")]
+    pub state: Mute,
+}
+
+fn mute_toggle() -> Mute {
+    Mute::Toggle
+}
+
+fn is_mute_toggle(m: &Mute) -> bool {
+    *m == Mute::Toggle
+}
+
+/// `level` as for `volume`: `"+2"`/`"-2"`, `"40"` or `"{value}"` (a fader).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObsVolume {
+    pub input: String,
+    pub level: String,
+}
+
+/// A source (scene item) by name, in `scene` or else the current program scene.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObsSource {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
+    /// `toggle`, `on` (show) or `off` (hide).
+    #[serde(default = "mute_toggle", skip_serializing_if = "is_mute_toggle")]
+    pub state: Mute,
+}
+
+/// What an `obs` widget shows. All but `scene` without a name light up while their state is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ObsShow {
+    /// The program scene's name; with `name`, lit while that scene is live.
+    Scene,
+    /// Lit with the recording time while recording.
+    Record,
+    /// Lit with the stream time while live.
+    Stream,
+    Replay,
+    Virtualcam,
+    /// Lit while the input `name` is muted.
+    Mute,
+}
+
+/// Where OBS's websocket server listens (OBS: Tools → WebSocket Server Settings).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObsSettings {
+    /// Default `ws://127.0.0.1:4455`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The server password, if authentication is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+impl ObsSettings {
+    pub const DEFAULT_URL: &str = "ws://127.0.0.1:4455";
+
+    pub fn is_empty(&self) -> bool {
+        self.url.is_none() && self.password.is_none()
+    }
+
+    pub fn url(&self) -> &str {
+        self.url.as_deref().filter(|u| !u.trim().is_empty()).unwrap_or(Self::DEFAULT_URL)
+    }
 }
 
 /// The longest `keys` hold accepted (ms): the service waits it out on its actions thread.
@@ -1428,6 +1597,9 @@ impl Config {
             {
                 bail!("sessions {d:?} must be \"next\" or \"prev\"");
             }
+            if let Action::Obs(o) = action {
+                o.validate()?;
+            }
             let target = match action {
                 Action::Volume(v) => &v.target,
                 Action::Mute(m) => &m.target,
@@ -1559,6 +1731,19 @@ impl Config {
             .find(|(_, p)| p.apps.iter().any(|pat| glob_match(pat, class)))
             .map(|(i, _)| i)
             .unwrap_or(0)
+    }
+}
+
+impl Config {
+    /// Whether anything talks to OBS: an `[obs]` section, an `obs` action or an `obs` widget.
+    pub fn uses_obs(&self) -> bool {
+        let pinned = self.pinned.iter().map(|p| &p.key);
+        let keys = self.profiles.iter().flat_map(|p| p.pages.iter().chain(&p.folders)).flat_map(|p| &p.keys).chain(pinned.clone());
+        let faces = keys.map(|k| &k.face).chain(self.profiles.iter().filter_map(|p| p.dial.as_ref()).map(|d| &d.face));
+        let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release]).flatten());
+        !self.obs.is_empty()
+            || actions.into_iter().any(|a| matches!(a, Action::Obs(_)))
+            || faces.into_iter().any(|f| matches!(f.widget.as_ref().map(|w| &w.widget), Some(Widget::Obs { .. })))
     }
 }
 
@@ -2088,4 +2273,51 @@ mod tests {
         // An implicit setup's name works in setup actions and except_setups.
         assert!(Config::parse("[[pinned]]\nindex=0\npress={setup='Default'}\nexcept_setups=['Default']\n", Path::new("/")).is_ok());
     }
+
+    #[test]
+    fn obs_actions_and_widgets() {
+        let text = r#"
+[obs]
+password = "pw"
+
+[[profile]]
+name = "Stream"
+[[profile.page]]
+name = "P"
+[[profile.page.key]]
+index = 0
+widget = { kind = "obs", show = "scene", name = "Live" }
+press = { obs = { scene = "Live" } }
+[[profile.page.key]]
+index = 1
+press = { obs = { mute = { input = "Mic/Aux" } } }
+[[profile.page.key]]
+index = 2
+press = { obs = { record = "pause" } }
+[profile.dial]
+cw = { obs = { scenes = "next" } }
+[[profile.fader]]
+index = 0
+change = { obs = { volume = { input = "Mic/Aux", level = "{value}" } } }
+"#;
+        let cfg = Config::parse(text, Path::new(".")).unwrap();
+        assert!(cfg.uses_obs());
+        assert_eq!(cfg.obs.url(), ObsSettings::DEFAULT_URL);
+        let key = |i: u8| cfg.profiles[0].pages[0].key(i).unwrap();
+        assert_eq!(key(0).press, Some(Action::Obs(ObsAction::Scene("Live".into()))));
+        assert_eq!(key(1).press, Some(Action::Obs(ObsAction::Mute(ObsMute { input: "Mic/Aux".into(), state: Mute::Toggle }))));
+        assert_eq!(key(0).face.widget.as_ref().unwrap().widget, Widget::Obs { show: ObsShow::Scene, name: Some("Live".into()) });
+        // Round trip, with the default state left out.
+        let back = toml::to_string(&cfg).unwrap();
+        assert!(back.contains("mute = { input = \"Mic/Aux\" }") || back.contains("input = \"Mic/Aux\""), "{back}");
+        assert_eq!(Config::parse(&back, Path::new(".")).unwrap(), cfg);
+
+        for bad in ["scenes = \"up\"", "volume = { input = \"Mic\", level = \"loud\" }", "scene = \"\"", "record = \"go\""] {
+            let t = format!("[[profile]]\nname='A'\n[profile.dial]\npress = {{ obs = {{ {bad} }} }}\n");
+            assert!(Config::parse(&t, Path::new(".")).is_err(), "{bad}");
+        }
+        let plain = Config::parse("[[profile]]\nname='A'\n", Path::new(".")).unwrap();
+        assert!(!plain.uses_obs());
+    }
+
 }

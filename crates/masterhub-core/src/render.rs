@@ -37,6 +37,9 @@ pub enum LiveData {
     /// A dial card on a profile or setup switch, and the dial picker: a small `caption`
     /// ("SETUP"), the `name`, a `sub` line, inside a ring in the setup colour.
     Card { caption: String, name: String, sub: String, ring: Color },
+    /// A status that is on or off, e.g. OBS recording: like `Text`, on a background of `lit`
+    /// while on and in dimmed text while off.
+    Lamp { text: String, caption: Option<String>, lit: Option<Color> },
 }
 
 /// A decoded image or animation from a face's `image` path.
@@ -126,6 +129,22 @@ impl Renderer {
                 let caption = face.label.as_deref().or(caption.as_deref());
                 let y = if caption.is_some() { s * 0.42 } else { s * 0.5 };
                 self.text(&mut img, text, y, s * 0.34, s * 0.9, fg);
+                if let Some(c) = caption {
+                    self.text(&mut img, c, s * 0.75, s * 0.15, s * 0.85, dim(fg));
+                }
+            }
+            Some(LiveData::Lamp { text, caption, lit }) => {
+                let fg = match lit {
+                    Some(c) => {
+                        let back = mix(bg, *c, 0.85);
+                        img = RgbImage::from_pixel(size, size, Rgb([back.r, back.g, back.b]));
+                        Color::new(255, 255, 255)
+                    }
+                    None => dim(fg),
+                };
+                let caption = face.label.as_deref().or(caption.as_deref());
+                let y = if caption.is_some() { s * 0.42 } else { s * 0.5 };
+                self.text(&mut img, text, y, s * 0.3, s * 0.9, fg);
                 if let Some(c) = caption {
                     self.text(&mut img, c, s * 0.75, s * 0.15, s * 0.85, dim(fg));
                 }
@@ -648,5 +667,20 @@ mod tests {
         };
         assert!(body(false) > 300);
         assert_eq!(body(true), 0);
+    }
+}
+
+#[cfg(test)]
+mod lamp_tests {
+    use super::*;
+
+    #[test]
+    fn a_lit_lamp_fills_the_background() {
+        let r = Renderer::new(None);
+        let lamp = |lit| LiveData::Lamp { text: "REC".into(), caption: None, lit };
+        let on = r.render_rgb(&Face::default(), 72, None, Some(&lamp(Some(Color::new(200, 30, 30)))));
+        let off = r.render_rgb(&Face::default(), 72, None, Some(&lamp(None)));
+        assert!(on.get_pixel(1, 1).0[0] > 150 && on.get_pixel(1, 1).0[1] < 60);
+        assert_eq!(off.get_pixel(1, 1).0, [0, 0, 0]);
     }
 }

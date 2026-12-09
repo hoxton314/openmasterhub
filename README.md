@@ -148,6 +148,13 @@ background in the colour of its status; press it to jump to that session. Sessio
 sorted with the ones waiting for you first, and the left roller pages through more sessions
 than keys. Setup: [`docs/CLAUDE_CODE.md`](docs/CLAUDE_CODE.md).
 
+### OBS Studio
+
+Switch scenes, start and stop recording or streaming, save replays, mute inputs, ride their
+volume on a fader and show or hide sources, straight over OBS's own WebSocket server: no plugin
+and no hotkeys, so it works on Wayland too. Keys light up with the live scene, a recording
+timer or a muted mic. Setup and every action: [`docs/OBS.md`](docs/OBS.md).
+
 ### Live surface for other programs
 
 Other programs can take over keys, the dial, knobs, rollers, faders and LEDs through the

@@ -18,6 +18,7 @@
 //! | `set_status` | `source`, `status`, `pid`, `background`, `detail` | set (or clear, `status: null`) a tool's [`Status`] |
 //! | `get_open_apps` | | window classes (`.exe` names on Windows) of open windows, sorted |
 //! | `get_audio` | | [`AudioInfo`]: apps playing audio, output and input devices |
+//! | `get_obs` | | [`ObsInfo`]: the OBS websocket connection, scenes and inputs (capability `obs`) |
 //! | `get_volume` | | `{level, muted}` of the default output (level 0..=1) |
 //! | `get_sessions` | | open Claude Code sessions, `Vec<SessionInfo>` (also the `sessions` event) |
 //! | `claim` | `name`, `controls`, `apps`, `priority` | take over controls (live surface), `{"claim": id}` |
@@ -178,6 +179,8 @@ pub mod capability {
     /// `[leds] brightness = { base, knob, fader }` (a level or a list per LED, 0 = off) and
     /// `backlight = { keypad, dial }`.
     pub const MODULE_BRIGHTNESS: &str = "module_brightness";
+    /// `obs` actions and widgets, `[obs]` and `get_obs`.
+    pub const OBS: &str = "obs";
 }
 
 /// One open window, for `get_open_windows`.
@@ -332,6 +335,8 @@ pub enum Request {
     },
     GetOpenApps,
     GetAudio,
+    /// The OBS websocket connection and OBS's scenes and inputs ([`ObsInfo`]).
+    GetObs,
     /// The default output's volume: `{"level": 0.4, "muted": false}`.
     GetVolume,
     /// The open Claude Code sessions, in slot order (`Vec<SessionInfo>`).
@@ -403,6 +408,27 @@ pub struct AudioInfo {
     pub outputs: Vec<String>,
     /// Input device descriptions, without the monitors of outputs.
     pub inputs: Vec<String>,
+}
+
+/// The OBS websocket connection, for `get_obs`. Scenes and inputs are empty while disconnected.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObsInfo {
+    pub connected: bool,
+    /// Why the last connection attempt failed, e.g. a wrong password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// OBS Studio's version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Scene names, top of OBS's list first.
+    #[serde(default)]
+    pub scenes: Vec<String>,
+    /// Input (source) names that have audio.
+    #[serde(default)]
+    pub inputs: Vec<String>,
+    /// The program scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -653,6 +679,9 @@ impl Client {
     }
     pub fn audio(&self) -> Result<AudioInfo> {
         self.get(Request::GetAudio)
+    }
+    pub fn obs(&self) -> Result<ObsInfo> {
+        self.get(Request::GetObs)
     }
     /// What the service implements; empty for services that predate the request.
     pub fn capabilities(&self) -> Vec<String> {

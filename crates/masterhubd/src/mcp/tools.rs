@@ -933,9 +933,11 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
             "type": "object",
             "description": "Live data drawn on the face",
             "properties": {
-                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session"] },
+                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "obs"] },
                 "format": { "type": "string", "description": "clock: strftime format, default %H:%M" },
                 "slot": { "type": "integer", "minimum": 0, "description": "claude_session: session slot, 0 = first" },
+                "show": { "type": "string", "enum": ["scene", "record", "stream", "replay", "virtualcam", "mute"], "description": "obs: what to show; lit while on. scene: the program scene, or with name lit while that scene is live" },
+                "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute)" },
                 "refresh": { "type": "integer", "minimum": 1, "description": "Seconds between updates" },
             },
             "required": ["kind"],
@@ -976,7 +978,7 @@ fn action() -> Value {
     };
     json!({
         "type": "object",
-        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys.",
+        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys; obs: OBS Studio over its WebSocket server ([obs] url/password in the config).",
         "minProperties": 1,
         "maxProperties": 1,
         "properties": {
@@ -997,6 +999,32 @@ fn action() -> Value {
             "mute": target(json!({ "type": "string", "enum": ["toggle", "on", "off"] })),
             "session": { "type": "integer", "minimum": 0, "description": "Bring up the Claude Code session in this slot" },
             "sessions": { "type": "string", "enum": ["next", "prev"], "description": "Scroll the Claude Code session keys" },
+            "obs": obs_action(),
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// An `obs` action: exactly one key.
+fn obs_action() -> Value {
+    let switch = json!({ "type": "string", "enum": ["toggle", "start", "stop"] });
+    let state = json!({ "type": "string", "enum": ["toggle", "on", "off"], "description": "Default toggle" });
+    json!({
+        "type": "object",
+        "description": "Exactly one key, e.g. {\"scene\": \"Live\"}, {\"record\": \"toggle\"}, {\"mute\": {\"input\": \"Mic/Aux\"}}",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "properties": {
+            "scene": { "type": "string", "description": "Switch the program scene" },
+            "scenes": { "type": "string", "enum": ["next", "prev"], "description": "Step through the scene list" },
+            "record": { "type": "string", "enum": ["toggle", "start", "stop", "pause"] },
+            "stream": switch.clone(),
+            "replay": { "type": "string", "enum": ["toggle", "start", "stop", "save"] },
+            "virtualcam": switch,
+            "mute": { "type": "object", "properties": { "input": { "type": "string" }, "state": state.clone() }, "required": ["input"], "additionalProperties": false },
+            "volume": { "type": "object", "properties": { "input": { "type": "string" }, "level": { "type": "string", "description": "\"+2\"/\"-2\", \"40\" or \"{value}\" (as OBS's mixer slider)" } }, "required": ["input", "level"], "additionalProperties": false },
+            "source": { "type": "object", "description": "Show or hide a source", "properties": { "name": { "type": "string" }, "scene": { "type": "string", "description": "Default: the program scene" }, "state": state }, "required": ["name"], "additionalProperties": false },
+            "hotkey": { "type": "string", "description": "OBS hotkey name, e.g. OBSBasic.Screenshot" },
         },
         "additionalProperties": false,
     })

@@ -1,11 +1,11 @@
 // Action kinds for the editor: icons, availability by capability, and the forms of audio actions.
 
-import { ArrowDownToLine, Bot, CornerUpLeft, Folder, Keyboard, LayoutGrid, Layers, Terminal, UserRound, Volume2, VolumeX } from 'lucide-svelte';
+import { ArrowDownToLine, Bot, CornerUpLeft, Folder, Keyboard, LayoutGrid, Layers, Radio, Terminal, UserRound, Volume2, VolumeX } from 'lucide-svelte';
 import { hasCapability } from '../../lib/hub.svelte';
 import type { Action, AudioTarget, Mute } from '../../lib/types';
 import type { Icon } from '../ui/icon';
 
-export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session';
+export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs';
 
 export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'keys', label: 'Keys', icon: Keyboard },
@@ -18,13 +18,15 @@ export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'profile', label: 'Profile', icon: UserRound },
   { k: 'setup', label: 'Setup', icon: Layers },
   { k: 'session', label: 'Claude', icon: Bot },
+  { k: 'obs', label: 'OBS', icon: Radio },
 ];
 
 export const kindIcon = (k: Kind): Icon => KINDS.find((x) => x.k === k)?.icon ?? ArrowDownToLine;
 export const kindLabel = (k: Kind) => KINDS.find((x) => x.k === k)?.label ?? '';
 
-/** Setup and pin actions need a service that knows them. */
+/** Setup, pin and OBS actions need a service that knows them. */
 export function kindAvailable(k: Kind): boolean {
+  if (k === 'obs') return hasCapability('obs');
   return k !== 'setup' || hasCapability('setup_action') || hasCapability('pin');
 }
 
@@ -39,6 +41,7 @@ export function kindOf(a: Action | undefined): Kind | undefined {
   if ('back' in a) return 'back';
   if ('setup' in a || 'pin' in a) return 'setup';
   if ('session' in a || 'sessions' in a) return 'session';
+  if ('obs' in a) return 'obs';
   return 'profile';
 }
 

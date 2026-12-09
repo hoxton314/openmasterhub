@@ -92,7 +92,7 @@ Still open:
 
 ## Anytime
 
-- Action library: media controls without `playerctl`, OBS (websocket).
+- Action library: media controls without `playerctl`.
 - Focus tracking beyond Hyprland and KDE on Linux: GNOME (extension), Sway (IPC).
 - Base tilt sensor: input `0x2B` is sent only on some changes and never while the Base lies flat,
   and feature `0x35` is empty, so `auto` stays landscape until a report arrives. Still to confirm:

@@ -17,9 +17,46 @@ export type Action =
   | { volume: string | ({ level: string } & AudioTarget) } // "+2", "-2", "40" or "{value}"
   | { mute: Mute | ({ state: Mute } & AudioTarget) }
   | { session: number } // slot of a Claude Code session
-  | { sessions: 'next' | 'prev' }; // scroll the Claude Code session keys a page
+  | { sessions: 'next' | 'prev' } // scroll the Claude Code session keys a page
+  | { obs: ObsAction }; // OBS Studio over obs-websocket (capability `obs`)
 
 export type Mute = 'toggle' | 'on' | 'off';
+
+export type ObsSwitch = 'toggle' | 'start' | 'stop';
+
+/** One request to OBS Studio. `mute`/`source` state omitted = toggle; `source` scene omitted =
+ * the program scene; `volume` level as for `volume`. */
+export type ObsAction =
+  | { scene: string }
+  | { scenes: 'next' | 'prev' }
+  | { record: ObsSwitch | 'pause' }
+  | { stream: ObsSwitch }
+  | { replay: ObsSwitch | 'save' }
+  | { virtualcam: ObsSwitch }
+  | { mute: { input: string; state?: Mute } }
+  | { volume: { input: string; level: string } }
+  | { source: { name: string; scene?: string; state?: Mute } }
+  | { hotkey: string };
+
+/** What an `obs` widget shows; `name` is a scene (tally) or, for `mute`, an input. */
+export type ObsShow = 'scene' | 'record' | 'stream' | 'replay' | 'virtualcam' | 'mute';
+
+/** `[obs]`: the websocket server (url default `ws://127.0.0.1:4455`). */
+export interface ObsSettings {
+  url?: string;
+  password?: string;
+}
+
+/** `get_obs`: the connection, and OBS's scenes and audio inputs (empty while disconnected). */
+export interface ObsInfo {
+  connected: boolean;
+  error?: string;
+  version?: string;
+  scenes: string[];
+  inputs: string[];
+  /** The program scene. */
+  scene?: string;
+}
 
 /** `keys` as a table: the combo is held for `hold` ms (capability `hold`). */
 export interface KeysHold {
@@ -60,6 +97,7 @@ export type Widget = (
   | { kind: 'volume' }
   | { kind: 'now_playing' }
   | { kind: 'claude_session'; slot?: number }
+  | { kind: 'obs'; show: ObsShow; name?: string }
 ) & { refresh?: number };
 
 export type ImageFit = 'fit' | 'fill' | 'center';
@@ -238,6 +276,7 @@ export interface Config {
   setup?: Setup[];
   profile?: Profile[];
   audio_group?: AudioGroup[];
+  obs?: ObsSettings;
 }
 
 export interface Placement {
@@ -315,7 +354,8 @@ export type Capability =
   | 'preview_profile'
   | 'release_claim'
   | 'claim_details'
-  | 'module_brightness';
+  | 'module_brightness'
+  | 'obs';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

@@ -12,6 +12,7 @@ mod hid;
 mod ipc;
 mod keyboard;
 mod mcp;
+mod obs;
 mod resume;
 mod setups;
 mod state;
@@ -149,6 +150,7 @@ fn main() -> Result<()> {
     ipc::serve(ctl_tx.clone(), snapshot.clone(), events.clone())?;
 
     let actions = actions::spawn();
+    obs::spawn(ctl_tx.clone());
     {
         let snapshot = snapshot.clone();
         let path = path.clone();
