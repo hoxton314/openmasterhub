@@ -45,7 +45,8 @@
     if (!hub.online) return { dot: 'off', label: 'Service stopped', help: 'Start the service to connect to OBS' };
     if (!supported) return { dot: 'off', label: 'Not supported', help: 'The running service is too old for OBS. Update masterhubd.' };
     if (!info) return { dot: 'off', label: 'Unknown', help: 'Could not ask the service' };
-    if (info.connected) return { dot: 'success', label: 'Connected', help: info.version ? `OBS ${info.version} · ${info.scenes.length} scenes` : `${info.scenes.length} scenes` };
+    const scenes = `${info.scenes.length} ${info.scenes.length === 1 ? 'scene' : 'scenes'}`;
+    if (info.connected) return { dot: 'success', label: 'Connected', help: info.version ? `OBS ${info.version} · ${scenes}` : scenes };
     return { dot: 'danger', label: 'Not connected', help: info.error ?? 'Is OBS running, with its WebSocket server on?' };
   });
 </script>
