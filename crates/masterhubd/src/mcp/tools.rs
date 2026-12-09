@@ -949,10 +949,50 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
     .as_object()
     .cloned()
     .unwrap_or_default();
+    m.insert("active".into(), json!({
+        "type": "object",
+        "description": "Face fields that replace the face's own while `when` holds",
+        "properties": m.clone(),
+        "additionalProperties": false,
+    }));
+    m.insert("when".into(), condition());
     for (k, v) in actions {
         m.insert((*k).to_owned(), v.clone());
     }
     m
+}
+
+/// A `when` condition: exactly one of `muted`, `obs`, `command`.
+fn condition() -> Value {
+    json!({
+        "type": "object",
+        "description": "When the active face applies: exactly one of muted, obs, command",
+        "properties": {
+            "muted": {
+                "type": "object",
+                "description": "While muted: {} is the default output; else one of output, input, app, group",
+                "properties": {
+                    "output": { "type": "string", "description": "Output device name or \"default\"" },
+                    "input": { "type": "string", "description": "Input device name or \"default\" (microphone)" },
+                    "app": { "type": "string", "description": "App playing audio (* wildcards); muted when all its streams are" },
+                    "group": { "type": "string", "description": "An [[audio_group]] name" },
+                },
+                "additionalProperties": false,
+            },
+            "obs": {
+                "type": "object",
+                "description": "While an obs widget with the same show and name would light up",
+                "properties": {
+                    "show": { "type": "string", "enum": ["scene", "record", "stream", "replay", "virtualcam", "mute"] },
+                    "name": { "type": "string", "description": "A scene (show = scene) or an audio input (show = mute, required)" },
+                },
+                "required": ["show"],
+                "additionalProperties": false,
+            },
+            "command": { "type": "string", "description": "Shell command, checked every 2 s; on while it exits with 0" },
+        },
+        "additionalProperties": false,
+    })
 }
 
 /// What a control does: exactly one of these keys.

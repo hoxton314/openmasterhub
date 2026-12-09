@@ -11,6 +11,7 @@
   import { baseConfig, ownerFor, pinnedMut } from './control.svelte';
   import FaceEditor from './FaceEditor.svelte';
   import OwnerNotice from './OwnerNotice.svelte';
+  import StateEditor from './StateEditor.svelte';
   import Trigger from './Trigger.svelte';
   import { faceTurn } from './turn';
 
@@ -57,6 +58,15 @@
     {readonly}
     caption={noun}
     onchange={(f) => edit((c) => f(mut(c)), { label: 'edit key face', coalesce: `face:key${index}` })}
+  />
+  <StateEditor
+    face={shown ?? {}}
+    state={shown ?? {}}
+    action={shown?.press}
+    {live}
+    liveTurn={faceTurn('keypad')}
+    {readonly}
+    onchange={(f) => edit((c) => f(mut(c)), { label: 'edit key second look', coalesce: `state:key${index}` })}
   />
   <InspectorSection title="When pressed and released">
     <div class="triggers">

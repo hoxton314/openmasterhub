@@ -181,6 +181,10 @@ pub mod capability {
     pub const MODULE_BRIGHTNESS: &str = "module_brightness";
     /// `obs` actions and widgets, `[obs]` and `get_obs`.
     pub const OBS: &str = "obs";
+    /// `when` and `active` on keys and the dial, and `[[leds.rule]]`.
+    pub const CONDITIONS: &str = "conditions";
+    /// `[leds] knob_mute_red`.
+    pub const KNOB_MUTE_RED: &str = "knob_mute_red";
 }
 
 /// One open window, for `get_open_windows`.

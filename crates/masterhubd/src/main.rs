@@ -6,6 +6,7 @@
 mod actions;
 mod audio;
 mod claude;
+mod conditions;
 mod controller;
 mod focus;
 mod hid;
@@ -151,6 +152,7 @@ fn main() -> Result<()> {
 
     let actions = actions::spawn();
     obs::spawn(ctl_tx.clone());
+    conditions::spawn(ctl_tx.clone());
     {
         let snapshot = snapshot.clone();
         let path = path.clone();

@@ -113,7 +113,21 @@ export interface Face {
   label_over_image?: boolean;
 }
 
-export interface KeyConfig extends Face {
+/** When a key's or the dial's `active` face or an LED rule applies (capability `conditions`):
+ * while a target is muted (`{}` = default output), while an OBS widget would light up, or while
+ * a shell command exits with 0 (checked every 2 s). Exactly one key. */
+export type Condition =
+  | { muted: AudioTarget }
+  | { obs: { show: ObsShow; name?: string } }
+  | { command: string };
+
+/** `when` and `active`: while the condition holds, the fields `active` sets replace the face's. */
+export interface FaceState {
+  when?: Condition;
+  active?: Face;
+}
+
+export interface KeyConfig extends Face, FaceState {
   index: number;
   press?: Action;
   release?: Action;
@@ -124,7 +138,7 @@ export interface Page {
   key?: KeyConfig[];
 }
 
-export interface DialConfig extends Face {
+export interface DialConfig extends Face, FaceState {
   cw?: Action;
   ccw?: Action;
   press?: Action;
@@ -169,7 +183,23 @@ export interface Leds {
   brightness?: number | LedBrightness;
   /** Knob rings show the volume level of their turn action (capability `knob_volume`). */
   knob_volume?: boolean;
+  /** Knob rings turn red while their turn action's target is muted (capability `knob_mute_red`). */
   knob_mute_red?: boolean;
+  /** `[[leds.rule]]` (capability `conditions`). A profile's list replaces the global one. */
+  rule?: LedRule[];
+}
+
+export type LedZone = 'base' | { knob: number } | { fader: number };
+export type LedEffect = 'off' | 'static' | 'breathing' | 'strobe' | 'spring' | 'cycling' | 'random' | 'wave' | 'water' | 'rainbow';
+
+/** LEDs that change while `when` holds; for the same LED a later rule wins. */
+export interface LedRule {
+  when: Condition;
+  led: LedZone | LedZone[];
+  color?: Color;
+  effect?: LedEffect;
+  /** 0..100; 0 turns the LED off. */
+  brightness?: number;
 }
 
 /** Base LED colours for tool status (Claude Code sessions). */
@@ -355,7 +385,9 @@ export type Capability =
   | 'release_claim'
   | 'claim_details'
   | 'module_brightness'
-  | 'obs';
+  | 'obs'
+  | 'conditions'
+  | 'knob_mute_red';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

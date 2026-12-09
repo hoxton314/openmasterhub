@@ -9,6 +9,7 @@
   import FaceEditor from './FaceEditor.svelte';
   import Hint from './Hint.svelte';
   import OwnerNotice from './OwnerNotice.svelte';
+  import StateEditor from './StateEditor.svelte';
   import Trigger from './Trigger.svelte';
   import { faceTurn } from './turn';
 
@@ -26,6 +27,8 @@
 <OwnerNotice {owner} {ctl} label="The dial" {unlocked} onunlock={(on) => (unlocked = on)} />
 
 <FaceEditor face={shown} round {live} liveTurn={faceTurn('dial')} {readonly} caption="Dial" onchange={(f) => edit((c) => f(dialMut(c)), { label: 'edit dial face', coalesce: 'face:dial' })} />
+
+<StateEditor face={shown} state={shown} action={shown.press} round {live} liveTurn={faceTurn('dial')} {readonly} onchange={(f) => edit((c) => f(dialMut(c)), { label: 'edit dial second look', coalesce: 'state:dial' })} />
 
 <InspectorSection title="Turn and press">
   <div class="triggers">

@@ -39,53 +39,14 @@ fn run(rx: Receiver<Request>) {
 
     loop {
         match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(req) => match req.action {
-                Action::Keys(keys) => {
-                    let combo = keys.combo();
-                    if let Err(e) = keyboard.send(&combo) {
-                        log::error!("keys {combo:?}: {e:#}");
-                    }
+            Ok(req) => {
+                // Fader drags and volume steps change no condition and come in bursts.
+                let pokes = req.coalesce.is_none() && !matches!(req.action, Action::Volume(_));
+                run_one(req, &mut keyboard, &mut pending, &mut detached);
+                if pokes {
+                    crate::conditions::poke();
                 }
-                Action::Volume(v) => match (VolumeChange::parse(&v.level, req.value), &req.audio) {
-                    (Some(change), Some(target)) => {
-                        if let Err(e) = audio::set_volume(target, change) {
-                            log::error!("volume {v:?}: {e:#}");
-                        }
-                    }
-                    (None, _) => log::error!("volume {v:?}: invalid"),
-                    (_, None) => log::error!("volume {v:?}: unknown audio group, or no focused app"),
-                },
-                Action::Mute(m) => match &req.audio {
-                    Some(target) => {
-                        if let Err(e) = audio::set_mute(target, m.state) {
-                            log::error!("mute {m:?}: {e:#}");
-                        }
-                    }
-                    None => log::error!("mute {m:?}: unknown audio group, or no focused app"),
-                },
-                Action::Obs(o) => crate::obs::run_action(o, req.value),
-                // Navigation and sessions are handled by the controller and never reach this thread.
-                Action::Page(_)
-                | Action::Folder(_)
-                | Action::Back(_)
-                | Action::Profile(_)
-                | Action::Setup(_)
-                | Action::Pin(_)
-                | Action::Session(_)
-                | Action::Sessions(_) => {}
-                Action::Cmd(cmd) => {
-                    let cmd = match req.value {
-                        Some(v) => cmd.replace("{value}", &v.to_string()),
-                        None => cmd,
-                    };
-                    match req.coalesce {
-                        Some(key) => {
-                            pending.insert(key, cmd);
-                        }
-                        None => detached.extend(spawn_shell(&cmd)),
-                    }
-                }
-            },
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -97,6 +58,56 @@ fn run(rx: Receiver<Request>) {
             let cmd = pending.remove(&key).expect("key from pending");
             if let Some(child) = spawn_shell(&cmd) {
                 running.insert(key, child);
+            }
+        }
+    }
+}
+
+fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, String>, detached: &mut Vec<Child>) {
+    match req.action {
+        Action::Keys(keys) => {
+            let combo = keys.combo();
+            if let Err(e) = keyboard.send(&combo) {
+                log::error!("keys {combo:?}: {e:#}");
+            }
+        }
+        Action::Volume(v) => match (VolumeChange::parse(&v.level, req.value), &req.audio) {
+            (Some(change), Some(target)) => {
+                if let Err(e) = audio::set_volume(target, change) {
+                    log::error!("volume {v:?}: {e:#}");
+                }
+            }
+            (None, _) => log::error!("volume {v:?}: invalid"),
+            (_, None) => log::error!("volume {v:?}: unknown audio group, or no focused app"),
+        },
+        Action::Mute(m) => match &req.audio {
+            Some(target) => {
+                if let Err(e) = audio::set_mute(target, m.state) {
+                    log::error!("mute {m:?}: {e:#}");
+                }
+            }
+            None => log::error!("mute {m:?}: unknown audio group, or no focused app"),
+        },
+        Action::Obs(o) => crate::obs::run_action(o, req.value),
+        // Navigation and sessions are handled by the controller and never reach this thread.
+        Action::Page(_)
+        | Action::Folder(_)
+        | Action::Back(_)
+        | Action::Profile(_)
+        | Action::Setup(_)
+        | Action::Pin(_)
+        | Action::Session(_)
+        | Action::Sessions(_) => {}
+        Action::Cmd(cmd) => {
+            let cmd = match req.value {
+                Some(v) => cmd.replace("{value}", &v.to_string()),
+                None => cmd,
+            };
+            match req.coalesce {
+                Some(key) => {
+                    pending.insert(key, cmd);
+                }
+                None => detached.extend(spawn_shell(&cmd)),
             }
         }
     }
@@ -114,7 +125,7 @@ fn spawn_shell(cmd: &str) -> Option<Child> {
 }
 
 /// `sh -c` on Unix, `cmd /C` without a console window on Windows.
-fn shell(cmd: &str) -> Command {
+pub fn shell(cmd: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

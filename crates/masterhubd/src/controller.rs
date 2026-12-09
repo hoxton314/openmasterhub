@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use masterhub_core::config::{
-    Action, AudioTarget, Color, Config, Face, ImageFit, Leds, Page, PageView, PinAction, SessionSort, Setup, SetupMode, Side,
-    Widget,
+    Action, AudioTarget, Color, Condition, Config, Face, ImageFit, LedEffect, LedRule, Leds, OneOrMany, Page, PageView,
+    PinAction, SessionSort, Setup, SetupMode, Side, Widget,
 };
 use masterhub_core::ipc::{
     ClaimState, Controls, DisplayImage, Event, GUI_APP_ID, HubState, InputMsg, LedZone, ModuleState, Reason, Status, TARGET_DIAL,
@@ -78,6 +78,8 @@ pub enum Msg {
     RunAction { action: Action, value: Option<u8> },
     Frame { claim: u64, target: u8, jpeg: Arc<Vec<u8>> },
     Led { claim: u64, zone: LedZone, mode: Option<LedMode>, color: Option<Rgb>, brightness: Option<u8> },
+    /// The state of every watched condition (see [`crate::conditions`]).
+    Conditions(HashMap<Condition, bool>),
 }
 
 /// State shared with the IPC server.
@@ -235,6 +237,9 @@ pub struct Controller {
     preview: Option<Preview>,
     /// When each widget was last sampled (`refresh`).
     sampled: HashMap<Widget, Instant>,
+    /// Conditions of active faces and LED rules (see [`crate::conditions`]) and what they are.
+    watched: Vec<crate::conditions::Watched>,
+    conditions: HashMap<Condition, bool>,
 }
 
 /// Held this long, the dial runs its `long_press` action.
@@ -327,6 +332,8 @@ impl Controller {
             identify: None,
             preview: None,
             sampled: HashMap::new(),
+            watched: Vec::new(),
+            conditions: HashMap::new(),
         };
         crate::obs::configure(&c.config.obs, c.config.uses_obs());
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
@@ -358,6 +365,7 @@ impl Controller {
                 self.check_pin_and_preview(now);
                 self.prune_statuses();
                 self.sample_widgets();
+                self.watch_conditions();
                 self.refresh_all();
                 self.flush_displays();
             }
@@ -497,7 +505,21 @@ impl Controller {
                 }
             }
             Msg::RunAction { action, value } => self.run_action(action, value, None),
+            Msg::Conditions(states) => {
+                self.conditions = states;
+                let serials: Vec<String> = self.modules.keys().cloned().collect();
+                for s in &serials {
+                    if s.as_str() == self.base_serial().as_deref().unwrap_or_default() {
+                        self.apply_base_led();
+                    } else {
+                        self.send_leds(s);
+                    }
+                }
+                self.refresh_all();
+                self.flush_displays();
+            }
             Msg::ObsChanged => {
+                crate::conditions::poke();
                 for w in self.visible_widgets() {
                     if let Widget::Obs { show, name } = &w {
                         let live = crate::obs::live(*show, name.as_deref());
@@ -1326,6 +1348,7 @@ impl Controller {
             return;
         }
         let leds = self.effective_leds();
+        let rules = self.led_rules(&leds);
         let colors = match kind {
             ModuleKind::Base => self.status_color().or(leds.base).map(masterhub_core::config::OneOrMany::One),
             ModuleKind::Fader => leds.fader.clone(),
@@ -1353,8 +1376,26 @@ impl Controller {
                 reports.extend(st.brightness.and_then(|b| led_brightness(kind, t, b)));
                 continue;
             }
-            let brightness = leds.brightness.as_ref().and_then(|b| b.level(name, i));
-            match (colors.as_ref().and_then(|c| c.get(i as usize)), brightness) {
+            let mut brightness = leds.brightness.as_ref().and_then(|b| b.level(name, i));
+            let mut color = colors.as_ref().and_then(|c| c.get(i as usize));
+            // A tool status (Claude Code) on the Base wins over rules.
+            let status = kind == ModuleKind::Base && self.status_color().is_some();
+            if let Some(r) = self.active_rule(&rules, zone).filter(|_| !status) {
+                color = r.color.or(color);
+                brightness = r.brightness.or(brightness);
+                if let Some(effect) = r.effect.filter(|e| *e != LedEffect::Static) {
+                    match (effect, brightness) {
+                        (LedEffect::Off, _) | (_, Some(0)) => reports.extend(led_mode(kind, t, LedMode::Off)),
+                        (e, b) => {
+                            reports.extend(led_mode(kind, t, led_mode_of(e)));
+                            reports.extend(color.and_then(|c| led_color(kind, t, c.0)));
+                            reports.extend(led_brightness(kind, t, b.unwrap_or(100)));
+                        }
+                    }
+                    continue;
+                }
+            }
+            match (color, brightness) {
                 // Brightness 0 turns the LED off, with or without a colour.
                 (_, Some(0)) => reports.extend(led_mode(kind, t, LedMode::Off)),
                 (Some(c), b) => {
@@ -1416,7 +1457,9 @@ impl Controller {
             return;
         }
         let leds = self.effective_leds();
-        let plain = leds.base.is_none() && leds.brightness.as_ref().and_then(|b| b.level("base", 0)).is_none();
+        let plain = leds.base.is_none()
+            && leds.brightness.as_ref().and_then(|b| b.level("base", 0)).is_none()
+            && self.active_rule(&self.led_rules(&leds), LedZone::Base).is_none();
         if self.shown_status.is_none() && plain && self.claimed_led(LedZone::Base).is_none() {
             // No Base colour or brightness configured: back to the power-on colour cycle.
             if let Some(m) = self.modules.get(&serial) {
@@ -1691,10 +1734,66 @@ impl Controller {
     }
 
     fn face_for(&self, target: u8) -> Option<Face> {
+        let on = |c: &Condition| self.conditions.get(c).copied().unwrap_or(false);
         if target == TARGET_DIAL {
-            self.config.dial_of(self.profile_name()?).map(|d| d.face.clone())
+            self.config.dial_of(self.profile_name()?).map(|d| d.face_now(on))
         } else {
-            self.key_ref(target).map(|k| k.face.clone())
+            self.key_ref(target).map(|k| k.face_now(on))
+        }
+    }
+
+    /// LED rules of the live profile, after those `knob_mute_red` implies (so rules win).
+    fn led_rules(&self, leds: &Leds) -> Vec<LedRule> {
+        let mut rules = Vec::new();
+        if leds.knob_mute_red == Some(true)
+            && let Some(p) = self.profile_name()
+        {
+            for i in 0..3 {
+                let knob = self.config.knob_of(p, i);
+                let target = knob.and_then(|k| [&k.cw, &k.ccw].into_iter().flatten().find_map(|a| match a {
+                    Action::Volume(v) => Some(v.target.clone()),
+                    _ => None,
+                }));
+                if let Some(t) = target {
+                    rules.push(LedRule {
+                        when: Condition::Muted(t),
+                        led: OneOrMany::One(LedZone::Knob(i)),
+                        color: Color::parse("#ff0000"),
+                        effect: None,
+                        brightness: None,
+                    });
+                }
+            }
+        }
+        rules.extend(leds.rules.iter().flatten().cloned());
+        rules
+    }
+
+    /// The last rule for `zone` whose condition holds now.
+    fn active_rule(&self, rules: &[LedRule], zone: LedZone) -> Option<LedRule> {
+        rules.iter().rev().find(|r| r.zones().contains(&zone) && self.conditions.get(&r.when) == Some(&true)).cloned()
+    }
+
+    /// Tell the conditions thread what the keys, the dial and the LEDs of the live profile
+    /// depend on, when that changed.
+    fn watch_conditions(&mut self) {
+        let mut conds: Vec<Condition> = (0..KEY_COUNT as u8).filter_map(|i| self.key_ref(i).and_then(|k| k.when.clone())).collect();
+        conds.extend(self.profile_name().and_then(|p| self.config.dial_of(p)).and_then(|d| d.when.clone()));
+        conds.extend(self.led_rules(&self.effective_leds()).into_iter().map(|r| r.when));
+        let mut watched: Vec<crate::conditions::Watched> = Vec::new();
+        for c in conds {
+            if watched.iter().any(|(w, _)| *w == c) {
+                continue;
+            }
+            let target = match &c {
+                Condition::Muted(t) => self.audio_target(t),
+                _ => None,
+            };
+            watched.push((c, target));
+        }
+        if watched != self.watched {
+            self.watched = watched.clone();
+            crate::conditions::watch(watched);
         }
     }
 
@@ -2199,6 +2298,21 @@ pub fn process_alive(_pid: u32) -> bool {
 
 /// Where `back` outside a folder goes from profile `current`: the previous profile, else the
 /// focused app's, else the default; never the current one.
+fn led_mode_of(e: LedEffect) -> LedMode {
+    match e {
+        LedEffect::Off => LedMode::Off,
+        LedEffect::Static => LedMode::Static,
+        LedEffect::Breathing => LedMode::Breathing,
+        LedEffect::Strobe => LedMode::Strobe,
+        LedEffect::Spring => LedMode::Spring,
+        LedEffect::Cycling => LedMode::Cycling,
+        LedEffect::Random => LedMode::Random,
+        LedEffect::Wave => LedMode::Wave,
+        LedEffect::Water => LedMode::Water,
+        LedEffect::Rainbow => LedMode::Rainbow,
+    }
+}
+
 fn back_target(current: usize, previous: Option<usize>, app: usize, profiles: usize) -> Option<usize> {
     [previous, Some(app), Some(0)].into_iter().flatten().find(|&i| i != current && i < profiles)
 }
@@ -2686,5 +2800,52 @@ dial = { press = { page = "next" } }
         // A previous profile that no longer exists is skipped.
         assert_eq!(back_target(5, Some(9), 5, 6), Some(0));
         assert_eq!(back_target(0, None, 0, 1), None);
+    }
+
+    #[test]
+    fn conditions_switch_faces_and_leds() {
+        let mut c = controller(
+            r##"
+[leds]
+knob_mute_red = true
+[[leds.rule]]
+when = { command = "true" }
+led = { knob = 0 }
+color = "#00ff00"
+
+[[profile]]
+name = "A"
+[[profile.page]]
+name = "P"
+[[profile.page.key]]
+index = 0
+label = "Mic"
+when = { muted = { input = "default" } }
+active = { label = "Muted", background = "#c62828" }
+[[profile.knob]]
+index = 0
+cw = { volume = { level = "+2", app = "discord" } }
+"##,
+        );
+        let mic = Condition::Muted(AudioTarget::Input);
+        assert_eq!(c.face_for(0).unwrap().label.as_deref(), Some("Mic"));
+        c.handle(Msg::Conditions(HashMap::from([(mic.clone(), true)])));
+        let face = c.face_for(0).unwrap();
+        assert_eq!((face.label.as_deref(), face.background), (Some("Muted"), Color::parse("#c62828")));
+
+        c.watch_conditions();
+        let watched: Vec<&Condition> = c.watched.iter().map(|(w, _)| w).collect();
+        let discord = Condition::Muted(AudioTarget::App("discord".into()));
+        let cmd = Condition::Command("true".into());
+        assert_eq!(watched, vec![&mic, &discord, &cmd]);
+
+        // knob_mute_red comes first, so a configured rule for the same ring wins.
+        let rules = c.led_rules(&c.effective_leds());
+        let both = HashMap::from([(discord.clone(), true), (cmd, true)]);
+        c.handle(Msg::Conditions(both));
+        assert_eq!(c.active_rule(&rules, LedZone::Knob(0)).unwrap().color, Color::parse("#00ff00"));
+        c.handle(Msg::Conditions(HashMap::from([(discord, true)])));
+        assert_eq!(c.active_rule(&rules, LedZone::Knob(0)).unwrap().color, Color::parse("#ff0000"));
+        assert!(c.active_rule(&rules, LedZone::Knob(1)).is_none());
     }
 }

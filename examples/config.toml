@@ -91,6 +91,19 @@ brightness = 100
 # neither is left alone.
 # brightness = { base = 80, knob = [100, 0, 40], fader = 0 }
 
+# LEDs that change while a condition holds (a profile's [[profile.leds.rule]] list replaces
+# this one; for the same LED a later rule wins). `led` is "base", { knob = i }, { fader = i } or
+# a list; `color`, `effect` (static, breathing, strobe, spring, cycling, random, wave, water,
+# rainbow, off) and `brightness` are each optional. Conditions (also for key and dial faces):
+#   when = { muted = { input = "default" } }   # {} = the default output; output, input, app or group
+#   when = { obs = { show = "record" } }       # like an obs widget: lit = on
+#   when = { command = "pgrep -x obs" }        # exit status 0 = on; checked every 2 s
+[[leds.rule]]
+when = { muted = { input = "default" } }
+led = "base"
+color = "#ff0000"
+effect = "breathing"
+
 # Base LED while Claude Code sessions run (hooks call `masterhubd claude-hook`, see
 # docs/CLAUDE_CODE.md). The most urgent session wins; without sessions the Base keeps [leds].
 [status]
@@ -141,11 +154,15 @@ index = 3
 widget = { kind = "clock" }
 background = "#101010"
 
+# A second look: while `when` holds, the face fields in `active` replace the key's own (the
+# dial has `when` and `active` too).
 [[profile.page.key]]
 index = 4
-label = "Mute"
-background = "#c81e1e"
-press = { mute = "toggle" }
+label = "Mic"
+background = "#1a7f37"
+press = { mute = { state = "toggle", input = "default" } }
+when = { muted = { input = "default" } }
+active = { label = "Muted", background = "#c81e1e" }
 
 [[profile.page.key]]
 index = 5
