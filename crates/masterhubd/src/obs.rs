@@ -27,8 +27,9 @@ use masterhub_proto::Rgb as Color;
 
 use crate::controller::Msg;
 
-/// Events: General, Scenes, Inputs and Outputs (obs-websocket `EventSubscription`).
-const EVENTS: u32 = 1 | 4 | 8 | 64;
+/// Events: General, Config (scene collection switches), Scenes, Inputs and Outputs
+/// (obs-websocket `EventSubscription`).
+const EVENTS: u32 = 1 | 2 | 4 | 8 | 64;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a read waits for OBS while the thread also watches for actions.
@@ -456,6 +457,11 @@ impl Conn {
                 with_state(|st| st.info.scene = Some(scene));
             }
             "SceneListChanged" | "SceneCreated" | "SceneRemoved" | "SceneNameChanged" => self.dirty_scenes = true,
+            // Another scene collection: other scenes and inputs.
+            "CurrentSceneCollectionChanged" => {
+                self.dirty_scenes = true;
+                self.dirty_inputs = true;
+            }
             "InputCreated" | "InputRemoved" | "InputNameChanged" => self.dirty_inputs = true,
             "InputMuteStateChanged" => {
                 let (input, muted) = (name("inputName"), data["inputMuted"].as_bool().unwrap_or(false));
