@@ -247,13 +247,13 @@ name = "Scenes"
 index = 0
 label = "Scene 1"
 background = "#6a1b9a"
-press = { keys = "ctrl+alt+f1" }
+press = { keys = "ctrl+shift+f1" }
 
 [[profile.page.key]]
 index = 1
 label = "Scene 2"
 background = "#6a1b9a"
-press = { keys = "ctrl+alt+f2" }
+press = { keys = "ctrl+shift+f2" }
 
 [[profile.page.key]]
 index = 4

@@ -13,7 +13,7 @@
     "name": "OpenMasterHUB",
     "github": "hoxton314"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "profile": {
     "name": "Streaming",
     "apps": [
@@ -34,7 +34,7 @@
             "index": 0,
             "label": "On air",
             "press": {
-              "keys": "ctrl+alt+f9"
+              "keys": "ctrl+shift+f9"
             },
             "background": "#8a1f1f",
             "text_color": "#ffd0d0"
@@ -43,28 +43,28 @@
             "index": 1,
             "label": "Cam",
             "press": {
-              "keys": "ctrl+alt+f5"
+              "keys": "ctrl+shift+f5"
             }
           },
           {
             "index": 2,
             "label": "Game",
             "press": {
-              "keys": "ctrl+alt+f6"
+              "keys": "ctrl+shift+f6"
             }
           },
           {
             "index": 3,
             "label": "Chat",
             "press": {
-              "keys": "ctrl+alt+f7"
+              "keys": "ctrl+shift+f7"
             }
           },
           {
             "index": 4,
             "label": "Mic",
             "press": {
-              "keys": "ctrl+alt+f8"
+              "keys": "ctrl+shift+f8"
             },
             "background": "#173430",
             "text_color": "#7fe3c6"
@@ -73,7 +73,7 @@
             "index": 5,
             "label": "Starting",
             "press": {
-              "keys": "ctrl+alt+f1"
+              "keys": "ctrl+shift+f1"
             },
             "background": "#6a1b9a"
           },
@@ -81,7 +81,7 @@
             "index": 6,
             "label": "Live",
             "press": {
-              "keys": "ctrl+alt+f2"
+              "keys": "ctrl+shift+f2"
             },
             "background": "#6a1b9a"
           },
@@ -89,7 +89,7 @@
             "index": 7,
             "label": "BRB",
             "press": {
-              "keys": "ctrl+alt+f3"
+              "keys": "ctrl+shift+f3"
             },
             "background": "#6a1b9a"
           },
@@ -97,7 +97,7 @@
             "index": 8,
             "label": "Ending",
             "press": {
-              "keys": "ctrl+alt+f4"
+              "keys": "ctrl+shift+f4"
             },
             "background": "#6a1b9a"
           },
@@ -105,21 +105,21 @@
             "index": 10,
             "label": "Clip",
             "press": {
-              "keys": "ctrl+alt+f10"
+              "keys": "ctrl+shift+f10"
             }
           },
           {
             "index": 11,
             "label": "Marker",
             "press": {
-              "keys": "ctrl+alt+f11"
+              "keys": "ctrl+shift+f11"
             }
           },
           {
             "index": 12,
             "label": "Lo-fi",
             "press": {
-              "keys": "ctrl+alt+f12"
+              "keys": "ctrl+shift+f12"
             }
           },
           {
