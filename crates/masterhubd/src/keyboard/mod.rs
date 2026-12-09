@@ -65,13 +65,12 @@ fn parse_hold(combo: &str) -> Result<(Vec<imp::Key>, std::time::Duration)> {
 }
 
 fn parse(combo: &str) -> Result<Vec<imp::Key>> {
-    let keys = combo
-        .split('+')
-        .map(|part| {
-            let name = canonical(part);
-            imp::key(&name).ok_or_else(|| anyhow::anyhow!("unknown key {part:?} in {combo:?}"))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let mut keys = Vec::new();
+    for part in combo.split('+') {
+        for name in expand(&canonical(part)) {
+            keys.push(imp::key(name).ok_or_else(|| anyhow::anyhow!("unknown key {part:?} in {combo:?}"))?);
+        }
+    }
     if keys.is_empty() {
         bail!("empty key combination");
     }
@@ -92,9 +91,20 @@ fn canonical(name: &str) -> String {
         "pgup" => "pageup",
         "pgdn" => "pagedown",
         "escape" => "esc",
+        // The key recorder and Windows say PrintScreen; evdev calls it SysRq.
+        "printscreen" | "prtsc" | "prtscr" | "prtscn" => "sysrq",
         other => other,
     }
     .to_owned()
+}
+
+/// Keys a canonical name stands for on this OS: itself, except where the OS has no such key.
+fn expand(name: &str) -> Vec<&str> {
+    match name {
+        // Macs have no Print Screen key: ⌘⇧3 takes a screenshot of the whole screen.
+        "sysrq" if cfg!(target_os = "macos") => vec!["leftmeta", "leftshift", "3"],
+        n => vec![n],
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +135,10 @@ mod tests {
         assert_eq!(canonical(" Ctrl"), "leftctrl");
         assert_eq!(canonical("WIN"), "leftmeta");
         assert_eq!(canonical("playpause"), "playpause");
+        assert_eq!(canonical("PrintScreen"), "sysrq");
+        assert_eq!(canonical("prtsc"), "sysrq");
+        assert_eq!(parse("printscreen").unwrap().len(), if cfg!(target_os = "macos") { 3 } else { 1 });
+        assert!(parse("shift+sysrq").is_ok());
     }
 
     #[test]
