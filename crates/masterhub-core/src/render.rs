@@ -214,9 +214,13 @@ impl Renderer {
                     }
                 }
                 if let Some(label) = &face.label {
-                    let y = if picture.is_some() { s * 0.86 } else { s * 0.5 };
-                    let px = if picture.is_some() { s * 0.2 } else { s * 0.28 };
-                    self.text(&mut img, label, y, px, s * 0.9, fg);
+                    if picture.is_some() {
+                        self.text(&mut img, label, s * 0.86, s * 0.2, s * 0.9, fg);
+                    } else if size == KEY_SIZE {
+                        self.key_label(&mut img, label, fg);
+                    } else {
+                        self.text(&mut img, label, s * 0.5, s * 0.28, s * 0.9, fg);
+                    }
                 }
             }
         }
@@ -236,6 +240,31 @@ impl Renderer {
         let mut out = Vec::new();
         JpegEncoder::new_with_quality(&mut out, 85).encode_image(&img)?;
         Ok(out)
+    }
+
+    fn key_label(&self, img: &mut RgbImage, label: &str, fg: Color) {
+        let label = label.trim();
+        if self.font.is_none() || label.is_empty() {
+            return;
+        }
+        let size = KEY_SIZE as f32;
+        let width = size * 0.9;
+        for scale in [0.28, 0.24, 0.21, 0.19] {
+            let px = size * scale;
+            if scale > 0.19 && label.split_inclusive([' ', '/', '-']).any(|word| self.measure(word.trim(), px) > width) {
+                continue;
+            }
+            let (lines, truncated) = wrap_with(label, 3, true, |_, line| self.measure(line, px) <= width);
+            if truncated && scale > 0.19 {
+                continue;
+            }
+            let step = px * 1.05;
+            let top = (size - step * (lines.len() as f32 - 1.0)) / 2.0;
+            for (index, line) in lines.iter().enumerate() {
+                self.text(img, line, top + index as f32 * step, px, width, fg);
+            }
+            break;
+        }
     }
 
     /// Lay out the now-playing title on the round dial, kept readable: the largest of a few
@@ -376,6 +405,10 @@ fn is_round(img: &RgbImage) -> bool {
 /// Split `text` into at most `max_lines` lines that `fits`, breaking at spaces (or inside a
 /// word too long for a line); the last line ends in `…` when text is left over.
 fn wrap(text: &str, max_lines: usize, fits: impl Fn(usize, &str) -> bool) -> (Vec<String>, bool) {
+    wrap_with(text, max_lines, false, fits)
+}
+
+fn wrap_with(text: &str, max_lines: usize, key: bool, fits: impl Fn(usize, &str) -> bool) -> (Vec<String>, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut rest: Vec<char> = text.chars().collect();
     while !rest.is_empty() && lines.len() < max_lines {
@@ -413,8 +446,10 @@ fn wrap(text: &str, max_lines: usize, fits: impl Fn(usize, &str) -> bool) -> (Ve
             }
             break;
         }
-        // Prefer breaking after a space unless that wastes most of the line.
-        if !last && let Some(sp) = rest[..n].iter().rposition(|c| *c == ' ').filter(|&sp| sp * 2 >= n && n < rest.len()) {
+        if !last && n < rest.len() && !(key && rest[n] == ' ')
+            && let Some(sp) = rest[..n].iter().rposition(|c| *c == ' ' || key && matches!(c, '/' | '-'))
+            && (key || sp * 2 >= n)
+        {
             n = sp + 1;
         }
         let line: String = rest[..n].iter().collect::<String>().trim().to_owned();
@@ -838,6 +873,36 @@ mod tests {
             let live = LiveData::Media { title: (*title).into(), artist: (*artist).into(), art: None };
             let face = Face::default();
             r.render_rgb(&face, DIAL_SIZE, None, Some(&live)).save(format!("{dir}/dial-{i}.png")).unwrap();
+        }
+    }
+
+    #[test]
+    fn key_labels_prefer_word_and_separator_breaks() {
+        let lines = |label| wrap_with(label, 3, true, |_, line| line.chars().count() <= 6);
+        assert_eq!(lines("Play/Pause").0, ["Play/", "Pause"]);
+        assert_eq!(lines("Go-back").0, ["Go-", "back"]);
+        assert_eq!(lines("A long word").0, ["A long", "word"]);
+        assert_eq!(lines("Switch to app").0, ["Switch", "to app"]);
+        assert_eq!(lines("Screenshot").0, ["Screen", "shot"]);
+        assert!(lines("Open the team standup notes").1);
+    }
+
+    /// Writes key label previews: `PREVIEW_DIR=/some/dir
+    /// PREVIEW_FONT=/path.ttf cargo test -p masterhub-core preview_key -- --ignored`
+    #[test]
+    #[ignore]
+    fn preview_key_labels() {
+        let dir = std::env::var("PREVIEW_DIR").expect("PREVIEW_DIR");
+        let font = std::env::var("PREVIEW_FONT").ok().map(PathBuf::from);
+        let r = Renderer::new(font.as_deref());
+        let labels = ["Vol +", "Terminal", "Screenshot", "Play/Pause", "More sessions", "Next page", "Toggle do not disturb", "Open the team standup notes", "Supercalifragilistic"];
+        for (i, label) in labels.iter().enumerate() {
+            let face = Face { label: Some((*label).into()), ..Default::default() };
+            r.render_rgb(&face, KEY_SIZE, None, None).save(format!("{dir}/new-{i}.png")).unwrap();
+            let s = KEY_SIZE as f32;
+            let mut old = RgbImage::new(KEY_SIZE, KEY_SIZE);
+            r.text(&mut old, label, s * 0.5, s * 0.28, s * 0.9, Color::new(255, 255, 255));
+            old.save(format!("{dir}/old-{i}.png")).unwrap();
         }
     }
 
