@@ -198,18 +198,31 @@ impl Stats {
             .map(|n| n.to_string())
             .filter(|n| n.starts_with("org.mpris.MediaPlayer2."))
             .collect();
-        let mut best: Option<(bool, HashMap<String, zbus::zvariant::OwnedValue>)> = None;
+        // A playing player, else a paused one, else a stopped one; among equals the bus's order
+        // decides. Players without a title or artist are skipped, so they cannot blank the widget.
+        let mut best: Option<(u8, HashMap<String, zbus::zvariant::OwnedValue>)> = None;
         for name in players {
             let Ok(proxy) = zbus::blocking::Proxy::new(conn, name.as_str(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player")
             else {
                 continue;
             };
-            let playing = proxy.get_property::<String>("PlaybackStatus").is_ok_and(|s| s == "Playing");
+            let rank = match proxy.get_property::<String>("PlaybackStatus").as_deref() {
+                Ok("Playing") => 0,
+                Ok("Paused") => 1,
+                _ => 2,
+            };
             let Ok(meta) = proxy.get_property::<HashMap<String, zbus::zvariant::OwnedValue>>("Metadata") else {
                 continue;
             };
-            if best.as_ref().is_none_or(|(p, _)| playing && !p) {
-                best = Some((playing, meta));
+            let has = |k: &str| meta.get(k).is_some_and(|v| match String::try_from(v.clone()) {
+                Ok(s) => !s.is_empty(),
+                Err(_) => Vec::<String>::try_from(v.clone()).is_ok_and(|a| a.iter().any(|x| !x.is_empty())),
+            });
+            if !has("xesam:title") && !has("xesam:artist") {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+                best = Some((rank, meta));
             }
         }
         let (_, meta) = best?;
