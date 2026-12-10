@@ -34,7 +34,7 @@ pub enum InputReport {
     /// One step of the dial (about 36 per revolution).
     DialTurn(Rotation),
     DialButton { pressed: bool },
-    /// Base orientation, sent periodically.
+    /// Base orientation: repeated about every 0.5 s while the Base sits at a stand's angle.
     BaseOrientation { horizontal: bool },
     /// Anything not understood yet; kept for logging.
     Unknown { kind: u8, payload: Vec<u8> },

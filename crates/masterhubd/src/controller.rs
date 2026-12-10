@@ -186,6 +186,8 @@ pub struct Controller {
     folders: Vec<String>,
     /// Last orientation reported by the Base's sensor, if any.
     sensor_horizontal: Option<bool>,
+    /// Filters the sensor's passing readings out (see [`TiltFilter`]).
+    tilt: TiltFilter,
     active_app: Option<String>,
     active_title: Option<String>,
     anims: HashMap<(String, u8), Anim>,
@@ -300,6 +302,7 @@ impl Controller {
             page: 0,
             folders: Vec::new(),
             sensor_horizontal: None,
+            tilt: TiltFilter::default(),
             active_app: None,
             active_title: None,
             anims: HashMap::new(),
@@ -2055,6 +2058,7 @@ impl Controller {
             InputReport::DialTurn(r) => events.push(("dial", 0, if r == Rotation::Clockwise { "cw" } else { "ccw" }, None)),
             InputReport::DialButton { pressed } => events.push(("dial", 0, if pressed { "down" } else { "up" }, None)),
             InputReport::BaseOrientation { horizontal } => {
+                let Some(horizontal) = self.tilt.reading(horizontal) else { return };
                 if self.sensor_horizontal != Some(horizontal) {
                     log::info!("Base tilt sensor: {}", if horizontal { "landscape" } else { "portrait" });
                     self.sensor_horizontal = Some(horizontal);
@@ -2431,6 +2435,33 @@ fn reported_status(old: Option<Status>, new: Status, background: bool) -> Status
 /// a lost hook event).
 fn waited_too_long(status: Status, idle: bool, silent: Duration) -> bool {
     status == Status::Working && idle && silent >= BACKGROUND_TIMEOUT
+}
+
+/// The Base's tilt sensor, measured on hardware: while the Base sits at a stand's angle it
+/// repeats its orientation every ~0.5 s (`1` landscape, `0` portrait); lying flat or standing
+/// upright it goes quiet. While it is being moved it can send a reading or two that match
+/// neither the old position nor the new one, and the last of them may be all there is once it
+/// lies flat. A reading counts only once it has come [`TILT_REPEATS`] times in a row, which the
+/// steady stream on a stand does within ~1.5 s.
+#[derive(Debug, Default)]
+struct TiltFilter {
+    last: Option<bool>,
+    count: u8,
+}
+
+const TILT_REPEATS: u8 = 3;
+
+impl TiltFilter {
+    /// The orientation once `horizontal` has repeated enough, else `None`.
+    fn reading(&mut self, horizontal: bool) -> Option<bool> {
+        if self.last == Some(horizontal) {
+            self.count = self.count.saturating_add(1);
+        } else {
+            self.last = Some(horizontal);
+            self.count = 1;
+        }
+        (self.count >= TILT_REPEATS).then_some(horizontal)
+    }
 }
 
 #[cfg(test)]
@@ -2847,5 +2878,18 @@ cw = { volume = { level = "+2", app = "discord" } }
         c.handle(Msg::Conditions(HashMap::from([(discord, true)])));
         assert_eq!(c.active_rule(&rules, LedZone::Knob(0)).unwrap().color, Color::parse("#ff0000"));
         assert!(c.active_rule(&rules, LedZone::Knob(1)).is_none());
+    }
+
+    #[test]
+    fn tilt_ignores_passing_readings() {
+        // Recorded: landscape on the stand, then laid flat with one stray portrait reading
+        // and silence, then portrait on the stand.
+        let mut t = super::TiltFilter::default();
+        let feed = |t: &mut super::TiltFilter, rs: &[u8]| rs.iter().filter_map(|&r| t.reading(r == 1)).last();
+        assert_eq!(feed(&mut t, &[1, 1]), None);
+        assert_eq!(feed(&mut t, &[1, 1, 1, 1]), Some(true));
+        assert_eq!(feed(&mut t, &[0]), None);
+        assert_eq!(feed(&mut t, &[0, 1, 1, 1]), Some(true), "two stray portrait readings, then landscape");
+        assert_eq!(feed(&mut t, &[0, 0, 0, 0]), Some(false));
     }
 }
