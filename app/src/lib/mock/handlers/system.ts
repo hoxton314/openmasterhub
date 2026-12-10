@@ -40,7 +40,7 @@ const own: MockHandlers = {
   system_checks: () => [
     { id: 'service', title: 'masterhubd service', detail: 'started with your session', status: 'success', label: 'Running' },
     { id: 'udev', title: 'USB access', detail: 'udev rule 70-masterhub.rules', status: 'success', label: 'Allowed' },
-    { id: 'focus', title: 'Focus tracking', detail: 'GNOME needs the Window Calls extension. Hyprland, KDE and Windows work out of the box.', status: 'warning', label: 'Limited', help: 'How to' },
+    { id: 'focus', title: 'Focus tracking', detail: 'GNOME needs the Window Calls extension. Hyprland, Sway, KDE and Windows work out of the box.', status: 'warning', label: 'Limited', help: 'How to' },
     { id: 'windows', title: 'Temperatures', detail: 'Need LibreHardwareMonitor running. SmartScreen may warn once; choose More info › Run anyway.', status: 'off', label: 'Windows only' },
   ],
   system_info: () => ({ version: '0.9.0' }),

@@ -1,5 +1,6 @@
 //! Follows the focused application and reports it to the controller (`Msg::ActiveApp`) for
-//! per-app profiles. Linux: the window class from Hyprland, or from KWin on KDE Plasma. Windows:
+//! per-app profiles. Linux: the window class (or Wayland app id) from Hyprland, Sway, or KWin on
+//! KDE Plasma. Windows:
 //! the focused program's exe name (`obs64.exe`). macOS: the frontmost app's bundle id
 //! (`com.obsproject.obs-studio`). Also brings a process's window to the front
 //! (`raise`) and lists the apps with open windows (`open_apps`).
@@ -8,18 +9,27 @@
 mod hyprland;
 #[cfg(target_os = "linux")]
 mod kde;
+#[cfg(target_os = "linux")]
+mod sway;
 
 /// Start every Linux focus source. Each one stays idle until its desktop is running.
 #[cfg(target_os = "linux")]
 pub fn spawn(controller: std::sync::mpsc::Sender<crate::controller::Msg>) {
     kde::spawn(controller.clone());
+    sway::spawn(controller.clone());
     hyprland::spawn(controller);
 }
 
 /// Focus the window of a process, or of its nearest ancestor that has one.
 #[cfg(target_os = "linux")]
 pub fn raise(pid: u32, title: Option<&str>) -> anyhow::Result<()> {
-    if hyprland::running() { hyprland::raise(pid, title) } else { kde::raise(pid, title) }
+    if hyprland::running() {
+        hyprland::raise(pid, title)
+    } else if sway::running() {
+        sway::raise(pid, title)
+    } else {
+        kde::raise(pid, title)
+    }
 }
 
 /// How the focused window is found (`get_system_info`), if any backend applies.
@@ -27,6 +37,9 @@ pub fn raise(pid: u32, title: Option<&str>) -> anyhow::Result<()> {
 pub fn backend() -> Option<&'static str> {
     if hyprland::running() {
         return Some("hyprland");
+    }
+    if sway::running() {
+        return Some("sway");
     }
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     desktop.split(':').any(|d| d.eq_ignore_ascii_case("kde")).then_some("kwin")
@@ -70,7 +83,13 @@ pub fn program_name(_pid: u32) -> Option<String> {
 /// Class and title of the open windows, from whichever desktop is running.
 #[cfg(target_os = "linux")]
 fn window_list() -> anyhow::Result<Vec<(String, String)>> {
-    if hyprland::running() { hyprland::window_list() } else { kde::window_list() }
+    if hyprland::running() {
+        hyprland::window_list()
+    } else if sway::running() {
+        sway::window_list()
+    } else {
+        kde::window_list()
+    }
 }
 
 #[cfg(windows)]

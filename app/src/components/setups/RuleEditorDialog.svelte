@@ -95,7 +95,7 @@
           {/each}
         {/if}
       </div>
-      <p class="foot t-chip faint"><Info size={13} /><span>Linux: window class from Hyprland or KDE. Windows: the .exe name.</span></p>
+      <p class="foot t-chip faint"><Info size={13} /><span>Linux: window class from Hyprland, Sway or KDE. Windows: the .exe name.</span></p>
     </div>
 
     <div class="right">

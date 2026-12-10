@@ -94,8 +94,8 @@ A setup is a set of profiles plus how they switch:
 
 - **Follow** changes the profile with the app in front. Give each profile window classes (or
   `.exe` names on Windows) with `*` wildcards, pick them from the windows open right now, and
-  try a window to see which profile it would get. Works on Hyprland and KDE Plasma (the KWin
-  script loads by itself), on Windows and on macOS (the frontmost app's bundle id, such as
+  try a window to see which profile it would get. Works on Hyprland, Sway (the Wayland app id,
+  or the class for XWayland windows) and KDE Plasma (the KWin script loads by itself), on Windows and on macOS (the frontmost app's bundle id, such as
   `com.obsproject.obs-studio`).
 - **Manual** keeps the profiles in order and ignores focus: step through *Starting soon → Live →
   BRB → Ending* from the dial, a key or a shortcut.
@@ -306,7 +306,7 @@ every option. The service reloads the file when it is edited by hand.
 |---|---|
 | `masterhub-proto` | Wire protocol: command encoding and input decoding, no I/O |
 | `masterhub-core` | Config model, Base slot layout, face/widget rendering, IPC protocol and client |
-| `masterhubd` | Background service: drives the hardware over hidraw, profiles/pages/folders, live widgets, per-app profiles (Hyprland or KDE Plasma on Linux, focused program on Windows, frontmost app's bundle id on macOS), local IPC for the app |
+| `masterhubd` | Background service: drives the hardware over hidraw, profiles/pages/folders, live widgets, per-app profiles (Hyprland, Sway or KDE Plasma on Linux, focused program on Windows, frontmost app's bundle id on macOS), local IPC for the app |
 | `masterhub-games` | Opt-in game modes over the live surface ([`docs/GAME_MODES.md`](docs/GAME_MODES.md)); `masterhub-games-render` draws their faces |
 | `app/` (`openmasterhub`) | Tauri desktop app (Svelte UI): live picture of your hub, click-to-configure editor, setups, library, themes |
 

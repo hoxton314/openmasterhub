@@ -93,7 +93,7 @@ Still open:
 ## Anytime
 
 - Action library: media controls without `playerctl`.
-- Focus tracking beyond Hyprland and KDE on Linux: GNOME (extension), Sway (IPC).
+- Focus tracking beyond Hyprland, Sway and KDE on Linux: GNOME (extension).
 - Confirm which physical roller is "left" when the roller module is rotated.
 - Several Bases: supported (modules grouped by Base, every Base in the app, `[[profile.module]]`
   for a module's own controls and lights, Base colour per Base included, tilt sensor and
