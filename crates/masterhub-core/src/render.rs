@@ -158,7 +158,8 @@ impl Renderer {
                 if size == DIAL_SIZE {
                     // Round screen: the title may wrap to two lines, and both sit higher, where
                     // the circle is wider.
-                    self.title_block(&mut img, title, s * 0.61, fg);
+                    let sizes = [s * 0.12, s * 0.108, s * 0.096];
+                    self.text_block(&mut img, title, s * 0.61, &sizes, 3, Some(s * 0.67), fg);
                     self.text(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg));
                 } else {
                     self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
@@ -211,8 +212,13 @@ impl Renderer {
                 }
                 if let Some(label) = &face.label {
                     let y = if picture.is_some() { s * 0.86 } else { s * 0.5 };
-                    let px = if picture.is_some() { s * 0.2 } else { s * 0.28 };
-                    self.text(&mut img, label, y, px, s * 0.9, fg);
+                    if picture.is_some() {
+                        self.text(&mut img, label, y, s * 0.2, s * 0.9, fg);
+                    } else {
+                        // A label alone: as large as fits in up to three lines, never tiny.
+                        let sizes = [s * 0.28, s * 0.24, s * 0.21, s * 0.19];
+                        self.text_block(&mut img, label, y, &sizes, 3, None, fg);
+                    }
                 }
             }
         }
@@ -234,30 +240,41 @@ impl Renderer {
         Ok(out)
     }
 
-    /// The now-playing title on the round dial, kept readable: the largest of a few sizes at
-    /// which it fits in one to three lines inside the circle; at the smallest size, three lines
-    /// with the last cut by `…`. Never smaller than that.
-    fn title_block(&self, img: &mut RgbImage, text: &str, center_y: f32, fg: Color) {
+    /// `text` kept readable: the largest of `sizes` (largest first) at which it fits in one to
+    /// `max_lines` lines centred on `center_y` (on the dial, inside the circle); at the smallest
+    /// size, `max_lines` lines with the last cut by `…`. Never smaller than that. `bottom`: the
+    /// lowest a line may sit, so a long block grows upward instead.
+    #[allow(clippy::too_many_arguments)]
+    fn text_block(&self, img: &mut RgbImage, text: &str, center_y: f32, sizes: &[f32], max_lines: usize, bottom: Option<f32>, fg: Color) {
         let text = text.trim();
-        if self.font.is_none() || text.is_empty() {
+        if self.font.is_none() || text.is_empty() || sizes.is_empty() {
             return;
         }
         let s = img.width() as f32;
-        let sizes = [s * 0.12, s * 0.108, s * 0.096];
         let place = |px: f32, n: usize| {
             let step = px * 1.05;
-            // Centred on `center_y`, but a long block grows upward, clear of the artist line.
-            let top = (center_y - step * (n as f32 - 1.0) / 2.0).min(s * 0.67 - step * (n as f32 - 1.0));
+            let span = step * (n as f32 - 1.0);
+            let top = (center_y - span / 2.0).min(bottom.map_or(f32::MAX, |b| b - span));
             // The narrowest of the lines' widths, so every line fits wherever it lands.
             let limit = (0..n).map(|i| line_limit(img, top + step * i as f32, px, s * 0.9)).fold(f32::MAX, f32::min);
             (top, step, limit)
         };
+        // Lines that break only between words (or after `/` or `-`), unless a word is too long
+        // for any line.
+        let tidy = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").replace("/ ", "/").replace("- ", "-");
+        let words = tidy(text);
+        let whole_words = |lines: &[String]| tidy(&lines.join(" ")) == words;
+        // Split a word only if some word is too wide for a line even at the smallest size;
+        // otherwise a label too long for `max_lines` keeps whole words and ends in `…`.
+        let smallest = sizes[sizes.len() - 1];
+        let (_, _, narrowest) = place(smallest, 1);
+        let split_words = text.split_whitespace().any(|w| self.measure(w, smallest) > narrowest);
         let mut chosen = None;
-        'search: for &px in &sizes {
-            for n in 1..=3 {
+        'search: for &px in sizes {
+            for n in 1..=max_lines {
                 let (top, step, limit) = place(px, n);
-                let lines = wrap(text, n, |t| self.measure(t, px) <= limit);
-                if !lines.last().is_some_and(|l| l.ends_with('…')) {
+                let lines = wrap_with(text, n, !split_words, |t| self.measure(t, px) <= limit);
+                if !lines.last().is_some_and(|l| l.ends_with('…')) && (split_words || whole_words(&lines)) {
                     chosen = Some((lines, px, top, step));
                     break 'search;
                 }
@@ -265,8 +282,8 @@ impl Renderer {
         }
         let (lines, px, top, step) = chosen.unwrap_or_else(|| {
             let px = sizes[sizes.len() - 1];
-            let (top, step, limit) = place(px, 3);
-            (wrap(text, 3, |t| self.measure(t, px) <= limit), px, top, step)
+            let (top, step, limit) = place(px, max_lines);
+            (wrap_with(text, max_lines, !split_words, |t| self.measure(t, px) <= limit), px, top, step)
         });
         for (i, line) in lines.iter().enumerate() {
             self.text(img, line, top + step * i as f32, px, s * 0.9, fg);
@@ -373,6 +390,12 @@ fn round_width(size: f32, center_y: f32, px: f32) -> f32 {
 /// Split `text` into at most `max_lines` lines that `fits`, breaking at spaces (or inside a
 /// word too long for a line); the last line ends in `…` when text is left over.
 fn wrap(text: &str, max_lines: usize, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    wrap_with(text, max_lines, false, fits)
+}
+
+/// `wrap`; `whole_words`: always break after the last space, `/` or `-` that fits, however
+/// short that leaves the line (a word is still split if it is longer than a line).
+fn wrap_with(text: &str, max_lines: usize, whole_words: bool, fits: impl Fn(&str) -> bool) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut rest: Vec<char> = text.chars().collect();
     while !rest.is_empty() && lines.len() < max_lines {
@@ -395,8 +418,8 @@ fn wrap(text: &str, max_lines: usize, fits: impl Fn(&str) -> bool) -> Vec<String
             }
             n -= 1;
         }
-        // Prefer breaking after a space unless that wastes most of the line.
-        if !last && let Some(sp) = rest[..n].iter().rposition(|c| *c == ' ').filter(|&sp| sp * 2 >= n && n < rest.len()) {
+        // Prefer breaking after a space, `/` or `-` unless that wastes most of the line.
+        if !last && let Some(sp) = rest[..n].iter().rposition(|c| matches!(c, ' ' | '/' | '-')).filter(|&sp| (whole_words || sp * 2 >= n) && n < rest.len()) {
             n = sp + 1;
         }
         let line: String = rest[..n].iter().collect::<String>().trim().to_owned();
@@ -752,6 +775,25 @@ mod tests {
             let live = LiveData::Media { title: (*title).into(), artist: (*artist).into(), art: None };
             let face = Face::default();
             r.render_rgb(&face, DIAL_SIZE, None, Some(&live)).save(format!("{dir}/dial-{i}.png")).unwrap();
+        }
+    }
+
+    /// Writes key label previews, old (one shrinking line) above new: `PREVIEW_DIR=/some/dir
+    /// PREVIEW_FONT=/path.ttf cargo test -p masterhub-core preview_key -- --ignored`
+    #[test]
+    #[ignore]
+    fn preview_key_labels() {
+        let dir = std::env::var("PREVIEW_DIR").expect("PREVIEW_DIR");
+        let font = std::env::var("PREVIEW_FONT").ok().map(PathBuf::from);
+        let r = Renderer::new(font.as_deref());
+        let labels = ["Vol +", "Terminal", "Screenshot", "Play/Pause", "More sessions", "Next page", "Toggle do not disturb", "Open the team standup notes", "Supercalifragilistic"];
+        for (i, label) in labels.iter().enumerate() {
+            let face = Face { label: Some((*label).into()), ..Default::default() };
+            r.render_rgb(&face, KEY_SIZE, None, None).save(format!("{dir}/new-{i}.png")).unwrap();
+            let s = KEY_SIZE as f32;
+            let mut old = RgbImage::new(KEY_SIZE, KEY_SIZE);
+            r.text(&mut old, label, s * 0.5, s * 0.28, s * 0.9, Color::new(255, 255, 255));
+            old.save(format!("{dir}/old-{i}.png")).unwrap();
         }
     }
 
