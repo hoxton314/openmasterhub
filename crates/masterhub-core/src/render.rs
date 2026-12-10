@@ -155,8 +155,15 @@ impl Renderer {
                     blend_over(&mut img, &cover, 0, 0, 1.0);
                     darken_bottom(&mut img);
                 }
-                self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
-                self.text(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg));
+                if size == DIAL_SIZE {
+                    // Round screen: the title may wrap to two lines, and both sit higher, where
+                    // the circle is wider.
+                    self.two_lines(&mut img, title, s * 0.63, s * 0.12, s * 0.9, fg);
+                    self.text(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg));
+                } else {
+                    self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
+                    self.text(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg));
+                }
             }
             Some(LiveData::Session { name, status, color, frame, checked, above, below }) => {
                 let tint = match status {
@@ -254,14 +261,26 @@ impl Renderer {
     }
 
     /// Draw `text` centred at `center_y`, starting at `px` and shrinking to fit `max_width`.
+    /// The dial's screen is round: there a line also stays inside the circle at its height,
+    /// shrinks no further than 60% of `px`, and is cut with `…` if it still does not fit.
     fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, px: f32, max_width: f32, fg: Color) {
         let Some(font) = &self.font else { return };
         let width = img.width() as f32;
-        let measure = |px: f32| self.measure(text, px);
+        let round = img.width() == DIAL_SIZE && img.height() == DIAL_SIZE;
+        let limit = |px: f32| if round { max_width.min(round_width(width, center_y, px)) } else { max_width };
+        let floor = if round { (px * 0.6).max(7.0) } else { 7.0 };
         let mut px = px;
-        while measure(px) > max_width && px > 7.0 {
+        while self.measure(text, px) > limit(px) && px > floor {
             px -= 1.0;
         }
+        let cut;
+        let text = if round && self.measure(text, px) > limit(px) {
+            cut = wrap(text, 1, |t| self.measure(t, px) <= limit(px)).into_iter().next().unwrap_or_default();
+            cut.as_str()
+        } else {
+            text
+        };
+        let measure = |px: f32| self.measure(text, px);
         let scaled = font.as_scaled(PxScale::from(px));
         let baseline = center_y + (scaled.ascent() + scaled.descent()) / 2.0;
         let mut x = (width - measure(px)) / 2.0;
@@ -284,6 +303,17 @@ impl Renderer {
             });
         }
     }
+}
+
+/// Space kept between text and the rim of the round dial screen.
+const DIAL_MARGIN: f32 = 8.0;
+
+/// The width a line `px` tall, centred at `center_y`, can use on a round screen `size` across:
+/// the circle's width at the line's edge nearer the rim, less a margin each side.
+fn round_width(size: f32, center_y: f32, px: f32) -> f32 {
+    let r = size / 2.0;
+    let dy = ((center_y - r).abs() + px / 2.0).min(r);
+    (2.0 * (r * r - dy * dy).sqrt() - 2.0 * DIAL_MARGIN).max(0.0)
 }
 
 /// Split `text` into at most `max_lines` lines that `fits`, breaking at spaces (or inside a
@@ -612,6 +642,61 @@ mod tests {
         assert_eq!(size(ImageFit::Fit), (72, 36));
         assert_eq!(size(ImageFit::Fill), (72, 72));
         assert_eq!(size(ImageFit::Center), (72, 72));
+    }
+
+    #[test]
+    fn round_width_follows_the_circle() {
+        // Through the middle: the full width less the margins.
+        assert_eq!(round_width(240.0, 120.0, 0.0), 240.0 - 2.0 * DIAL_MARGIN);
+        // Lower down the circle narrows, and a taller line narrows it further.
+        assert!(round_width(240.0, 209.0, 26.0) < round_width(240.0, 209.0, 0.0));
+        assert!(round_width(240.0, 209.0, 0.0) < round_width(240.0, 173.0, 0.0));
+        // At or past the rim nothing fits.
+        assert_eq!(round_width(240.0, 240.0, 10.0), 0.0);
+    }
+
+    #[test]
+    fn dial_text_stays_inside_the_circle() {
+        let r = Renderer::new(None);
+        if r.font.is_none() {
+            return; // no system font to draw with (e.g. a bare CI image)
+        }
+        let face = Face::default(); // black background, white text
+        let live = LiveData::Media {
+            title: "An extremely long song title that cannot possibly fit".into(),
+            artist: "Some Artist With A Very Long Name Indeed".into(),
+            art: None,
+        };
+        let img = r.render_rgb(&face, DIAL_SIZE, None, Some(&live));
+        let c = DIAL_SIZE as f32 / 2.0;
+        for (x, y, p) in img.enumerate_pixels() {
+            if p.0.iter().any(|&v| v > 40) {
+                let d = ((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt();
+                assert!(d <= c - 2.0, "text pixel at ({x}, {y}) is outside the round screen");
+            }
+        }
+    }
+
+    /// Writes dial now-playing previews: `PREVIEW_DIR=/some/dir PREVIEW_FONT=/path.ttf
+    /// cargo test -p masterhub-core preview_dial -- --ignored`
+    #[test]
+    #[ignore]
+    fn preview_dial_media() {
+        let dir = std::env::var("PREVIEW_DIR").expect("PREVIEW_DIR");
+        let font = std::env::var("PREVIEW_FONT").ok().map(PathBuf::from);
+        let r = Renderer::new(font.as_deref());
+        let samples = [
+            ("Weak In Your Light", "Nation of Language"),
+            ("Like I Say (I runaway)", "Nilüfer Yanya"),
+            ("757", "100 gecs"),
+            ("Everything In Its Right Place", "Radiohead"),
+            ("A Very Long Song Title That Goes On And On Forever", "The Artist Formerly Known As Long"),
+        ];
+        for (i, (title, artist)) in samples.iter().enumerate() {
+            let live = LiveData::Media { title: (*title).into(), artist: (*artist).into(), art: None };
+            let face = Face::default();
+            r.render_rgb(&face, DIAL_SIZE, None, Some(&live)).save(format!("{dir}/dial-{i}.png")).unwrap();
+        }
     }
 
     #[test]
