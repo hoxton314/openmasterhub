@@ -92,7 +92,8 @@ Still open:
 
 ## Anytime
 
-- Action library: media controls without `playerctl`.
+- Action library: move the media templates (`desktop-media`, `desktop-fallback`, `control-media-dial`)
+  from media keys to `media` actions, with `min_app` set to the release that adds them.
 - Focus tracking beyond Hyprland and KDE on Linux: GNOME (extension), Sway (IPC).
 - Confirm which physical roller is "left" when the roller module is rotated.
 - Several Bases: supported (modules grouped by Base, every Base in the app, `[[profile.module]]`

@@ -158,6 +158,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::MODULE_CONTROLS,
     capability::MODULE_LEDS,
     capability::BASE_ORIENTATION,
+    capability::MEDIA,
 ];
 
 /// Live-surface claim ids, unique for the service's lifetime.
@@ -451,7 +452,7 @@ mod tests {
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
             capability::FIRMWARE_UPDATE, capability::OBS, capability::CONDITIONS, capability::KNOB_MUTE_RED,
-            capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION,
+            capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));
     }

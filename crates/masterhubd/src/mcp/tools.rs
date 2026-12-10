@@ -1018,7 +1018,7 @@ fn action() -> Value {
     };
     json!({
         "type": "object",
-        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys; obs: OBS Studio over its WebSocket server ([obs] url/password in the config).",
+        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys; obs: OBS Studio over its WebSocket server ([obs] url/password in the config); media: the media player (MPRIS on Linux, no playerctl needed).",
         "minProperties": 1,
         "maxProperties": 1,
         "properties": {
@@ -1040,10 +1040,18 @@ fn action() -> Value {
             "session": { "type": "integer", "minimum": 0, "description": "Bring up the Claude Code session in this slot" },
             "sessions": { "type": "string", "enum": ["next", "prev"], "description": "Scroll the Claude Code session keys" },
             "obs": obs_action(),
+            "media": {
+                "anyOf": [
+                    { "type": "string", "enum": MEDIA_COMMANDS, "description": "Sent to the player that is playing, else a paused one. play and pause work on Linux only, stop on Linux and Windows. Not on faders" },
+                    { "type": "object", "properties": { "command": { "type": "string", "enum": MEDIA_COMMANDS }, "player": { "type": "string", "description": "Player name, e.g. \"spotify\", \"firefox\", or a display name such as \"Mozilla Firefox\"; * wildcards; Linux only" } }, "required": ["command"], "additionalProperties": false },
+                ],
+            },
         },
         "additionalProperties": false,
     })
 }
+
+const MEDIA_COMMANDS: [&str; 6] = ["playpause", "play", "pause", "stop", "next", "prev"];
 
 /// An `obs` action: exactly one key.
 fn obs_action() -> Value {

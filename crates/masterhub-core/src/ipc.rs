@@ -202,6 +202,8 @@ pub mod capability {
     pub const MODULE_LEDS: &str = "module_leds";
     /// `[[base]]` with `orientation`: one Base's own orientation.
     pub const BASE_ORIENTATION: &str = "base_orientation";
+    /// `media` actions.
+    pub const MEDIA: &str = "media";
 }
 
 /// One open window, for `get_open_windows`.

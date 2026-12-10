@@ -1314,6 +1314,9 @@ pub enum Action {
     Sessions(String),
     /// Control OBS Studio over obs-websocket (see [`ObsAction`] and [`ObsSettings`]).
     Obs(ObsAction),
+    /// Media player: `"playpause"`, `"play"`, `"pause"`, `"stop"`, `"next"` or `"prev"`, or
+    /// `{ command, player }` to pick the player (see [`MediaAction`]).
+    Media(MediaAction),
 }
 
 /// A `keys` action: a combination tapped (`"ctrl+c"`, `"o@700"`) or held (`{ combo, hold }`).
@@ -1688,6 +1691,81 @@ macro_rules! target_repr {
 target_repr!(VolumeRepr, VolumeTable, VolumeAction, level: String);
 target_repr!(MuteRepr, MuteTable, MuteAction, state: Mute);
 
+/// What a `media` action asks the player to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaCommand {
+    Playpause,
+    Play,
+    Pause,
+    Stop,
+    Next,
+    Prev,
+}
+
+/// A `media` action: a command for a media player. On Linux it goes to the player over MPRIS
+/// (D-Bus), so it needs no `playerctl` and no compositor binding for the media keys. Without
+/// `player` it goes to the player that is playing, else a paused one, else a stopped one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "MediaRepr", into = "MediaRepr")]
+pub struct MediaAction {
+    pub command: MediaCommand,
+    /// The player (Linux only), case-insensitive with `*` wildcards: its MPRIS name, whole
+    /// (`firefox.instance_1_84`, a leading `org.mpris.MediaPlayer2.` is dropped) or its first
+    /// part (`spotify`, `firefox`), or, when no player's name matches, its display name
+    /// (`Mozilla Firefox`).
+    pub player: Option<String>,
+}
+
+impl From<MediaCommand> for MediaAction {
+    fn from(command: MediaCommand) -> Self {
+        Self { command, player: None }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum MediaRepr {
+    Short(MediaCommand),
+    Long(MediaTable),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaTable {
+    command: MediaCommand,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    player: Option<String>,
+}
+
+impl TryFrom<MediaRepr> for MediaAction {
+    type Error = String;
+    fn try_from(r: MediaRepr) -> Result<Self, String> {
+        Ok(match r {
+            MediaRepr::Short(command) => command.into(),
+            MediaRepr::Long(t) => {
+                let player = t.player.map(|p| {
+                    let p = p.trim();
+                    p.strip_prefix("org.mpris.MediaPlayer2.").unwrap_or(p).to_owned()
+                });
+                if player.as_deref().is_some_and(str::is_empty) {
+                    return Err("media: player must not be empty".into());
+                }
+                Self { command: t.command, player }
+            }
+        })
+    }
+}
+
+impl From<MediaAction> for MediaRepr {
+    fn from(a: MediaAction) -> Self {
+        match a.player {
+            None => Self::Short(a.command),
+            player => Self::Long(MediaTable { command: a.command, player }),
+        }
+    }
+}
+
 /// Apps whose volume one fader or knob controls together, e.g. all games.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1890,6 +1968,9 @@ impl Config {
                 }
                 if let Some(f) = set.faders.iter().find(|f| f.index > 4) {
                     bail!("{who}: fader index {} out of range 0..=4", f.index);
+                }
+                if let Some(f) = set.faders.iter().find(|f| matches!(f.change, Some(Action::Media(_)))) {
+                    bail!("{who}: fader {}: a media action would run on every step of a drag; use a key, knob, roller or the dial", f.index);
                 }
                 if let Some(k) = set.knobs.iter().find(|k| k.index > 2) {
                     bail!("{who}: knob index {} out of range 0..=2", k.index);
@@ -2388,6 +2469,48 @@ mod tests {
         assert!(bad(r#"{ volume = { level = "1", group = "nope" } }"#).is_err());
         assert!(bad(r#"{ volume = { level = "loud", app = "a" } }"#).is_err());
         assert!(bad(r#"{ volume = { level = "1", device = "a" } }"#).is_err());
+    }
+
+    #[test]
+    fn media_actions() {
+        let text = r#"
+            [[profile]]
+            name = "Default"
+            [[profile.knob]]
+            index = 0
+            press = { media = "playpause" }
+            cw = { media = { command = "next", player = "spotify" } }
+            ccw = { media = { command = "prev" } }
+        "#;
+        let cfg = Config::parse(text, Path::new("/x")).unwrap();
+        let k = &cfg.profiles[0].knobs[0];
+        assert_eq!(k.press, Some(Action::Media(MediaCommand::Playpause.into())));
+        assert_eq!(k.cw, Some(Action::Media(MediaAction { command: MediaCommand::Next, player: Some("spotify".into()) })));
+        assert_eq!(k.ccw, Some(Action::Media(MediaCommand::Prev.into())));
+
+        // Without a player the table form is written back as the short form.
+        let toml = cfg.to_toml().unwrap();
+        assert!(toml.contains("[profile.knob.ccw]\nmedia = \"prev\"\n"), "{toml}");
+        assert_eq!(Config::parse(&toml, Path::new("/x")).unwrap(), cfg);
+        assert_eq!(serde_json::to_string(&k.cw).unwrap(), r#"{"media":{"command":"next","player":"spotify"}}"#);
+
+        let bad = |press: &str| Config::parse(&format!("[[profile]]\nname = \"a\"\n[[profile.knob]]\nindex = 0\npress = {press}\n"), Path::new("/x"));
+        assert!(bad(r#"{ media = "rewind" }"#).is_err());
+        assert!(bad(r#"{ media = { command = "next", player = " " } }"#).is_err());
+        assert!(bad(r#"{ media = { command = "next", app = "spotify" } }"#).is_err());
+        assert!(bad(r#"{ media = { command = "next", player = "org.mpris.MediaPlayer2." } }"#).is_err());
+
+        // Spaces and the MPRIS prefix are dropped, so the name matches as written.
+        let player = |p: &str| match Config::parse(&format!("[[profile]]\nname = \"a\"\n[[profile.knob]]\nindex = 0\npress = {{ media = {{ command = \"next\", player = \"{p}\" }} }}\n"), Path::new("/x")).unwrap().profiles[0].knobs[0].press.clone() {
+            Some(Action::Media(m)) => m.player,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(player(" spotify "), Some("spotify".into()));
+        assert_eq!(player("org.mpris.MediaPlayer2.firefox.instance_1_84"), Some("firefox.instance_1_84".into()));
+
+        // A fader would run it on every step of a drag.
+        let fader = Config::parse("[[profile]]\nname = \"a\"\n[[profile.fader]]\nindex = 0\nchange = { media = \"next\" }\n", Path::new("/x"));
+        assert!(fader.unwrap_err().to_string().contains("drag"));
     }
 
     #[test]

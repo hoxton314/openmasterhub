@@ -30,6 +30,14 @@
 #   { obs = { scene = "Live" } }    OBS Studio over its WebSocket server ([obs] below):
 #                                   scene, scenes = "next"|"prev", record, stream, replay,
 #                                   virtualcam, mute, volume, source, hotkey (docs/OBS.md)
+#   { media = "playpause" }         the media player: playpause, play, pause, stop, next,
+#                                   prev. Linux: sent over MPRIS (no playerctl), to the player
+#                                   that is playing, else a paused one. Windows and macOS: the
+#                                   media key (playpause, next, prev; stop on Windows)
+#   { media = { command = "next", player = "spotify" } }
+#                                   a player by name (Linux): its MPRIS name (spotify,
+#                                   firefox), or its display name when no name matches;
+#                                   case-insensitive, * wildcards. Not on faders
 #
 # Widgets (key or dial face): { kind = "clock", format = "%H:%M" }, cpu_usage, cpu_temp,
 #   ram_usage, gpu_usage, gpu_temp, volume, now_playing, and { kind = "claude_session", slot = 0 }
@@ -202,7 +210,7 @@ name = "Second"
 [[profile.page.key]]
 index = 0
 widget = { kind = "now_playing" }
-press = { keys = "playpause" }
+press = { media = "playpause" }
 
 [[profile.page.key]]
 index = 14
