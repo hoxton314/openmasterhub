@@ -1374,7 +1374,8 @@ impl Controller {
             | Action::Mute(_)
             | Action::Session(_)
             | Action::Sessions(_)
-            | Action::Obs(_) => return false,
+            | Action::Obs(_)
+            | Action::Media(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();
