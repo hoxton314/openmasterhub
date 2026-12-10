@@ -158,7 +158,7 @@ impl Renderer {
                 if size == DIAL_SIZE {
                     // Round screen: the title may wrap to two lines, and both sit higher, where
                     // the circle is wider.
-                    self.two_lines(&mut img, title, s * 0.63, s * 0.12, s * 0.9, fg);
+                    self.title_block(&mut img, title, s * 0.61, fg);
                     self.text(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg));
                 } else {
                     self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
@@ -234,6 +234,45 @@ impl Renderer {
         Ok(out)
     }
 
+    /// The now-playing title on the round dial, kept readable: the largest of a few sizes at
+    /// which it fits in one to three lines inside the circle; at the smallest size, three lines
+    /// with the last cut by `…`. Never smaller than that.
+    fn title_block(&self, img: &mut RgbImage, text: &str, center_y: f32, fg: Color) {
+        let text = text.trim();
+        if self.font.is_none() || text.is_empty() {
+            return;
+        }
+        let s = img.width() as f32;
+        let sizes = [s * 0.12, s * 0.108, s * 0.096];
+        let place = |px: f32, n: usize| {
+            let step = px * 1.05;
+            // Centred on `center_y`, but a long block grows upward, clear of the artist line.
+            let top = (center_y - step * (n as f32 - 1.0) / 2.0).min(s * 0.67 - step * (n as f32 - 1.0));
+            // The narrowest of the lines' widths, so every line fits wherever it lands.
+            let limit = (0..n).map(|i| line_limit(img, top + step * i as f32, px, s * 0.9)).fold(f32::MAX, f32::min);
+            (top, step, limit)
+        };
+        let mut chosen = None;
+        'search: for &px in &sizes {
+            for n in 1..=3 {
+                let (top, step, limit) = place(px, n);
+                let lines = wrap(text, n, |t| self.measure(t, px) <= limit);
+                if !lines.last().is_some_and(|l| l.ends_with('…')) {
+                    chosen = Some((lines, px, top, step));
+                    break 'search;
+                }
+            }
+        }
+        let (lines, px, top, step) = chosen.unwrap_or_else(|| {
+            let px = sizes[sizes.len() - 1];
+            let (top, step, limit) = place(px, 3);
+            (wrap(text, 3, |t| self.measure(t, px) <= limit), px, top, step)
+        });
+        for (i, line) in lines.iter().enumerate() {
+            self.text(img, line, top + step * i as f32, px, s * 0.9, fg);
+        }
+    }
+
     /// Width of `text` at `px`.
     fn measure(&self, text: &str, px: f32) -> f32 {
         let Some(font) = &self.font else { return 0.0 };
@@ -248,8 +287,11 @@ impl Renderer {
         if self.font.is_none() || text.is_empty() {
             return;
         }
-        if self.measure(text, px * 0.8) <= max_width {
-            self.text(img, text, center_y - px * 0.1, px, max_width, fg);
+        // One line if it fits at 80% of `px` (on the dial: inside the circle at that height),
+        // else two: wrapping beats shrinking a long title until it can't be read.
+        let single = center_y - px * 0.1;
+        if self.measure(text, px * 0.8) <= line_limit(img, single, px * 0.8, max_width) {
+            self.text(img, text, single, px, max_width, fg);
             return;
         }
         let lines = wrap(text, 2, |t| self.measure(t, px) <= max_width);
@@ -262,13 +304,14 @@ impl Renderer {
 
     /// Draw `text` centred at `center_y`, starting at `px` and shrinking to fit `max_width`.
     /// The dial's screen is round: there a line also stays inside the circle at its height,
-    /// shrinks no further than 60% of `px`, and is cut with `…` if it still does not fit.
+    /// shrinks no further than 80% of `px` (so it stays readable), and is cut with `…` if it
+    /// still does not fit.
     fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, px: f32, max_width: f32, fg: Color) {
         let Some(font) = &self.font else { return };
         let width = img.width() as f32;
-        let round = img.width() == DIAL_SIZE && img.height() == DIAL_SIZE;
-        let limit = |px: f32| if round { max_width.min(round_width(width, center_y, px)) } else { max_width };
-        let floor = if round { (px * 0.6).max(7.0) } else { 7.0 };
+        let round = is_round(img);
+        let limit = |px: f32| line_limit(img, center_y, px, max_width);
+        let floor = if round { (px * 0.8).max(7.0) } else { 7.0 };
         let mut px = px;
         while self.measure(text, px) > limit(px) && px > floor {
             px -= 1.0;
@@ -303,6 +346,17 @@ impl Renderer {
             });
         }
     }
+}
+
+/// The dial's screen is round; keys are square.
+fn is_round(img: &RgbImage) -> bool {
+    img.width() == DIAL_SIZE && img.height() == DIAL_SIZE
+}
+
+/// The width a line `px` tall at `center_y` may use: `max_width`, and on the round dial no
+/// wider than the circle there.
+fn line_limit(img: &RgbImage, center_y: f32, px: f32, max_width: f32) -> f32 {
+    if is_round(img) { max_width.min(round_width(img.width() as f32, center_y, px)) } else { max_width }
 }
 
 /// Space kept between text and the rim of the round dial screen.
@@ -687,10 +741,12 @@ mod tests {
         let r = Renderer::new(font.as_deref());
         let samples = [
             ("Weak In Your Light", "Nation of Language"),
+            ("Heart It Races - Cover Version", "Dr. Dog"),
             ("Like I Say (I runaway)", "Nilüfer Yanya"),
             ("757", "100 gecs"),
             ("Everything In Its Right Place", "Radiohead"),
             ("A Very Long Song Title That Goes On And On Forever", "The Artist Formerly Known As Long"),
+            ("Supercalifragilisticexpialidocious (Extended Remix Version) [Live at the Hollywood Bowl]", "Somebody"),
         ];
         for (i, (title, artist)) in samples.iter().enumerate() {
             let live = LiveData::Media { title: (*title).into(), artist: (*artist).into(), art: None };
