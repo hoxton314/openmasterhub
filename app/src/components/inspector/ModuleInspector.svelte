@@ -7,6 +7,7 @@
   import { baseChain, laneOf } from '../../lib/model';
   import { backlightOf, withBacklight } from '../../lib/leds';
   import { orderBases } from '../../lib/baseOrder';
+  import { orientationOf, setOrientation } from '../../lib/orientation';
   import { ui } from '../../lib/ui.svelte';
   import type { Config, ControlSet, LedModule, ModuleConfig, ModuleState, Orientation, Screen } from '../../lib/types';
   import Banner from '../ui/Banner.svelte';
@@ -36,8 +37,9 @@
   const pl = $derived(module.placement);
   const span = (from: number, n: number) => (n > 1 ? `${from + 1}–${from + n}` : `${from + 1}`);
   const position = $derived(pl ? `Columns ${span(pl.col, pl.cols)}, rows ${span(pl.row, pl.rows)}` : 'unknown');
-  const orientation = $derived(hub.config.orientation ?? 'auto');
-  const tilt = $derived(hub.state.horizontal ? 'landscape' : 'portrait');
+  const orientation = $derived(orientationOf(hub.config, module.serial));
+  // This Base's own rotation (90 or 270: lying landscape); older services report only the main Base's.
+  const tilt = $derived((module.rotation ?? hub.state.rotation ?? 90) % 180 === 90 ? 'landscape' : 'portrait');
   const hasLeds = $derived(module.kind === 'base' || module.kind === 'fader' || module.kind === 'knob');
   const perModule = $derived(hasCapability('module_brightness'));
   // The keypad and dial each have their own backlight; the Base sets both.
@@ -118,6 +120,8 @@
 
   // ─── where this Base sits among several on the canvas ───
   const bases = $derived(module.kind === 'base' ? orderBases(hub.modules, ui.baseOrder) : []);
+  // With several Bases (and a service that pins them one by one) the orientation is this Base's own.
+  const ownOrientation = $derived(bases.length > 1 && hasCapability('base_orientation'));
   const at = $derived(bases.indexOf(module.serial));
   function moveBase(by: -1 | 1) {
     const order = [...bases];
@@ -191,7 +195,8 @@
 
 {#if module.kind === 'base'}
   <InspectorSection title="Base">
-    <Select label="Orientation" value={orientation} options={ORIENTATIONS} onchange={(v) => edit((c) => (c.orientation = v === 'auto' ? undefined : v), { label: 'change orientation' })} />
+    <Select label="Orientation" value={orientation} options={ORIENTATIONS} onchange={(v) => edit((c) => setOrientation(c, v, ownOrientation ? module.serial : undefined, module.serial), { label: 'change orientation' })} />
+    {#if ownOrientation}<Hint>This Base only; the default for every Base is in Global.</Hint>{/if}
     {#if orientation === 'auto'}<Hint>Auto uses the tilt sensor. Now: {tilt}.</Hint>{/if}
     <ToggleRow label="Upright screens" checked={hub.config.upright !== false} onchange={(on) => edit((c) => (c.upright = on ? undefined : false), { label: 'change upright screens' })} />
     <Hint>Turns key and dial images to read upright from your side.</Hint>

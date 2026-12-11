@@ -5,8 +5,9 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { edit, hub, isEditingLive } from '../../lib/hub.svelte';
-  import type { Orientation } from '../../lib/types';
+  import { orderBases } from '../../lib/baseOrder';
+  import { edit, hasCapability, hub, isEditingLive } from '../../lib/hub.svelte';
+  import { facingOf, orientationOf, setOrientation, withFacing, type Facing } from '../../lib/orientation';
   import { ui } from '../../lib/ui.svelte';
   import Inspector from '../inspector/Inspector.svelte';
   import PagesFolders from '../profiles/PagesFolders.svelte';
@@ -14,6 +15,7 @@
   import { hardwareIssue, vendorApp, type VendorApp } from '../status/hardware.svelte';
   import HardwareState from '../status/HardwareState.svelte';
   import Layout from '../shell/Layout.svelte';
+  import Badge from '../ui/Badge.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import HubCanvas from './HubCanvas.svelte';
   import NotLiveBanner, { showing } from './NotLiveBanner.svelte';
@@ -36,12 +38,20 @@
   onDestroy(() => clearInterval(timer));
   const trouble = $derived(hardwareIssue(vendor));
 
-  // Orientation at a glance; a flipped layout stays flipped when switching between the two.
-  const orientation = $derived(hub.config.orientation ?? 'auto');
-  const orientationBase = $derived(orientation.replace('_flipped', '') as 'auto' | 'portrait' | 'landscape');
-  function setOrientation(base: 'auto' | 'portrait' | 'landscape') {
-    const value: Orientation = base !== 'auto' && orientation.endsWith('_flipped') ? `${base}_flipped` : base;
-    edit((c) => (c.orientation = value === 'auto' ? undefined : value), { label: 'orientation' });
+  // Orientation at a glance: one switch, or one per Base numbered as on the canvas when several
+  // are connected (and the service pins them one by one). A flipped layout stays flipped.
+  const bases = $derived(orderBases(hub.modules, ui.baseOrder));
+  const perBase = $derived(bases.length > 1 && hasCapability('base_orientation'));
+  const rows = $derived<(string | undefined)[]>(perBase ? bases : [undefined]);
+  const FACINGS: { value: Facing; label: string; title?: string }[] = [
+    { value: 'auto', label: 'Auto', title: "Follow the Base's tilt sensor" },
+    { value: 'landscape', label: 'Horizontal' },
+    { value: 'portrait', label: 'Vertical' },
+  ];
+  // One switch for one Base shows that Base's orientation, and setting it clears the Base's own.
+  const only = $derived(bases.length === 1 ? bases[0] : undefined);
+  function setFacing(facing: Facing, serial: string | undefined) {
+    edit((c) => setOrientation(c, withFacing(orientationOf(c, serial ?? only), facing), serial, only), { label: 'orientation' });
   }
 
   // The 3D view loads three.js and the models only when it is first opened.
@@ -85,15 +95,16 @@
           {/if}
           <div class="view-switch">
             <Segmented label="Canvas view" options={[{ value: '2d', label: '2D' }, { value: '3d', label: '3D' }]} value={ui.canvasView} onchange={(v) => ui.setCanvasView(v)} />
-            <Segmented
-              label="Orientation"
-              value={orientationBase}
-              onchange={setOrientation}
-              options={[
-                { value: 'auto', label: 'Auto', title: "Follow the Base's tilt sensor" },
-                { value: 'landscape', label: 'Horizontal' },
-                { value: 'portrait', label: 'Vertical' },
-              ]} />
+            {#each rows as serial, i (serial ?? '')}
+              <div class="orientation">
+                {#if serial}<span title="Base {i + 1} on the canvas"><Badge tone="accent">{i + 1}</Badge></span>{/if}
+                <Segmented
+                  label={serial ? `Orientation of Base ${i + 1}` : 'Orientation'}
+                  value={facingOf(orientationOf(hub.config, serial ?? only))}
+                  onchange={(v) => setFacing(v, serial)}
+                  options={FACINGS} />
+              </div>
+            {/each}
           </div>
         </div>
         <StatusLine />
@@ -129,6 +140,11 @@
     flex-direction: column;
     align-items: flex-end;
     gap: 8px;
+  }
+  .orientation {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
   .banner {
     padding: 12px 16px 0;

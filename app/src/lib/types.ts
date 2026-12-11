@@ -312,6 +312,13 @@ export interface AppSettings {
   mcp?: boolean;
 }
 
+/** `[[base]]`: one Base's own settings, over the global ones. */
+export interface BaseConfig {
+  serial: string;
+  /** This Base's orientation; the global `orientation` when unset. */
+  orientation?: Orientation;
+}
+
 export interface Config {
   app?: AppSettings;
   font?: string;
@@ -319,6 +326,8 @@ export interface Config {
   leds?: Leds;
   status?: StatusLeds;
   orientation?: Orientation;
+  /** Settings of one Base, by serial (capability `base_orientation`). */
+  base?: BaseConfig[];
   upright?: boolean;
   pinned?: PinnedKey[];
   setup?: Setup[];
@@ -414,7 +423,8 @@ export type Capability =
   | 'conditions'
   | 'knob_mute_red'
   | 'module_controls'
-  | 'module_leds';
+  | 'module_leds'
+  | 'base_orientation';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

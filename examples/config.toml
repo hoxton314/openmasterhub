@@ -81,6 +81,14 @@
 backlight = 80
 # Or one per screen: backlight = { keypad = 80, dial = 40 }
 
+# How the Base lies: auto (its tilt sensor; landscape until it reports), landscape, portrait,
+# landscape_flipped, portrait_flipped. With several Bases this is the default, and one Base can
+# be pinned by serial (`masterhubd --list`; the canvas switch in the app does this too):
+# orientation = "auto"
+# [[base]]
+# serial = "MHBS01AA000000000000"
+# orientation = "portrait"
+
 [leds]
 base = "#ff2020"
 fader = ["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#0080ff"]   # top..bottom

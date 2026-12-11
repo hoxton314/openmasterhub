@@ -24,9 +24,13 @@ pub struct Config {
     /// Base LED colours for tool status, such as Claude Code sessions (`masterhubd claude-hook`).
     #[serde(default, skip_serializing_if = "StatusLeds::is_default")]
     pub status: StatusLeds,
-    /// How the Base is placed on the desk. `auto` follows its tilt sensor.
+    /// How the Base is placed on the desk. `auto` follows its tilt sensor. With several Bases
+    /// this is the default; `[[base]]` sets one Base's own.
     #[serde(default, skip_serializing_if = "Orientation::is_auto")]
     pub orientation: Orientation,
+    /// Settings of one Base, by serial (see [`BaseConfig`]).
+    #[serde(default, rename = "base", skip_serializing_if = "Vec::is_empty")]
+    pub bases: Vec<BaseConfig>,
     /// Turn key and dial images so they read upright from the user's side, whatever way the
     /// Base and the modules are rotated.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
@@ -60,6 +64,7 @@ impl Default for Config {
             leds: Leds::default(),
             status: StatusLeds::default(),
             orientation: Orientation::Auto,
+            bases: Vec::new(),
             upright: true,
             pinned: Vec::new(),
             setups: Vec::new(),
@@ -224,6 +229,23 @@ pub enum ReleasePolicy {
     Timeout,
     /// When another app is focused.
     NextApp,
+}
+
+/// `[[base]]`: settings of one Base, by serial, over the global ones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaseConfig {
+    pub serial: String,
+    /// This Base's orientation; the global `orientation` when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<Orientation>,
+}
+
+impl Config {
+    /// Orientation of the Base `serial`: its own `[[base]]` one, else the global one.
+    pub fn orientation_of(&self, serial: &str) -> Orientation {
+        self.bases.iter().find(|b| b.serial == serial).and_then(|b| b.orientation).unwrap_or(self.orientation)
+    }
 }
 
 /// How the Base lies on the desk, as seen by the user.
@@ -2271,6 +2293,23 @@ mod tests {
         assert_eq!(VolumeChange::By(5).apply(0.98), 1.0);
         assert_eq!(VolumeChange::By(-10).apply(0.05), 0.0);
         assert_eq!(VolumeChange::To(50).apply(0.9), 0.5);
+    }
+
+    #[test]
+    fn orientation_per_base() {
+        let text = r#"
+            orientation = "landscape"
+            [[base]]
+            serial = "BASE2"
+            orientation = "portrait"
+            [[base]]
+            serial = "BASE3"
+        "#;
+        let cfg = Config::parse(text, Path::new(".")).unwrap();
+        assert_eq!(cfg.orientation_of("BASE1"), Orientation::Landscape);
+        assert_eq!(cfg.orientation_of("BASE2"), Orientation::Portrait);
+        assert_eq!(cfg.orientation_of("BASE3"), Orientation::Landscape, "no own orientation: the global one");
+        assert!(toml::to_string(&cfg).unwrap().contains("[[base]]"));
     }
 
     #[test]

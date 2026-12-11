@@ -10,6 +10,7 @@
 
 import sample from './snapshot.json';
 import type { Face, Snapshot } from '../types';
+import { orientationOf } from '../orientation';
 import type { UserThemeFile } from '../theme/theme.svelte';
 import * as editor from './handlers/editor';
 import * as global from './handlers/global';
@@ -42,7 +43,7 @@ const local = Object.values(import.meta.glob('./snapshot.local.json', { eager: t
 const snapshot = structuredClone(local ?? sample) as unknown as Snapshot;
 
 /** Every capability, so design work sees every control; `?caps=none` hides them. */
-const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'widget_refresh', 'identify', 'needs_replug', 'firmware_update', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness', 'obs', 'conditions', 'knob_mute_red', 'module_controls', 'module_leds'];
+const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'widget_refresh', 'identify', 'needs_replug', 'firmware_update', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness', 'obs', 'conditions', 'knob_mute_red', 'module_controls', 'module_leds', 'base_orientation'];
 const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
 snapshot.capabilities = params.get('caps') === 'none' ? [] : (snapshot.capabilities ?? ALL_CAPABILITIES);
 
@@ -94,6 +95,28 @@ const userThemes: UserThemeFile[] = [
   },
 ];
 
+/** What each Base's tilt sensor says (its rotation at start), for `auto`. */
+const sensed = new Map<string, number>();
+const ROTATION: Record<string, number> = { portrait: 0, landscape: 90, portrait_flipped: 180, landscape_flipped: 270 };
+
+/** Turn every Base as the service would after a config change: its own orientation, else the global one. */
+function turnBases() {
+  if (!snapshot.config) return;
+  let changed = false;
+  for (const m of snapshot.modules) {
+    if (m.kind !== 'base') continue;
+    if (!sensed.has(m.serial)) sensed.set(m.serial, m.rotation ?? snapshot.state?.rotation ?? 90);
+    const r = ROTATION[orientationOf(snapshot.config, m.serial)] ?? sensed.get(m.serial)!;
+    if (m.rotation !== r) changed = true;
+    m.rotation = r;
+  }
+  if (!changed) return;
+  const main = snapshot.modules.find((m) => m.kind === 'base');
+  if (main && snapshot.state) snapshot.state = { ...snapshot.state, rotation: main.rotation ?? 90, horizontal: (main.rotation ?? 90) % 180 === 90 };
+  emit('hub:modules', snapshot.modules.map((m) => ({ ...m })));
+  if (snapshot.state) emit('hub:state', snapshot.state);
+}
+
 async function base(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
   switch (cmd) {
     case 'snapshot':
@@ -102,6 +125,7 @@ async function base(cmd: string, args?: Record<string, unknown>): Promise<unknow
     case 'save_config':
       snapshot.config = args?.config as Snapshot['config'];
       console.info('[mock] save_config', args?.config);
+      turnBases();
       return;
     case 'set_profile':
       snapshot.state = { ...snapshot.state!, profile: args?.name as string, page: '', reason: { kind: 'action' } };

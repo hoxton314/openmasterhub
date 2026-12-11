@@ -1790,12 +1790,13 @@ impl Controller {
         self.modules.get(serial).is_some_and(|m| m.info.kind == ModuleKind::Base)
     }
 
-    /// Rotation of a Base on the desk: from the config, or for `auto` from that Base's tilt sensor
-    /// (the main Base's when the module's Base is not known).
+    /// Rotation of a Base on the desk: from its orientation in the config (its own `[[base]]` one,
+    /// else the global one), or for `auto` from its tilt sensor. The main Base's when the
+    /// module's Base is not known.
     fn base_rotation(&self, base: Option<&str>) -> u16 {
         let main = self.bases().next().map(|m| m.info.serial.as_str());
-        let sensor = base.or(main).and_then(|b| self.sensor_horizontal.get(b)).copied();
-        self.config.orientation.rotation(sensor)
+        let Some(base) = base.or(main) else { return self.config.orientation.rotation(None) };
+        self.config.orientation_of(base).rotation(self.sensor_horizontal.get(base).copied())
     }
 
     fn refresh_all(&mut self) {
@@ -2758,6 +2759,30 @@ press = { page = "One" }
         assert_eq!(label(&c, "K1", 0).as_deref(), Some("First"));
         assert_eq!(label(&c, "K2", 14).as_deref(), Some("First"));
         assert_eq!(label(&c, "K2", 0), None);
+    }
+
+    #[test]
+    fn each_base_has_its_own_orientation() {
+        use masterhub_core::layout::ports_from_sysfs;
+        let mut c = controller("[[base]]\nserial = \"B\"\norientation = \"portrait\"\n[[profile]]\nname = \"A\"\n");
+        for (serial, sysfs) in [("A", "1-2.1.4.4"), ("B", "1-3.1.4.4")] {
+            let info = ModuleInfo { kind: ModuleKind::Base, serial: serial.into(), path: String::new(), usb_bus: Some("1".into()), usb_ports: ports_from_sysfs(sysfs) };
+            let (tx, _rx) = std::sync::mpsc::channel();
+            c.handle(Msg::Connected { info, firmware: None, commands: tx, needs_replug: false });
+        }
+        // A follows the global `auto` (landscape until its sensor reports), B is pinned.
+        assert_eq!((c.base_rotation(Some("A")), c.base_rotation(Some("B"))), (90, 0));
+        let tilt = |c: &mut Controller, serial: &str, horizontal: bool| {
+            for _ in 0..TILT_REPEATS {
+                c.handle(Msg::Input { serial: serial.into(), report: InputReport::BaseOrientation { horizontal } });
+            }
+        };
+        // Each Base's sensor turns only that Base, and not a pinned one.
+        tilt(&mut c, "A", false);
+        assert_eq!((c.base_rotation(Some("A")), c.base_rotation(Some("B"))), (0, 0));
+        tilt(&mut c, "B", true);
+        tilt(&mut c, "A", true);
+        assert_eq!((c.base_rotation(Some("A")), c.base_rotation(Some("B"))), (90, 0));
     }
 
     #[test]

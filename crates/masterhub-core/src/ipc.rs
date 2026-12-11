@@ -200,6 +200,8 @@ pub mod capability {
     pub const MODULE_CONTROLS: &str = "module_controls";
     /// `leds` in `[[profile.module]]`: lights of one module's own.
     pub const MODULE_LEDS: &str = "module_leds";
+    /// `[[base]]` with `orientation`: one Base's own orientation.
+    pub const BASE_ORIENTATION: &str = "base_orientation";
 }
 
 /// One open window, for `get_open_windows`.

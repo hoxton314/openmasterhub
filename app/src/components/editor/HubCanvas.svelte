@@ -7,8 +7,9 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { orderBases } from '../../lib/baseOrder';
   import { hub, ledColor, selectOn, selectedOn } from '../../lib/hub.svelte';
-  import { FOOTPRINT, U, cssMatrix } from '../../lib/geometry';
+  import { BASE_MARGIN, FOOTPRINT, U, cssMatrix } from '../../lib/geometry';
   import { ctlLabel, hubScene, type Ctl } from '../../lib/hubScene.svelte';
   import { ui } from '../../lib/ui.svelte';
   import type { Selection } from '../../lib/types';
@@ -95,6 +96,12 @@
   const rollerCaption = (id: string) => scene.rollerCaption(id);
   const cfgLabel = (id: string) => scene.cfgLabel(id);
   const label = (c: Ctl) => ctlLabel(c.ref);
+
+  // With several Bases each gets its number, as on the canvas's orientation switch.
+  const baseIndex = $derived.by(() => {
+    const order = orderBases(hub.modules, ui.baseOrder);
+    return order.length > 1 ? new Map(order.map((s, i) => [s, i + 1])) : new Map<string, number>();
+  });
 </script>
 
 <div class="fit" bind:clientWidth={cw} bind:clientHeight={ch} role="presentation" onclick={() => (hub.selection = { kind: 'none' })}>
@@ -174,6 +181,10 @@
             <div class="claim" style="left:{bx}px;top:{by}px;width:{bw}px;height:{bh}px"><ClaimOutline label={claimed.get(m.serial)!.name} /></div>
           {/if}
         {/each}
+        {#each layout.placed as { m, bounds } (m.serial)}
+          {@const n = m.kind === 'base' ? baseIndex.get(m.serial) : undefined}
+          {#if n}<span class="base-index" style="left:{bounds[0] - BASE_MARGIN + 10}px;top:{bounds[1] - BASE_MARGIN + 10}px" title="Base {n}">{n}</span>{/if}
+        {/each}
 
         {#each markers as mk (mk.id)}
           <span class="mark" style="left:{mk.x}px;top:{mk.y}px"><CanvasMarker kind={mk.kind} title={mk.title} size={18} inline /></span>
@@ -225,6 +236,20 @@
   }
   .plate.live {
     box-shadow: 0 0 0 3px var(--color-accent), 0 0 28px 2px var(--color-accent-soft), var(--hub-base-shadow);
+  }
+  .base-index {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    min-width: 26px;
+    height: 26px;
+    padding: 0 6px;
+    font: 600 14px / 1 var(--type-mono-family);
+    color: var(--color-on-accent);
+    background: var(--color-accent-fill);
+    border-radius: var(--radius-pill);
+    pointer-events: none;
+    z-index: 2;
   }
   .applied {
     position: absolute;
