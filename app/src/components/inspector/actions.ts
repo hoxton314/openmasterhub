@@ -1,17 +1,18 @@
 // Action kinds for the editor: icons, availability by capability, and the forms of audio actions.
 
-import { ArrowDownToLine, Bot, CornerUpLeft, Folder, Keyboard, LayoutGrid, Layers, Radio, Terminal, UserRound, Volume2, VolumeX } from 'lucide-svelte';
+import { ArrowDownToLine, Bot, CornerUpLeft, Folder, Keyboard, LayoutGrid, Layers, Music, Radio, Terminal, UserRound, Volume2, VolumeX } from 'lucide-svelte';
 import { hasCapability } from '../../lib/hub.svelte';
-import type { Action, AudioTarget, Mute } from '../../lib/types';
+import type { Action, AudioTarget, MediaCommand, Mute } from '../../lib/types';
 import type { Icon } from '../ui/icon';
 
-export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs';
+export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'media' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs';
 
 export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'keys', label: 'Keys', icon: Keyboard },
   { k: 'cmd', label: 'Command', icon: Terminal },
   { k: 'volume', label: 'Volume', icon: Volume2 },
   { k: 'mute', label: 'Mute', icon: VolumeX },
+  { k: 'media', label: 'Media', icon: Music },
   { k: 'page', label: 'Page', icon: LayoutGrid },
   { k: 'folder', label: 'Folder', icon: Folder },
   { k: 'back', label: 'Back', icon: CornerUpLeft },
@@ -24,9 +25,10 @@ export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
 export const kindIcon = (k: Kind): Icon => KINDS.find((x) => x.k === k)?.icon ?? ArrowDownToLine;
 export const kindLabel = (k: Kind) => KINDS.find((x) => x.k === k)?.label ?? '';
 
-/** Setup, pin and OBS actions need a service that knows them. */
+/** Setup, pin, OBS and media actions need a service that knows them. */
 export function kindAvailable(k: Kind): boolean {
   if (k === 'obs') return hasCapability('obs');
+  if (k === 'media') return hasCapability('media');
   return k !== 'setup' || hasCapability('setup_action') || hasCapability('pin');
 }
 
@@ -42,6 +44,7 @@ export function kindOf(a: Action | undefined): Kind | undefined {
   if ('setup' in a || 'pin' in a) return 'setup';
   if ('session' in a || 'sessions' in a) return 'session';
   if ('obs' in a) return 'obs';
+  if ('media' in a) return 'media';
   return 'profile';
 }
 
@@ -94,3 +97,12 @@ export function targetMode(t: AudioTarget): TargetMode {
   if (t.output !== undefined && t.output !== 'default') return 'device';
   return 'default';
 }
+
+/** A `media` action's command and player (`undefined`: the one playing). */
+export function mediaParts(a: Action | undefined): { command: MediaCommand; player?: string } {
+  if (!a || !('media' in a)) return { command: 'playpause' };
+  return typeof a.media === 'string' ? { command: a.media } : a.media;
+}
+
+/** The short form without a player, as the service writes it. */
+export const buildMedia = (command: MediaCommand, player?: string): Action => ({ media: player?.trim() ? { command, player: player.trim() } : command });

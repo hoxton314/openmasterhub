@@ -7,7 +7,7 @@ import { activeSetup, baseChain } from './model/setups';
 import { laneOf, type Lane } from './model/precedence';
 import { describeObs } from './obs';
 import { adoptAppSettings } from './theme/theme.svelte';
-import type { Action, AudioTarget, Capability, ClaimInfo, Config, ControlSet, Display, HubState, InputMsg, KeyConfig, Leds, ModuleState, Page, Profile, Selection, Snapshot, Side } from './types';
+import type { Action, AudioTarget, Capability, ClaimInfo, Config, ControlSet, Display, HubState, InputMsg, KeyConfig, Leds, MediaCommand, ModuleState, Page, Profile, Selection, Snapshot, Side } from './types';
 import { ui, type ToastSpec } from './ui.svelte';
 
 export const hub = $state({
@@ -465,11 +465,24 @@ export function describe(a: Action | undefined): string {
   if ('session' in a) return `Open Claude session ${a.session + 1}`;
   if ('sessions' in a) return a.sessions === 'prev' ? 'Previous Claude sessions' : 'Next Claude sessions';
   if ('obs' in a) return describeObs(a.obs);
+  if ('media' in a) {
+    const m = typeof a.media === 'string' ? { command: a.media } : a.media;
+    return `${MEDIA_NAMES[m.command]}${m.player ? ` (${m.player})` : ''}`;
+  }
   if (a.profile === 'next') return 'Next profile';
   if (a.profile === 'prev') return 'Previous profile';
   if (a.profile === 'pick') return 'Pick a profile on the dial';
   return `Switch to profile “${a.profile}”`;
 }
+
+const MEDIA_NAMES: Record<MediaCommand, string> = {
+  playpause: 'Play or pause',
+  play: 'Play',
+  pause: 'Pause',
+  stop: 'Stop playback',
+  next: 'Next track',
+  prev: 'Previous track',
+};
 
 /** What a volume or mute action controls, for summaries; empty for the default output. */
 export function audioTargetName(t: AudioTarget): string {

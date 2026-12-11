@@ -5,7 +5,7 @@ import { audioTargetName } from '../../lib/hub.svelte';
 import { prettyKeys } from '../../lib/keys';
 import { shortObs } from '../../lib/obs';
 import type { ControlRef } from '../../lib/model';
-import type { Action, Selection } from '../../lib/types';
+import type { Action, MediaCommand, Selection } from '../../lib/types';
 
 export const ctlId = (c: ControlRef | Selection): string => {
   switch (c.kind) {
@@ -25,6 +25,16 @@ export const moduleCtlId = (serial: string, c: ControlRef): string => `${serial}
 
 export const sameSel = (a: Selection, b: Selection) => ctlId(a) === ctlId(b);
 
+/** Next and previous share a name, as pages do: a knob or roller usually does both. */
+const MEDIA_SHORT: Record<MediaCommand, string> = {
+  playpause: 'Play/pause',
+  play: 'Play',
+  pause: 'Pause',
+  stop: 'Stop',
+  next: 'Tracks',
+  prev: 'Tracks',
+};
+
 /** A short name for what an action does, shown under knobs and rollers. */
 export function shortAction(a: Action | undefined): string {
   if (!a) return '';
@@ -42,6 +52,7 @@ export function shortAction(a: Action | undefined): string {
   if ('pin' in a) return 'Pin';
   if ('session' in a || 'sessions' in a) return 'Sessions';
   if ('obs' in a) return shortObs(a.obs);
+  if ('media' in a) return MEDIA_SHORT[typeof a.media === 'string' ? a.media : a.media.command];
   if ('profile' in a) return a.profile === 'next' || a.profile === 'prev' || a.profile === 'pick' ? 'Profiles' : a.profile;
   return '';
 }

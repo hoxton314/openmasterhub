@@ -7,13 +7,14 @@
   import { invoke } from '../../lib/backend';
   import { currentControls, hasCapability, hub } from '../../lib/hub.svelte';
   import { effectiveSetups } from '../../lib/model/setups';
-  import type { Action } from '../../lib/types';
+  import type { Action, MediaCommand } from '../../lib/types';
   import Button from '../ui/Button.svelte';
   import KeyCapture from '../ui/KeyCapture.svelte';
   import NumberField from '../ui/NumberField.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import Select from '../ui/Select.svelte';
-  import { KINDS, kindAvailable, kindIcon, kindLabel, kindOf, type Kind } from './actions';
+  import TextField from '../ui/TextField.svelte';
+  import { KINDS, buildMedia, kindAvailable, kindIcon, kindLabel, kindOf, mediaParts, type Kind } from './actions';
   import AudioEditor from './AudioEditor.svelte';
   import Hint from './Hint.svelte';
   import ObsEditor from './ObsEditor.svelte';
@@ -38,6 +39,7 @@
 
   const volumeDefault = $derived(defaultVolume ?? (fader ? '{value}' : '+2'));
   const WINDOWS = navigator.userAgent.includes('Windows');
+  const LINUX = !WINDOWS && navigator.userAgent.includes('Linux');
   const NOT_SUPPORTED = 'The running service is too old for this. Update masterhubd.';
 
   let kind = $state<Kind | undefined>(untrack(() => kindOf(value)));
@@ -69,6 +71,7 @@
     switch (k) {
       case 'volume': return { volume: volumeDefault };
       case 'mute': return { mute: 'toggle' };
+      case 'media': return { media: 'playpause' };
       case 'page': return { page: 'next' };
       case 'folder': return folders[0] ? { folder: folders[0].name } : undefined;
       case 'back': return { back: true };
@@ -81,7 +84,7 @@
   }
 
   function choose(k: Kind) {
-    if (!kindAvailable(k)) return;
+    if (!kindAvailable(k) || (fader && k === 'media')) return;
     kind = k;
     picker = false;
     filter = '';
@@ -91,7 +94,7 @@
   const shown = $derived(KINDS.filter((x) => x.label.toLowerCase().includes(filter.trim().toLowerCase())));
   function filterKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
-      const first = shown.find((x) => kindAvailable(x.k));
+      const first = shown.find((x) => kindAvailable(x.k) && !(fader && x.k === 'media'));
       if (first) choose(first.k);
     } else if (e.key === 'Escape' && (filter || value)) {
       e.stopPropagation();
@@ -103,6 +106,22 @@
   // ── keys ──
   const keys = $derived(value && 'keys' in value ? (typeof value.keys === 'string' ? { combo: value.keys, hold: undefined } : value.keys) : undefined);
   const setKeys = (combo: string, hold?: number) => onchange({ keys: hold ? { combo, hold } : combo });
+
+  // ── media ──
+  const media = $derived(mediaParts(value));
+  /** Linux sends MPRIS commands; elsewhere only the media keys exist (stop on Windows only). */
+  const mediaCommands = $derived(
+    (
+      [
+        { value: 'playpause', label: 'Play or pause' },
+        { value: 'play', label: 'Play', linux: true },
+        { value: 'pause', label: 'Pause', linux: true },
+        { value: 'stop', label: 'Stop', linux: !WINDOWS },
+        { value: 'next', label: 'Next track' },
+        { value: 'prev', label: 'Previous track' },
+      ] as { value: MediaCommand; label: string; linux?: boolean }[]
+    ).map((o) => ({ value: o.value, label: o.label, disabled: o.linux && !LINUX })),
+  );
 
   // ── command ──
   const cmd = $derived(value && 'cmd' in value ? value.cmd : '');
@@ -179,8 +198,9 @@
       <input class="filter" bind:this={filterBox} bind:value={filter} placeholder="Filter kinds" aria-label="Filter kinds" onkeydown={filterKey} />
       <div class="grid" role="radiogroup" aria-label="Action kind">
         {#each shown as x (x.k)}
-          {@const avail = kindAvailable(x.k)}
-          <button type="button" class="kind" class:on={kind === x.k} disabled={!avail} title={avail ? undefined : NOT_SUPPORTED} role="radio" aria-checked={kind === x.k} onclick={() => choose(x.k)}>
+          {@const onFader = fader && x.k === 'media'}
+          {@const avail = kindAvailable(x.k) && !onFader}
+          <button type="button" class="kind" class:on={kind === x.k} disabled={!avail} title={onFader ? 'Would run on every step of a drag' : avail ? undefined : NOT_SUPPORTED} role="radio" aria-checked={kind === x.k} onclick={() => choose(x.k)}>
             <x.icon size={16} />
             <span class="t-chip">{x.label}</span>
           </button>
@@ -293,6 +313,16 @@
             {/if}
           {/snippet}
         </RadioList>
+      {/if}
+    </div>
+  {:else if kind === 'media'}
+    <div class="stack">
+      <Select label="Command" value={media.command} onchange={(c) => onchange(buildMedia(c, media.player))} options={mediaCommands} />
+      {#if LINUX}
+        <TextField size="sm" mono value={media.player ?? ''} placeholder="Any player" aria-label="Player" onchange={(e) => onchange(buildMedia(media.command, e.currentTarget.value))} />
+        <Hint>Sent to the player directly (MPRIS), no playerctl needed. Without a player name it goes to the one playing, else a paused one. Names like <code>spotify</code> or <code>firefox</code>, <code>*</code> wildcards.</Hint>
+      {:else}
+        <Hint>Sends the media key to the player that has it.</Hint>
       {/if}
     </div>
   {:else if kind === 'obs'}

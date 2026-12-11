@@ -13,6 +13,7 @@ mod hid;
 mod ipc;
 mod keyboard;
 mod mcp;
+mod media;
 mod obs;
 mod resume;
 mod setups;
