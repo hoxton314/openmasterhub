@@ -2,7 +2,7 @@
      them first and are read-only until overridden or unlocked. -->
 <script lang="ts">
   import { ArrowDown, ArrowUp } from 'lucide-svelte';
-  import { currentPage, currentProfile, displayKey, edit, hub, isEditingLive, keyMut } from '../../lib/hub.svelte';
+  import { currentPage, currentProfile, displayKey, edit, editor, hub, isEditingLive, keyMut } from '../../lib/hub.svelte';
   import type { ControlRef } from '../../lib/model/precedence';
   import type { KeyConfig } from '../../lib/types';
   import InspectorSection from '../ui/InspectorSection.svelte';
@@ -27,8 +27,11 @@
   );
   const readonly = $derived(owner.kind === 'base' || ((owner.kind === 'pinned' || owner.kind === 'claim') && !unlocked));
   const mut = (c: Parameters<typeof keyMut>[0]) => (owner.kind === 'pinned' ? (pinnedMut(c, index) ?? keyMut(c, index)) : keyMut(c, index));
-  const serial = $derived(hub.modules.find((m) => m.kind === 'keypad')?.serial ?? '');
-  const live = $derived(isEditingLive() ? hub.displays[displayKey(serial, index)] : undefined);
+  // The keypad picked on the canvas, else the first.
+  const keypad = $derived(hub.modules.find((m) => m.serial === editor.module && m.kind === 'keypad') ?? hub.modules.find((m) => m.kind === 'keypad'));
+  const serial = $derived(keypad?.serial ?? '');
+  // A keypad turned 180° shows config key n on hardware key 14 - n.
+  const live = $derived(isEditingLive() ? hub.displays[displayKey(serial, keypad?.key_turn === 180 ? 14 - index : index)] : undefined);
   const underneath = $derived(owner.kind === 'claim' && !unlocked);
   let open = $state<string | null>(null);
   const noun = $derived(`Key ${index + 1}`);

@@ -1,10 +1,15 @@
 // Renaming keeps every reference intact: actions, setups, bases and pinned-key exclusions.
 // Call these inside `edit()`.
 
-import type { Action, Config, Profile } from '../types';
+import type { Action, Config, ControlSet, Profile } from '../types';
 
 /** Every action slot in a profile (undefined slots included, so callers can count). */
 export function profileActions(p: Profile): (Action | undefined)[] {
+  return [controlActions(p), ...(p.module ?? []).map(controlActions)].flat();
+}
+
+/** The actions of a profile's own controls, or of one module section. */
+export function controlActions(p: ControlSet): (Action | undefined)[] {
   const out: (Action | undefined)[] = [];
   for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) out.push(k.press, k.release);
   for (const k of p.knob ?? []) out.push(k.cw, k.ccw, k.press, k.release);
@@ -44,9 +49,13 @@ export function renameProfile(c: Config, old: string, name: string) {
 /** Rename a page or folder of one profile and the actions that open it (in that profile). */
 export function renamePage(c: Config, profile: string, old: string, name: string) {
   const p = (c.profile ?? []).find((x) => x.name === profile);
-  if (!p) return;
+  if (p) renamePageIn(p, old, name);
+}
+
+/** Rename a page or folder of one control set (a profile's, or a module's own) and the keys that open it. */
+export function renamePageIn(p: ControlSet, old: string, name: string) {
   for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) if (pg.name === old) pg.name = name;
-  for (const a of profileActions(p)) {
+  for (const a of controlActions(p)) {
     if (a && 'page' in a && a.page === old) a.page = name;
     if (a && 'folder' in a && a.folder === old) a.folder = name;
   }

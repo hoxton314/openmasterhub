@@ -5,7 +5,7 @@
   import { untrack } from 'svelte';
   import { ChevronDown, CircleCheck, CircleX, Info, Play } from 'lucide-svelte';
   import { invoke } from '../../lib/backend';
-  import { currentProfile, hasCapability, hub } from '../../lib/hub.svelte';
+  import { currentControls, hasCapability, hub } from '../../lib/hub.svelte';
   import { effectiveSetups } from '../../lib/model/setups';
   import type { Action } from '../../lib/types';
   import Button from '../ui/Button.svelte';
@@ -57,8 +57,8 @@
     if (picker) filterBox?.focus();
   });
 
-  const pages = $derived(currentProfile()?.page ?? []);
-  const folders = $derived(currentProfile()?.folder ?? []);
+  const pages = $derived(currentControls()?.page ?? []);
+  const folders = $derived(currentControls()?.folder ?? []);
   const profileNames = $derived((hub.config.profile ?? []).map((p) => p.name));
   const setupNames = $derived(effectiveSetups(hub.config).map((s) => s.name));
   const cycle = $derived(hasCapability('profile_cycle'));

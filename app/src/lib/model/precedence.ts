@@ -7,7 +7,7 @@
 //   6 base profile (inherited), then nothing.
 // Used by the canvas markers, the inspector's inherited/pinned/owned states and "Why?".
 
-import type { ClaimInfo, Config, DialConfig, HubState, KeyConfig, Page, PinnedKey, Profile, Reason, Side } from '../types';
+import type { ClaimInfo, Config, ControlSet, DialConfig, HubState, KeyConfig, ModuleConfig, ModuleKind, Page, PinnedKey, Profile, Reason, Side } from '../types';
 import { activeSetup, baseChain, matchApp, profileByName, setupByName, type EffectiveSetup } from './setups';
 
 export type ControlRef =
@@ -27,6 +27,36 @@ export interface OwnerContext {
   setup?: string;
   /** Claims on the hub; only active ones count. */
   claims?: ClaimInfo[];
+  /** The module's own controls, when it has them (`laneOf`): nothing else fills it in. */
+  lane?: Lane;
+}
+
+/** A module's own controls and the profile that gives them (the profile itself or a base). */
+export interface Lane {
+  profile: string;
+  module: ModuleConfig;
+}
+
+/** Whether a module section gives a module of `kind` controls of its own. */
+export function laneSets(m: ControlSet, kind: ModuleKind): boolean {
+  switch (kind) {
+    case 'keypad': return !!(m.page?.length || m.folder?.length);
+    case 'dial': return !!m.dial;
+    case 'knob': return !!m.knob?.length;
+    case 'fader': return !!m.fader?.length;
+    case 'roller': return !!m.roller?.length;
+    default: return false;
+  }
+}
+
+/** The own controls of module `serial` in `profile`: the profile's section, else its nearest base's. */
+export function laneOf(c: Config, profile: string, serial: string, kind: ModuleKind): Lane | undefined {
+  const self = profileByName(c, profile);
+  for (const p of self ? [self, ...baseChain(c, self.name)] : []) {
+    const module = p.module?.find((m) => m.serial === serial && laneSets(m, kind));
+    if (module) return { profile: p.name, module };
+  }
+  return undefined;
 }
 
 export type Owner =
@@ -66,7 +96,7 @@ export function pinnedAt(c: Config, index: number, profile: string, setup?: stri
 }
 
 /** Page `n` of a base: same position among pages, folders by name. */
-function pageIn(p: Profile, ref: Profile, page: string | undefined): Page | undefined {
+function pageIn(p: ControlSet, ref: ControlSet, page: string | undefined): Page | undefined {
   const folder = (ref.folder ?? []).find((f) => f.name === page);
   if (folder) return (p.folder ?? []).find((f) => f.name === folder.name);
   const n = Math.max(0, (ref.page ?? []).findIndex((x) => x.name === page));
@@ -74,7 +104,7 @@ function pageIn(p: Profile, ref: Profile, page: string | undefined): Page | unde
 }
 
 /** The control's config in one profile, when that profile sets it. */
-export function controlIn(p: Profile, ctl: ControlRef, page?: string, pageOf: Profile = p): KeyConfig | DialConfig | object | undefined {
+export function controlIn(p: ControlSet, ctl: ControlRef, page?: string, pageOf: ControlSet = p): KeyConfig | DialConfig | object | undefined {
   let found: object | undefined;
   switch (ctl.kind) {
     case 'key':
@@ -108,6 +138,11 @@ export function profileLevel(reason: Reason | undefined): 3 | 4 | 5 {
 export function ownerOf(c: Config, ctx: OwnerContext, ctl: ControlRef, reason?: Reason): Owner {
   const claim = (ctx.claims ?? []).filter((x) => claimOwns(x, ctl)).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))[0];
   if (claim) return { level: 1, kind: 'claim', claim };
+  if (ctx.lane) {
+    if (!controlIn(ctx.lane.module, ctl, ctx.page)) return { level: 0, kind: 'none' };
+    if (ctx.lane.profile === ctx.profile) return { level: profileLevel(reason), kind: 'profile', profile: ctx.profile };
+    return { level: 6, kind: 'base', profile: ctx.lane.profile, via: [ctx.lane.profile] };
+  }
   const setup = ctx.setup ?? activeSetup(c).name;
   if (ctl.kind === 'key') {
     const pinned = pinnedAt(c, ctl.index, ctx.profile, setup);
@@ -128,7 +163,7 @@ export function ownerOf(c: Config, ctx: OwnerContext, ctl: ControlRef, reason?: 
 export interface WhyStep {
   level: 1 | 2 | 3 | 4 | 5 | 6;
   text: string;
-  /** Controls this step covers (empty: the whole profile). */
+  /** ControlSet this step covers (empty: the whole profile). */
   controls: ControlRef[];
 }
 

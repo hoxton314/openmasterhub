@@ -33,6 +33,7 @@ def mats():
         'metal': c.material('machined_metal', (0.75, 0.75, 0.78), rough=0.22, metal=1.0),
         'led': c.material('led', (0.9, 0.9, 0.95), rough=0.4, emit=((0.55, 0.45, 1.0), 2.0)),
         'print': c.material('print', (0.5, 0.5, 0.52), rough=0.6),
+        'contact': c.material('contact', (1.0, 0.72, 0.36), rough=0.28, metal=1.0),
         'gunmetal': c.material('fader_cap', (0.045, 0.045, 0.05), rough=0.38, metal=0.85),
     }
 
@@ -154,7 +155,7 @@ def knob(m, root, _font):
     body, _ = c.chassis('knob_body', 2, 2, inset=5.7, mat=m['body'], panel_mat=m['panel'], parent=root, cuts=cuts)
     floor = H - 0.8
     for i, (x, y) in enumerate(KNOBS):
-        ring = c.ring(f'knob_{i}_led', c.circle(10.6, 64, x, y), c.circle(KNOB_R + 0.5, 64, x, y), floor - 0.3, floor + 0.05, m['led'], root)
+        ring = c.ring(f'knob_{i}_led', c.circle(10.6, 64, x, y), c.circle(KNOB_R + 0.4, 64, x, y), floor - 0.3, floor + 0.3, m['led'], root)
         ring['led'] = 'knob'
         ring['index'] = i
         k = c.prism(f'knob_{i}', c.teeth(KNOB_R, KNOB_R - 0.35, 60), floor - 1.0, floor + KNOB_H * 0.62, m['rubber'], root)
@@ -184,7 +185,8 @@ def dial(m, root, _font):
     lip.parent = ring
     glass = c.prism('dial_glass', c.circle(DIAL_IN, 128), floor - 1.0, H + DIAL_TOP - 1.0, m['glass'], root)
     glass['control'] = 'dial'
-    scr = c.prism('dial_screen', c.circle(SCREEN_R, 128), H + DIAL_TOP - 1.0, H + DIAL_TOP - 0.98, m['screen'], root)
+    # Clear of the glass top by a fraction of a millimetre: coplanar faces flicker in the app.
+    scr = c.prism('dial_screen', c.circle(SCREEN_R, 128), H + DIAL_TOP - 0.8, H + DIAL_TOP - 0.7, m['screen'], root)
     c.planar_uv(scr, -SCREEN_R, -SCREEN_R, 2 * SCREEN_R, 2 * SCREEN_R)
     return body
 
@@ -249,6 +251,40 @@ BUILDERS = {'keypad': keypad, 'fader': fader, 'knob': knob, 'dial': dial, 'rolle
 FOOT = {'keypad': (4, 3), 'fader': (4, 2), 'knob': (2, 2), 'dial': (2, 2), 'roller': (4, 1)}
 
 
+# Contact boss on the underside: a 5.56 mm square, 2.05 mm tall, with four round contacts (Ø1.5,
+# 2.5 mm grid) that the Base's spring pins press on. Measured on the bottom scan: every module has
+# one, by the bottom edge near the right corner (the roller: centred, near its right end), which
+# matches the Base's socket offsets within a cell. Positions are the centre in the natural frame.
+BOSS = 5.56
+BOSS_H = 2.05
+CONTACT_D, CONTACT_PITCH = 1.5, 2.5
+# Locating dimples for the Base's domes: one under every cell centre (caliper: Ø3.55, 2.3 deep).
+DIMPLE_D, DIMPLE_DEPTH = 3.55, 2.3
+
+
+def dimples(kind, root):
+    body = next(o for o in root.children if o.name == f'{kind}_body')
+    cw, ch = FOOT[kind]
+    cuts = [c.cutter('cut_dimple', c.circle(DIMPLE_D / 2, 32, (i - (cw - 1) / 2) * c.CELL, (j - (ch - 1) / 2) * c.CELL), -1, DIMPLE_DEPTH)
+            for i in range(cw) for j in range(ch)]
+    c.boolean(body, cuts)
+
+
+def boss_centre(kind):
+    w, h = (n * c.CELL - c.GAP for n in FOOT[kind])
+    if kind == 'roller':
+        return (w / 2 - 3.8, 0.0)
+    return (w / 2 - 13.8, -h / 2 + 5.2)
+
+
+def contact_boss(kind, m, root):
+    x, y = boss_centre(kind)
+    c.prism('contact_boss', c.rounded_poly(BOSS, BOSS, 0.4, 3, x, y), -BOSS_H, 0.01, m['dark'], root)
+    for dx in (-CONTACT_PITCH / 2, CONTACT_PITCH / 2):
+        for dy in (-CONTACT_PITCH / 2, CONTACT_PITCH / 2):
+            c.prism('contact', c.circle(CONTACT_D / 2, 24, x + dx, y + dy), -BOSS_H - 0.03, -BOSS_H + 0.01, m['contact'], root)
+
+
 def build(kind, font):
     m = mats()
     glass_cap(m['cap'])
@@ -256,6 +292,8 @@ def build(kind, font):
     root['module'] = kind
     root['cells'] = list(FOOT[kind])
     BUILDERS[kind](m, root, font)
+    contact_boss(kind, m, root)
+    dimples(kind, root)
     for ob in [o for o in bpy.data.objects if o.type == 'MESH']:
         c.smooth(ob, 35)
     return root

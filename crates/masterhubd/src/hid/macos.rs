@@ -7,8 +7,8 @@ use objc2_io_kit::{
     IOObjectRelease, IORegistryEntryCreateCFProperty, IORegistryEntryIDMatching, IOServiceGetMatchingService, kIOMainPortDefault,
 };
 
-/// USB port numbers of the device behind a hidapi path.
-pub fn usb_ports(path: &str) -> Option<Vec<u8>> {
+/// USB controller and port numbers of the device behind a hidapi path.
+pub fn usb_location(path: &str) -> Option<(String, Vec<u8>)> {
     let id: u64 = path.strip_prefix("DevSrvsID:")?.parse().ok()?;
     super::parse_location_id(location_id(id)?)
 }

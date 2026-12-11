@@ -18,8 +18,8 @@ fn strings(buf: &[u16]) -> Vec<String> {
     buf.split(|&c| c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
 }
 
-/// USB port numbers of the device behind a HID interface path.
-pub fn usb_ports(interface_path: &str) -> Option<Vec<u8>> {
+/// USB controller and port numbers of the device behind a HID interface path.
+pub fn usb_location(interface_path: &str) -> Option<(String, Vec<u8>)> {
     // Interface path → device instance ID → devnode.
     let path = wide(interface_path);
     let mut ty: DEVPROPTYPE = 0;
@@ -46,9 +46,9 @@ pub fn usb_ports(interface_path: &str) -> Option<Vec<u8>> {
             CM_Get_DevNode_PropertyW(devinst, &DEVPKEY_Device_LocationPaths, &mut ty, buf.as_mut_ptr().cast(), &mut size, 0)
         };
         if cr == CR_SUCCESS
-            && let Some(ports) = strings(&buf[..size as usize / 2]).iter().find_map(|p| super::parse_location_path(p))
+            && let Some(location) = strings(&buf[..size as usize / 2]).iter().find_map(|p| super::parse_location_path(p))
         {
-            return Some(ports);
+            return Some(location);
         }
         let mut parent = 0u32;
         // SAFETY: as above.

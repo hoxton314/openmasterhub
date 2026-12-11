@@ -2,19 +2,24 @@
 // where modules sit, their controls, what each control shows, who owns it, and its marker.
 // Call `hubScene()` during component initialisation (it creates `$derived` state).
 
+import { ui } from './ui.svelte';
 import { DIAL_PX, KNOB_PX, ROLLER_PX, boundsPx, faderBox, keyBox, layoutModules, type Box } from './geometry';
 import { currentPage, currentProfile, displayKey, editor, flashKey, hub, isEditingLive } from './hub.svelte';
-import { controlIn, ownerOf, profileByName, type ControlRef, type Owner } from './model';
+import { controlIn, laneOf, ownerOf, profileByName, type ControlRef, type Lane, type Owner } from './model';
 import { previewOf } from './previews.svelte';
 import { TARGET_DIAL, type Action, type ClaimInfo, type Face, type ModuleKind } from './types';
 import type { MarkerKind } from '../components/ui/CanvasMarker.svelte';
-import { ctlId, shortAction } from '../components/editor/controls';
+import { moduleCtlId, shortAction } from '../components/editor/controls';
 
 export type Cfg = Face & { cw?: Action; ccw?: Action; press?: Action; away?: Action; toward?: Action; change?: Action };
 
 export interface Ctl {
+  /** Unique per module, by hardware position (as the 3D view names its controls). */
   id: string;
+  /** The control as the config numbers it (keys of a turned keypad count from the far corner). */
   ref: ControlRef;
+  /** Display target on the hardware (keys and the dial), for the hub's own pictures. */
+  target: number;
   serial: string;
   kind: ModuleKind;
   /** Natural px box in its module. */
@@ -49,14 +54,33 @@ export function hubScene(pad: number) {
   const profile = $derived(currentProfile());
   const pageName = $derived(currentPage()?.name);
   const ctx = $derived({ profile: profile?.name ?? '', page: pageName, setup: editor.setup || undefined, claims: live ? hub.claims : [] });
+  /** Modules with controls of their own in the edited profile, by serial. */
+  const lanes = $derived(
+    new Map(hub.modules.flatMap((m) => {
+      const l = laneOf(hub.config, ctx.profile, m.serial, m.kind);
+      return l ? [[m.serial, l] as const] : [];
+    })),
+  );
+  /** The page shown by modules with the profile's pages, while a module's own page is edited. */
+  const sharedPage = $derived.by(() => {
+    if (!lanes.has(editor.module)) return pageName;
+    const pages = [...(profile?.page ?? []), ...(profile?.folder ?? [])];
+    return (pages.find((p) => p.name === editor.page) ?? profile?.page?.[0])?.name;
+  });
 
-  const layout = $derived(layoutModules(hub.modules, hub.state.rotation ?? 90, pad));
+  const layout = $derived(layoutModules(hub.modules, hub.state.rotation ?? 90, pad, true, ui.baseOrder));
 
   const controls = $derived.by(() => {
     const out: Ctl[] = [];
     for (const { m, matrix } of layout.placed) {
-      const add = (ref: ControlRef, box: Box, flashControl: string, flashIndex: number) =>
-        out.push({ id: ctlId(ref), ref, serial: m.serial, kind: m.kind, box, bounds: boundsPx(matrix, box), flash: flashKey(m.serial, flashControl, flashIndex), rot: Math.round((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI) });
+      const add = (hw: ControlRef, box: Box, flashControl: string, flashIndex: number) => {
+        // Keys of a keypad facing the other way from the first one count from the far corner.
+        const ref: ControlRef = hw.kind === 'key' && m.key_turn === 180 ? { kind: 'key', index: 14 - hw.index } : hw;
+        const target = hw.kind === 'key' ? hw.index : hw.kind === 'dial' ? TARGET_DIAL : -1;
+        // Input events number keys as the config does.
+        const flash = flashKey(m.serial, flashControl, ref.kind === 'key' ? ref.index : flashIndex);
+        out.push({ id: moduleCtlId(m.serial, hw), ref, target, serial: m.serial, kind: m.kind, box, bounds: boundsPx(matrix, box), flash, rot: Math.round((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI) });
+      };
       if (m.kind === 'keypad') for (let i = 0; i < 15; i++) add({ kind: 'key', index: i }, keyBox(i), 'key', i);
       else if (m.kind === 'dial') add({ kind: 'dial' }, [DIAL_PX.cx - DIAL_PX.ring, DIAL_PX.cy - DIAL_PX.ring, DIAL_PX.ring * 2, DIAL_PX.ring * 2], 'dial', 0);
       else if (m.kind === 'knob') KNOB_PX.centers.forEach(([cx, cy], i) => add({ kind: 'knob', index: i }, [cx - KNOB_PX.r, cy - KNOB_PX.r, KNOB_PX.r * 2, KNOB_PX.r * 2], 'knob', i));
@@ -71,9 +95,12 @@ export function hubScene(pad: number) {
     return map;
   });
 
-  function resolve(ref: ControlRef): { owner: Owner; cfg: Cfg | undefined } {
+  function resolve(serial: string, ref: ControlRef): { owner: Owner; cfg: Cfg | undefined } {
     const c = hub.config;
-    const owner = ownerOf(c, ctx, ref, live ? hub.state.reason : undefined);
+    const lane = lanes.get(serial);
+    if (lane) return resolveLane(serial, lane, ref);
+    const pageName = sharedPage;
+    const owner = ownerOf(c, { ...ctx, page: pageName }, ref, live ? hub.state.reason : undefined);
     const self = profileByName(c, ctx.profile);
     let cfg: unknown;
     if (owner.kind === 'pinned') cfg = owner.pinned;
@@ -84,7 +111,14 @@ export function hubScene(pad: number) {
     }
     return { owner, cfg: cfg as Cfg | undefined };
   }
-  const info = $derived(new Map(controls.map((c) => [c.id, resolve(c.ref)])));
+  /** A module with its own controls: the page being edited if it is the picked one, else its first. */
+  function resolveLane(serial: string, lane: Lane, ref: ControlRef): { owner: Owner; cfg: Cfg | undefined } {
+    const page = serial === editor.module ? pageName : lane.module.page?.[0]?.name;
+    const owner = ownerOf(hub.config, { ...ctx, page, lane }, ref, live ? hub.state.reason : undefined);
+    const cfg = owner.kind === 'claim' ? undefined : controlIn(lane.module, ref, page);
+    return { owner, cfg: cfg as Cfg | undefined };
+  }
+  const info = $derived(new Map(controls.map((c) => [c.id, resolve(c.serial, c.ref)])));
 
   /** Modules a claim holds as a whole: dashed outline and tag. */
   const claimed = $derived(
@@ -103,9 +137,10 @@ export function hubScene(pad: number) {
     get byModule() { return byModule; },
     get info() { return info; },
     get claimed() { return claimed; },
+    get lanes() { return lanes; },
     /** The picture of a key or the dial: the hub's own while live, a preview otherwise. */
     picture(c: Ctl): string | undefined {
-      if (live) return hub.displays[displayKey(c.serial, c.ref.kind === 'dial' ? TARGET_DIAL : c.ref.kind === 'key' ? c.ref.index : -1)];
+      if (live) return hub.displays[displayKey(c.serial, c.target)];
       return previewOf(info.get(c.id)?.cfg);
     },
     /** The control's marker (pinned, integration, inherited), if any. */

@@ -1,6 +1,8 @@
 <!-- Backlight and orientation of the displays. -->
 <script lang="ts">
-  import { edit, hub } from '../../lib/hub.svelte';
+  import { orderBases } from '../../lib/baseOrder';
+  import { edit, hasCapability, hub } from '../../lib/hub.svelte';
+  import { ui } from '../../lib/ui.svelte';
   import { backlightOf } from '../../lib/leds';
   import type { Orientation } from '../../lib/types';
   import SectionLabel from '../ui/SectionLabel.svelte';
@@ -13,6 +15,7 @@
   const orientation = $derived(hub.config.orientation ?? 'auto');
   const base = $derived(orientation.replace('_flipped', '') as 'auto' | 'portrait' | 'landscape');
   const flipped = $derived(orientation.endsWith('_flipped'));
+  const several = $derived(orderBases(hub.modules, ui.baseOrder).length > 1 && hasCapability('base_orientation'));
 
   function setOrientation(base: 'auto' | 'portrait' | 'landscape', flip: boolean) {
     const value: Orientation = base === 'auto' ? 'auto' : flip ? (`${base}_flipped` as Orientation) : base;
@@ -32,7 +35,7 @@
       oninput={(e) => edit((c) => (c.backlight = Number((e.currentTarget as HTMLInputElement).value)), { label: 'backlight', coalesce: 'backlight' })} />
     <output class="t-mono">{keypad}</output>
   </Row>
-  <Row label="Orientation" help="Auto follows the hub's tilt sensor where it has one">
+  <Row label="Orientation" help={several ? "Every Base without its own (set one on the canvas or in its inspector). Auto follows each Base's tilt sensor" : "Auto follows the hub's tilt sensor where it has one"}>
     <Segmented
       label="Orientation"
       value={base}

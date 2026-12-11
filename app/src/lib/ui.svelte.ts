@@ -69,6 +69,15 @@ function storedView(): '2d' | '3d' {
     return '2d';
   }
 }
+const ORDER_KEY = 'omh.baseOrder';
+function storedOrder(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
 export const ui = $state({
@@ -90,6 +99,18 @@ export const ui = $state({
   toasts: [] as Toast[],
   /** The editor canvas draws the hub flat or in 3D (remembered per machine). */
   canvasView: storedView(),
+
+  /** Bases (serials) from left to right on the canvas when there are several (remembered per machine). */
+  baseOrder: storedOrder(),
+
+  setBaseOrder(order: string[]) {
+    ui.baseOrder = order;
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+    } catch {
+      /* private window: not remembered */
+    }
+  },
 
   setCanvasView(v: '2d' | '3d') {
     ui.canvasView = v;

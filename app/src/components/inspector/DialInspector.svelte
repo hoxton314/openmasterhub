@@ -1,7 +1,7 @@
 <!-- The dial: its round screen, then turn, press, release and long-press. -->
 <script lang="ts">
   import { ArrowDown, ArrowUp, Clock, RotateCcw, RotateCw } from 'lucide-svelte';
-  import { currentProfile, dialMut, displayKey, edit, hasCapability, hub, isEditingLive } from '../../lib/hub.svelte';
+  import { currentControls, dialMut, displayKey, edit, editor, hasCapability, hub, isEditingLive } from '../../lib/hub.svelte';
   import { TARGET_DIAL, type DialConfig } from '../../lib/types';
   import InspectorSection from '../ui/InspectorSection.svelte';
   import ControlFooter from './ControlFooter.svelte';
@@ -17,9 +17,10 @@
   const owner = $derived(ownerFor(ctl));
   let unlocked = $state(false);
   let open = $state<string | null>(null);
-  const shown = $derived<DialConfig>((owner.kind === 'base' ? (baseConfig(owner, ctl) as DialConfig | undefined) : currentProfile()?.dial) ?? {});
+  const shown = $derived<DialConfig>((owner.kind === 'base' ? (baseConfig(owner, ctl) as DialConfig | undefined) : currentControls()?.dial) ?? {});
   const readonly = $derived(owner.kind === 'base' || (owner.kind === 'claim' && !unlocked));
-  const serial = $derived(hub.modules.find((m) => m.kind === 'dial')?.serial ?? '');
+  // The dial picked on the canvas, else the first.
+  const serial = $derived((hub.modules.find((m) => m.serial === editor.module && m.kind === 'dial') ?? hub.modules.find((m) => m.kind === 'dial'))?.serial ?? '');
   const live = $derived(isEditingLive() ? hub.displays[displayKey(serial, TARGET_DIAL)] : undefined);
   const longPress = $derived(hasCapability('long_press'));
 </script>

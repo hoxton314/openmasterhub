@@ -94,6 +94,19 @@ pub fn upright_turn(module_rotation: u16, base_rotation: u16) -> u16 {
     (360 - (module_rotation + base_rotation) % 360) % 360
 }
 
+/// How far a keypad's keys are turned from the first keypad's, as the user sees them: 180 when
+/// it faces the other way (its key 0 in the opposite corner), else 0. A keypad a quarter turn
+/// off shows 3×5 keys instead of 5×3, which no renumbering matches, so it keeps its own.
+pub fn key_turn(keypad_turn: u16, first_turn: u16) -> u16 {
+    if (keypad_turn + 360 - first_turn) % 360 == 180 { 180 } else { 0 }
+}
+
+/// The config key shown on hardware key `hw` of a keypad whose keys are turned by `key_turn`
+/// (and the hardware key showing config key `hw`: the mapping is its own inverse).
+pub fn key_index(hw: u8, key_turn: u16) -> u8 {
+    if key_turn == 180 { 14 - hw } else { hw }
+}
+
 /// The socket a module is plugged into: its USB port path below the Base's top hub as a digit
 /// string ("22", "134", …). `module_ports` and `base_ports` are the dotted port lists from
 /// sysfs (e.g. `3-1.2.2` → `[1, 2, 2]`). The Base MCU itself sits at socket "144".
@@ -257,6 +270,20 @@ mod tests {
         let grid = tile(&[(ModuleKind::Keypad, "24"), (ModuleKind::Fader, "121")]);
         assert_eq!(at(ModuleKind::Fader, "121"), (2, 5, 270));
         assert_eq!(free(&grid).len(), 4 * 6 - 12 - 2);
+    }
+
+    #[test]
+    fn keypads_facing_each_other_share_numbering() {
+        // Two keypads on one Base, facing each other (sockets 122 and 141).
+        let (a, b) = (place(ModuleKind::Keypad, "122").unwrap().rotation, place(ModuleKind::Keypad, "141").unwrap().rotation);
+        let turn = key_turn(upright_turn(b, 90), upright_turn(a, 90));
+        assert_eq!((a + 180) % 360, b);
+        assert_eq!(turn, 180);
+        assert_eq!((key_index(0, turn), key_index(14, turn), key_index(7, turn)), (14, 0, 7));
+        // Same way round, or a quarter turn off: unchanged.
+        assert_eq!(key_turn(90, 90), 0);
+        assert_eq!(key_turn(0, 90), 0);
+        assert_eq!(key_index(3, 0), 3);
     }
 
     #[test]

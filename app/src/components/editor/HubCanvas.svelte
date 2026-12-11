@@ -7,14 +7,15 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte';
-  import { hub, ledColor } from '../../lib/hub.svelte';
-  import { FOOTPRINT, U, cssMatrix } from '../../lib/geometry';
+  import { orderBases } from '../../lib/baseOrder';
+  import { hub, ledColor, selectOn, selectedOn } from '../../lib/hub.svelte';
+  import { BASE_MARGIN, FOOTPRINT, U, cssMatrix } from '../../lib/geometry';
   import { ctlLabel, hubScene, type Ctl } from '../../lib/hubScene.svelte';
   import { ui } from '../../lib/ui.svelte';
   import type { Selection } from '../../lib/types';
   import CanvasMarker, { type MarkerKind } from '../ui/CanvasMarker.svelte';
   import ClaimOutline from '../ui/ClaimOutline.svelte';
-  import { neighbour, sameSel, type Dir, type Spot } from './controls';
+  import { neighbour, type Dir, type Spot } from './controls';
 
   const PAD = 44;
   const MAX_SCALE = 1.2;
@@ -36,15 +37,14 @@
     return out;
   });
 
-  const spots = $derived<Spot[]>(controls.map((c) => ({ id: c.id, sel: c.ref, cx: c.bounds[0] + c.bounds[2] / 2, cy: c.bounds[1] + c.bounds[3] / 2 })));
-  const selected = (s: Selection) => sameSel(hub.selection, s);
-  const tabStop = $derived(spots.find((s) => selected(s.sel))?.id ?? spots.find((s) => s.id.startsWith('key:'))?.id ?? spots[0]?.id);
+  const spots = $derived<Spot[]>(controls.map((c) => ({ id: c.id, serial: c.serial, sel: c.ref, cx: c.bounds[0] + c.bounds[2] / 2, cy: c.bounds[1] + c.bounds[3] / 2 })));
+  const tabStop = $derived(spots.find((s) => selectedOn(s.serial, s.sel))?.id ?? spots.find((s) => s.sel.kind === 'key')?.id ?? spots[0]?.id);
 
   // ─── interaction ───
   let root: HTMLElement | undefined = $state();
-  const pick = (s: Selection) => (e: Event) => {
+  const pick = (serial: string, s: Selection) => (e: Event) => {
     e.stopPropagation();
-    hub.selection = s;
+    selectOn(serial, s);
   };
   /** Double-clicking a control or module opens the inspector drawer (narrow windows). */
   function dblclick(e: MouseEvent) {
@@ -58,7 +58,7 @@
     e.preventDefault();
     const next = neighbour(spots, id, dir);
     if (!next) return;
-    hub.selection = next.sel;
+    selectOn(next.serial, next.sel);
     await tick();
     root?.querySelector<HTMLElement>(`[data-ctl="${next.id}"]`)?.focus();
   }
@@ -96,6 +96,12 @@
   const rollerCaption = (id: string) => scene.rollerCaption(id);
   const cfgLabel = (id: string) => scene.cfgLabel(id);
   const label = (c: Ctl) => ctlLabel(c.ref);
+
+  // With several Bases each gets its number, as on the canvas's orientation switch.
+  const baseIndex = $derived.by(() => {
+    const order = orderBases(hub.modules, ui.baseOrder);
+    return order.length > 1 ? new Map(order.map((s, i) => [s, i + 1])) : new Map<string, number>();
+  });
 </script>
 
 <div class="fit" bind:clientWidth={cw} bind:clientHeight={ch} role="presentation" onclick={() => (hub.selection = { kind: 'none' })}>
@@ -109,12 +115,12 @@
           <div class="module {m.kind}" class:unknown style="width:{w * U}px;height:{h * U}px;transform:{cssMatrix(matrix)}">
             {#if m.kind === 'base'}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="plate" class:live onclick={pick({ kind: 'module', serial: m.serial })}>
+              <div class="plate" class:live onclick={pick(m.serial, { kind: 'module', serial: m.serial })}>
                 {#key applied}{#if applied}<span class="applied marker-applied"></span>{/if}{/key}
               </div>
             {:else}
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="chassis" onclick={pick({ kind: 'module', serial: m.serial })}></div>
+              <div class="chassis" onclick={pick(m.serial, { kind: 'module', serial: m.serial })}></div>
             {/if}
 
             {#if m.kind === 'keypad'}
@@ -123,16 +129,16 @@
 
             {#each mine as c (c.id)}
               {@const [x, y, bw, bh] = c.box}
-              {@const sel = selected(c.ref)}
+              {@const sel = selectedOn(c.serial, c.ref)}
               {@const src = picture(c)}
               {@const pos = `left:${x}px;top:${y}px;width:${bw}px;height:${bh}px`}
               {#if c.ref.kind === 'key'}
-                <button type="button" class="ctl key" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.ref)}>
+                <button type="button" class="ctl key" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.serial, c.ref)}>
                   {#if src}<img {src} alt="" draggable="false" style={live ? undefined : `transform:rotate(${-c.rot}deg)`} />{/if}
                   {#key hub.flashes[c.flash]}{#if hub.flashes[c.flash]}<span class="flash marker-pressed"></span>{/if}{/key}
                 </button>
               {:else if c.ref.kind === 'dial'}
-                <button type="button" class="ctl dial" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.ref)}>
+                <button type="button" class="ctl dial" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.serial, c.ref)}>
                   <span class="ticks"></span>
                   <span class="face">
                     {#if src}<img {src} alt="" draggable="false" style={live ? undefined : `transform:rotate(${-c.rot}deg)`} />{:else if cfgLabel(c.id)}<span class="dial-label">{cfgLabel(c.id)}</span>{/if}
@@ -140,21 +146,21 @@
                   {#key hub.flashes[c.flash]}{#if hub.flashes[c.flash]}<span class="flash marker-pressed"></span>{/if}{/key}
                 </button>
               {:else if c.ref.kind === 'knob'}
-                {@const led = ledColor('knob', c.ref.index)}
-                <button type="button" class="ctl knob" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style="{pos};{led ? `--led:${led}` : ''}" onclick={pick(c.ref)}>
+                {@const led = ledColor('knob', c.ref.index, c.serial)}
+                <button type="button" class="ctl knob" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style="{pos};{led ? `--led:${led}` : ''}" onclick={pick(c.serial, c.ref)}>
                   <span class="cap"></span>
                   {#key hub.flashes[c.flash]}{#if hub.flashes[c.flash]}<span class="flash marker-pressed"></span>{/if}{/key}
                 </button>
                 <span class="caption" style="left:{x - 16}px;top:{y + bh + 8}px;width:{bw + 32}px">{knobCaption(c.id)}</span>
               {:else if c.ref.kind === 'roller'}
-                <button type="button" class="ctl roller" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.ref)}>
+                <button type="button" class="ctl roller" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.serial, c.ref)}>
                   {#key hub.flashes[c.flash]}{#if hub.flashes[c.flash]}<span class="flash marker-pressed"></span>{/if}{/key}
                 </button>
                 <span class="caption" style="left:{x}px;top:{y + bh + 8}px;width:{bw}px">{rollerCaption(c.id)}</span>
               {:else if c.ref.kind === 'fader'}
-                {@const led = ledColor('fader', c.ref.index)}
+                {@const led = ledColor('fader', c.ref.index, c.serial)}
                 {@const pos01 = (hub.faders[`${c.serial}/${c.ref.index}`] ?? 50) / 100}
-                <button type="button" class="ctl fader" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style="{pos};--pos:{pos01};{led ? `--led:${led}` : ''}" onclick={pick(c.ref)}>
+                <button type="button" class="ctl fader" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style="{pos};--pos:{pos01};{led ? `--led:${led}` : ''}" onclick={pick(c.serial, c.ref)}>
                   <span class="track"></span>
                   <span class="thumb"></span>
                   {#key hub.flashes[c.flash]}{#if hub.flashes[c.flash]}<span class="flash marker-pressed"></span>{/if}{/key}
@@ -174,6 +180,10 @@
             {@const [bx, by, bw, bh] = bounds}
             <div class="claim" style="left:{bx}px;top:{by}px;width:{bw}px;height:{bh}px"><ClaimOutline label={claimed.get(m.serial)!.name} /></div>
           {/if}
+        {/each}
+        {#each layout.placed as { m, bounds } (m.serial)}
+          {@const n = m.kind === 'base' ? baseIndex.get(m.serial) : undefined}
+          {#if n}<span class="base-index" style="left:{bounds[0] - BASE_MARGIN + 10}px;top:{bounds[1] - BASE_MARGIN + 10}px" title="Base {n}">{n}</span>{/if}
         {/each}
 
         {#each markers as mk (mk.id)}
@@ -226,6 +236,20 @@
   }
   .plate.live {
     box-shadow: 0 0 0 3px var(--color-accent), 0 0 28px 2px var(--color-accent-soft), var(--hub-base-shadow);
+  }
+  .base-index {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    min-width: 26px;
+    height: 26px;
+    padding: 0 6px;
+    font: 600 14px / 1 var(--type-mono-family);
+    color: var(--color-on-accent);
+    background: var(--color-accent-fill);
+    border-radius: var(--radius-pill);
+    pointer-events: none;
+    z-index: 2;
   }
   .applied {
     position: absolute;

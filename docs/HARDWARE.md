@@ -116,8 +116,11 @@ numbers, and move confirmed facts into *What we know*.
 
 ## Several Bases
 
-The vendor app supports several Bases at once (it shows one at a time). `masterhubd` assumes one
-(see `docs/ROADMAP.md`).
+The vendor app supports several Bases at once (it shows one at a time). `masterhubd` drives
+several: each module belongs to the Base whose USB port path is a prefix of its own (on the same
+controller), and the app draws every Base side by side. Bases are ordered by USB bus and port;
+the first is the main one (its tilt sensor turns modules whose own Base has none). Identical
+modules show the same controls unless a profile gives one its own (`[[profile.module]]`).
 
 **Chaining Bases probably doesn't work:**
 - The second main port isn't a downstream port (the USB stick test above), and the hub tree has
@@ -147,3 +150,19 @@ port path. So a custom module would be:
   next to them (measure a module; the app's 129 px cells in `app-architecture.md` §2.3 are
   screen pixels, not millimetres).
 - **Power:** stay within what a hub port gives; the shipping display modules ask for 288 mA.
+
+### Module socket (measured 2026-12-11, caliper + multimeter)
+
+- **Socket:** a 6.4 × 6.4 mm well, 2.0 mm deep, with four spring pins (Ø0.5) on a 2.5 mm grid.
+  Its centre is 10 mm from a locating dome (Ø3.5, 1.85 tall) at a cell centre. Domes sit on a
+  checkerboard of cell centres; cell 31.65 mm, a 1 × 1 module is 31 × 31 mm.
+- **Module:** a 5.56 × 5.56 mm boss, 2.05 mm tall, with four round contacts (Ø1.5, 2.5 mm grid).
+  Every cell has a dimple (Ø3.55, 2.3 deep) for the dome.
+- **Pinout, top view of the Base, socket seen from its dome:** of the two pins nearer the dome,
+  the one on the left is **VBUS (+5 V, always on, even with no module)** and the one on the right
+  is **GND** (continuity to the USB-C shell). The two pins away from the dome are D+ and D−
+  (which is which not yet known). Checked on two sockets with their domes on opposite sides: the
+  second is the first turned 180°.
+- **Why modules work in any of four orientations:** nothing is switched. Turning a module moves
+  its boss to a different socket around the same dome, and every socket is turned to face its
+  dome, so the module always sees the same pinout.

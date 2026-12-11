@@ -102,7 +102,8 @@ fn main() -> Result<()> {
     if list {
         for m in hid::enumerate() {
             let ports = m.usb_ports.as_ref().map_or("?".into(), |p| p.iter().map(u8::to_string).collect::<Vec<_>>().join("."));
-            println!("{:<8} {:<22} {:<12} {}", m.kind.name(), m.serial, ports, m.path);
+            let ports = format!("{}-{ports}", m.usb_bus.as_deref().unwrap_or("?"));
+            println!("{:<8} {:<22} {:<16} {}", m.kind.name(), m.serial, ports, m.path);
         }
         return Ok(());
     }

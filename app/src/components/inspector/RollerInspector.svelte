@@ -1,7 +1,7 @@
 <!-- A roller: what rolling away from you and toward you does. -->
 <script lang="ts">
   import { ArrowDown, ArrowUp } from 'lucide-svelte';
-  import { currentProfile, rollerMut } from '../../lib/hub.svelte';
+  import { currentControls, rollerMut } from '../../lib/hub.svelte';
   import type { RollerConfig, Side } from '../../lib/types';
   import InspectorSection from '../ui/InspectorSection.svelte';
   import ControlFooter from './ControlFooter.svelte';
@@ -16,7 +16,7 @@
   let unlocked = $state(false);
   let open = $state<string | null>(null);
   const shown = $derived<RollerConfig>(
-    (owner.kind === 'base' ? (baseConfig(owner, ctl) as RollerConfig | undefined) : currentProfile()?.roller?.find((r) => r.side === side)) ?? { side },
+    (owner.kind === 'base' ? (baseConfig(owner, ctl) as RollerConfig | undefined) : currentControls()?.roller?.find((r) => r.side === side)) ?? { side },
   );
   const readonly = $derived(owner.kind === 'base' || (owner.kind === 'claim' && !unlocked));
   const label = $derived(`${side === 'left' ? 'Left' : 'Right'} roller`);

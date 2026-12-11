@@ -95,11 +95,8 @@ Still open:
 - Action library: media controls without `playerctl`.
 - Focus tracking beyond Hyprland and KDE on Linux: GNOME (extension), Sway (IPC).
 - Confirm which physical roller is "left" when the roller module is rotated.
-- More than one Base: `masterhubd` assumes a single Base (`base_serial()` in
-  `crates/masterhubd/src/controller.rs` takes the first one it finds). Supporting several means
-  grouping modules by the Base they sit under (the USB port path already tells), placing sockets
-  per Base, and showing each Base in the app (the vendor app shows one at a time). Each Base needs
-  its own cable to the PC or a powered hub: the Bases can probably not be chained, because one
-  Base already uses 3 of the 5 hub levels USB allows (`docs/HARDWARE.md`).
+- Several Bases: supported (modules grouped by Base, every Base in the app, `[[profile.module]]`
+  for a module's own controls and lights, Base colour per Base included, tilt sensor and
+  orientation per Base with `[[base]]`). Still open: showing a module's own page in `HubState`.
 - What the Base's "DisplayPort" USB-C ports are for: a plan (continuity map, PD sniffing,
   teardown) and what was tested so far are in `docs/HARDWARE.md`.

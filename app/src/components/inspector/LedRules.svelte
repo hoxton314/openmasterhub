@@ -1,10 +1,10 @@
 <!-- LED changes for one LED (the Base light, a knob ring, a fader track): another colour or
-     effect while a condition holds. Writes to the profile's own LED override when it has one,
-     else to the global LEDs, like LedColor. -->
+     effect while a condition holds. Writes to the module's own lights, else to the profile's own
+     LED override when it has one, else to the global LEDs, like LedColor. -->
 <script lang="ts">
   import { Plus, X } from 'lucide-svelte';
   import { rulesFor, sameZone, zoneLabel, zonesOf } from '../../lib/conditions';
-  import { currentProfile, edit, hasCapability, hub } from '../../lib/hub.svelte';
+  import { currentProfile, edit, editor, hasCapability, hub, moduleLeds, moduleLedsMut } from '../../lib/hub.svelte';
   import { LED_COLORS } from '../../lib/palette';
   import type { Condition, LedEffect, LedRule, LedZone, Leds } from '../../lib/types';
   import Button from '../ui/Button.svelte';
@@ -14,12 +14,16 @@
   import ConditionEditor from './ConditionEditor.svelte';
   import Hint from './Hint.svelte';
 
-  let { zone }: { zone: LedZone } = $props();
+  let { zone, serial: module }: { zone: LedZone; serial?: string } = $props();
 
   const supported = $derived(hasCapability('conditions'));
   const profile = $derived(currentProfile());
+  const serial = $derived(module ?? editor.module);
+  // A module's own list replaces the profile's, so it is edited only once it has one.
+  const mod = $derived(moduleLeds(serial));
+  const modRules = $derived(!!mod?.leds.rule);
   const own = $derived(!!profile?.leds);
-  const leds = $derived(own ? profile?.leds : hub.config.leds);
+  const leds = $derived(modRules ? mod?.leds : own ? profile?.leds : hub.config.leds);
   const rules = $derived(rulesFor(leds, zone));
 
   const EFFECTS: { value: LedEffect; label: string }[] = [
@@ -33,14 +37,17 @@
 
   function change(f: (rules: LedRule[]) => void, label: string, coalesce?: string) {
     const name = profile?.name;
+    const s = mod ? serial : undefined;
     edit((c) => {
-      const target: Leds | undefined = own ? c.profile?.find((p) => p.name === name)?.leds : (c.leds ??= {});
+      const target: Leds | undefined = s ? moduleLedsMut(c, s) : own ? c.profile?.find((p) => p.name === name)?.leds : (c.leds ??= {});
       if (!target) return;
       // Not `(target.rule ??= [])`: that is the raw array, not the state proxy.
-      target.rule ??= [];
+      // Lights of a module's own without a list start from the profile's changes.
+      target.rule ??= s ? (JSON.parse(JSON.stringify(leds?.rule ?? [])) as LedRule[]) : [];
       const list = target.rule;
       f(list);
-      if (!list.length) target.rule = undefined;
+      // An empty list of a module's own still keeps the profile's changes off it.
+      if (!list.length && !s) target.rule = undefined;
     }, { label, coalesce });
   }
   // A fresh rule watches the default microphone.
@@ -78,7 +85,7 @@
       <Button size="sm" variant="ghost" icon={Plus} disabled={!supported} onclick={() => change((l) => l.push(fresh()), 'add LED change')}>Change it while…</Button>
     </div>
     {#if !supported}<Hint warn>LED changes need a newer service.</Hint>
-    {:else if !rules.length}<Hint>Another colour or effect while a mic is muted, OBS records or a command succeeds.{own ? ` For ${profile?.name} only.` : ''}</Hint>{/if}
+    {:else if !rules.length}<Hint>Another colour or effect while a mic is muted, OBS records or a command succeeds.{mod ? ' For this module only.' : own ? ` For ${profile?.name} only.` : ''}</Hint>{/if}
   </div>
 {/if}
 
