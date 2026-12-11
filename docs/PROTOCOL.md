@@ -109,12 +109,11 @@ Detailed specs (vendor reverse-engineering, see the note at the top of each):
 - On firmware 02.00.04.00, measured with the official stand: while the Base sits at the stand's
   angle (or is held at that angle without it) it repeats its orientation about every 0.5 s, `1` on
   the landscape stand position and `0` on the portrait one. Lying flat, or standing upright on any
-  edge, it is silent.
+  of its four edges, it is silent, so portrait is only sensed on the stand.
 - While the Base is being moved it can send one or two readings that match neither position (a
   `0` when laid flat from landscape, a `1` when stood on an edge, as issue 13 saw). Sometimes that
   stray reading is the last one before it goes quiet, so the service counts a reading only after
-  three in a row.
-- Upright on each of the four edges gives no distinct reading: portrait is only sensed on the stand.
+  three in a row, each within 1 s of the one before.
 - There is no reading at startup until the stream begins, and feature `0x35` returns an empty
   payload, so it cannot be polled either.
 
