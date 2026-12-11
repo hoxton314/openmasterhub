@@ -198,45 +198,25 @@ impl Stats {
             .map(|n| n.to_string())
             .filter(|n| n.starts_with("org.mpris.MediaPlayer2."))
             .collect();
-        // A playing player, else a paused one, else a stopped one; among equals the bus's order
-        // decides. Players without a title or artist are skipped, so they cannot blank the widget.
-        let mut best: Option<(u8, HashMap<String, zbus::zvariant::OwnedValue>)> = None;
+        let mut found = Vec::new();
         for name in players {
-            let Ok(proxy) = zbus::blocking::Proxy::new(conn, name.as_str(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player")
+            let Ok(proxy) = zbus::blocking::Proxy::new(conn, name.clone(), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player")
             else {
                 continue;
             };
-            let rank = match proxy.get_property::<String>("PlaybackStatus").as_deref() {
-                Ok("Playing") => 0,
-                Ok("Paused") => 1,
-                _ => 2,
-            };
+            let rank = playback_rank(proxy.get_property::<String>("PlaybackStatus").ok().as_deref());
             let Ok(meta) = proxy.get_property::<HashMap<String, zbus::zvariant::OwnedValue>>("Metadata") else {
                 continue;
             };
-            let has = |k: &str| meta.get(k).is_some_and(|v| match String::try_from(v.clone()) {
-                Ok(s) => !s.is_empty(),
-                Err(_) => Vec::<String>::try_from(v.clone()).is_ok_and(|a| a.iter().any(|x| !x.is_empty())),
-            });
-            if !has("xesam:title") && !has("xesam:artist") {
+            // Players without a title or artist are skipped, so they cannot blank the widget.
+            let Some((title, artist)) = media_text(&meta) else {
                 continue;
-            }
-            if best.as_ref().is_none_or(|(r, _)| rank < *r) {
-                best = Some((rank, meta));
-            }
+            };
+            let art_url = meta.get("mpris:artUrl").and_then(|v| String::try_from(v.clone()).ok());
+            found.push((name, rank, (title, artist, art_url)));
         }
-        let (_, meta) = best?;
-        let title: String = meta.get("xesam:title").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
-        let artist = meta
-            .get("xesam:artist")
-            .and_then(|v| Vec::<String>::try_from(v.clone()).ok())
-            .map(|a| a.join(", "))
-            .unwrap_or_default();
-        let art_url = meta.get("mpris:artUrl").and_then(|v| String::try_from(v.clone()).ok());
-        let art = art_url.and_then(|u| self.art(&u));
-        if title.is_empty() && artist.is_empty() {
-            return None;
-        }
+        let (title, artist, art_url) = pick_player(found)?;
+        let art = art_url.filter(|u| !u.is_empty()).and_then(|u| self.art(&u));
         Some(LiveData::Media { title, artist, art })
     }
 
@@ -353,17 +333,53 @@ fn find_amd_gpu() -> Option<PathBuf> {
         .find(|d| d.join("gpu_busy_percent").exists())
 }
 
+/// A player's `PlaybackStatus` as a rank: playing (0) before paused (1) before stopped or
+/// unknown (2).
+#[cfg(target_os = "linux")]
+fn playback_rank(status: Option<&str>) -> u8 {
+    match status {
+        Some("Playing") => 0,
+        Some("Paused") => 1,
+        _ => 2,
+    }
+}
+
+/// Title and artist from MPRIS metadata, or `None` when both are empty. `xesam:artist` should be
+/// a string list (joined with ", "), but some players send a plain string; both are read.
+#[cfg(target_os = "linux")]
+fn media_text(meta: &HashMap<String, zbus::zvariant::OwnedValue>) -> Option<(String, String)> {
+    let text = |k: &str| {
+        let v = meta.get(k)?;
+        String::try_from(v.clone()).ok().or_else(|| {
+            let list = Vec::<String>::try_from(v.clone()).ok()?;
+            Some(list.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "))
+        })
+    };
+    let title = text("xesam:title").unwrap_or_default();
+    let artist = text("xesam:artist").unwrap_or_default();
+    (!title.is_empty() || !artist.is_empty()).then_some((title, artist))
+}
+
+/// The best of `(bus name, rank, value)`: the lowest rank, and among equals the first bus name
+/// in sorted order, so the choice does not follow the bus's unstable listing order.
+#[cfg(target_os = "linux")]
+fn pick_player<T>(players: impl IntoIterator<Item = (String, u8, T)>) -> Option<T> {
+    players.into_iter().min_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0))).map(|(_, _, v)| v)
+}
+
 #[cfg(target_os = "linux")]
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16);
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
+        // Bytes, not `&s[..]`: a `%` before a multi-byte character must not split it.
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
         {
-            out.push(v);
+            out.push((h * 16 + l) as u8);
             i += 3;
             continue;
         }
@@ -381,6 +397,54 @@ mod tests {
     #[test]
     fn decodes_file_urls() {
         assert_eq!(percent_decode("/tmp/My%20Song.jpg"), "/tmp/My Song.jpg");
+        assert_eq!(percent_decode("/tmp/%C3%A9t%C3%A9.png"), "/tmp/été.png");
+        assert_eq!(percent_decode("/tmp/%aé.png"), "/tmp/%aé.png");
+        assert_eq!(percent_decode("/tmp/100%"), "/tmp/100%");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn meta(entries: Vec<(&str, zbus::zvariant::Value<'_>)>) -> HashMap<String, zbus::zvariant::OwnedValue> {
+        entries.into_iter().map(|(k, v)| (k.to_owned(), zbus::zvariant::OwnedValue::try_from(v).unwrap())).collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn prefers_playing_then_paused_then_stopped() {
+        assert_eq!(playback_rank(Some("Playing")), 0);
+        assert_eq!(playback_rank(Some("Paused")), 1);
+        assert_eq!(playback_rank(Some("Stopped")), 2);
+        assert_eq!(playback_rank(None), 2);
+        let pick = |players: &[(&str, &str)]| {
+            pick_player(players.iter().map(|(n, s)| (n.to_string(), playback_rank(Some(s)), n.to_string())))
+        };
+        assert_eq!(pick(&[("a", "Stopped"), ("b", "Paused"), ("c", "Playing")]).as_deref(), Some("c"));
+        assert_eq!(pick(&[("a", "Stopped"), ("b", "Paused")]).as_deref(), Some("b"));
+        assert_eq!(pick(&[]), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ties_go_to_the_first_bus_name_in_any_order() {
+        let x = "org.mpris.MediaPlayer2.firefox";
+        let y = "org.mpris.MediaPlayer2.spotify";
+        for order in [[x, y], [y, x]] {
+            assert_eq!(pick_player(order.map(|n| (n.to_string(), 1, n))), Some(x));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reads_title_and_artist() {
+        use zbus::zvariant::Value;
+        let list = meta(vec![("xesam:title", Value::from("Song")), ("xesam:artist", Value::from(vec!["A", "B"]))]);
+        assert_eq!(media_text(&list), Some(("Song".into(), "A, B".into())));
+        // MPRIS says `as`, but some players send the artist as a plain string.
+        let plain = meta(vec![("xesam:artist", Value::from("Solo"))]);
+        assert_eq!(media_text(&plain), Some((String::new(), "Solo".into())));
+        // Nothing to show: the player is skipped.
+        assert_eq!(media_text(&meta(vec![])), None);
+        let empty = meta(vec![("xesam:title", Value::from("")), ("xesam:artist", Value::from(vec![""]))]);
+        assert_eq!(media_text(&empty), None);
     }
 
     #[test]
