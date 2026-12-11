@@ -5,7 +5,8 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { isEditingLive } from '../../lib/hub.svelte';
+  import { edit, hub, isEditingLive } from '../../lib/hub.svelte';
+  import type { Orientation } from '../../lib/types';
   import { ui } from '../../lib/ui.svelte';
   import Inspector from '../inspector/Inspector.svelte';
   import PagesFolders from '../profiles/PagesFolders.svelte';
@@ -34,6 +35,14 @@
   });
   onDestroy(() => clearInterval(timer));
   const trouble = $derived(hardwareIssue(vendor));
+
+  // Orientation at a glance; a flipped layout stays flipped when switching between the two.
+  const orientation = $derived(hub.config.orientation ?? 'auto');
+  const orientationBase = $derived(orientation.replace('_flipped', '') as 'auto' | 'portrait' | 'landscape');
+  function setOrientation(base: 'auto' | 'portrait' | 'landscape') {
+    const value: Orientation = base !== 'auto' && orientation.endsWith('_flipped') ? `${base}_flipped` : base;
+    edit((c) => (c.orientation = value === 'auto' ? undefined : value), { label: 'orientation' });
+  }
 
   // The 3D view loads three.js and the models only when it is first opened.
   // A failed load falls back here, not in the template's {:catch}: state can't change there.
@@ -76,6 +85,15 @@
           {/if}
           <div class="view-switch">
             <Segmented label="Canvas view" options={[{ value: '2d', label: '2D' }, { value: '3d', label: '3D' }]} value={ui.canvasView} onchange={(v) => ui.setCanvasView(v)} />
+            <Segmented
+              label="Orientation"
+              value={orientationBase}
+              onchange={setOrientation}
+              options={[
+                { value: 'auto', label: 'Auto', title: "Follow the Base's tilt sensor" },
+                { value: 'landscape', label: 'Horizontal' },
+                { value: 'portrait', label: 'Vertical' },
+              ]} />
           </div>
         </div>
         <StatusLine />
@@ -107,6 +125,10 @@
     top: 12px;
     right: 12px;
     z-index: 6;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
   }
   .banner {
     padding: 12px 16px 0;
