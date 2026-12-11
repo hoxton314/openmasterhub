@@ -1,7 +1,7 @@
 <!-- Under the hub: what is selected, whether this is a preview, what an integration draws. -->
 <script lang="ts">
   import { ChevronLeft, ChevronRight } from 'lucide-svelte';
-  import { currentPage, currentProfile, hub, isEditingLive, showPage } from '../../lib/hub.svelte';
+  import { currentControls, currentPage, hub, isEditingLive, showPage } from '../../lib/hub.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import MarkerLegend from '../ui/MarkerLegend.svelte';
   import IntegrationBanner from './IntegrationBanner.svelte';
@@ -28,8 +28,7 @@
     }
   });
 
-  const profile = $derived(currentProfile());
-  const pages = $derived(profile?.page ?? []);
+  const pages = $derived(currentControls()?.page ?? []);
   const page = $derived(currentPage());
   const index = $derived(pages.findIndex((p) => p.name === page?.name));
   const go = (d: number) => {

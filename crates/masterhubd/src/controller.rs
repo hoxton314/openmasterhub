@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use masterhub_core::config::{
-    Action, AudioTarget, Color, Condition, Config, Face, ImageFit, LedEffect, LedRule, Leds, OneOrMany, Page, PageView,
-    PinAction, SessionSort, Setup, SetupMode, Side, Widget,
+    Action, AudioTarget, Color, Condition, Config, DialConfig, Face, ImageFit, LedEffect, LedRule, Leds, ModuleConfig, OneOrMany,
+    Page, PageView, PinAction, SessionSort, Setup, SetupMode, Side, Widget,
 };
 use masterhub_core::ipc::{
     ClaimState, Controls, DisplayImage, Event, GUI_APP_ID, HubState, InputMsg, LedZone, ModuleState, Reason, Status, TARGET_DIAL,
@@ -104,8 +104,12 @@ struct Module {
     faders: Option<[u8; 5]>,
     /// What each display target currently shows.
     shown: HashMap<u8, Arc<Vec<u8>>>,
-    /// Where the module sits on the Base, once the Base is known.
+    /// Where the module sits on its Base, once the Base is known.
     placement: Option<layout::Placement>,
+    /// Serial of the Base the module sits on (a Base's own serial for a Base).
+    base: Option<String>,
+    /// A keypad turned 180° from the first keypad (`layout::key_turn`).
+    key_turn: u16,
     needs_replug: bool,
 }
 
@@ -119,6 +123,7 @@ struct Picker {
 
 /// The dial held down while it has a `long_press` action.
 struct DialHold {
+    serial: String,
     since: Instant,
     fired: bool,
 }
@@ -184,8 +189,10 @@ pub struct Controller {
     previous_profile: Option<usize>,
     page: usize,
     folders: Vec<String>,
-    /// Last orientation reported by the Base's sensor, if any.
-    sensor_horizontal: Option<bool>,
+    /// Page and open folders of each keypad with pages of its own, by serial.
+    lane_pages: HashMap<String, (usize, Vec<String>)>,
+    /// Last orientation reported by each Base's sensor, by Base serial.
+    sensor_horizontal: HashMap<String, bool>,
     active_app: Option<String>,
     active_title: Option<String>,
     anims: HashMap<(String, u8), Anim>,
@@ -299,7 +306,8 @@ impl Controller {
             previous_profile: None,
             page: 0,
             folders: Vec::new(),
-            sensor_horizontal: None,
+            lane_pages: HashMap::new(),
+            sensor_horizontal: HashMap::new(),
             active_app: None,
             active_title: None,
             anims: HashMap::new(),
@@ -390,6 +398,8 @@ impl Controller {
                         faders: None,
                         shown: HashMap::new(),
                         placement: None,
+                        base: None,
+                        key_turn: 0,
                         needs_replug,
                     },
                 );
@@ -509,12 +519,11 @@ impl Controller {
                 self.conditions = states;
                 let serials: Vec<String> = self.modules.keys().cloned().collect();
                 for s in &serials {
-                    if s.as_str() == self.base_serial().as_deref().unwrap_or_default() {
-                        self.apply_base_led();
-                    } else {
+                    if !self.is_base(s) {
                         self.send_leds(s);
                     }
                 }
+                self.apply_base_led();
                 self.refresh_all();
                 self.flush_displays();
             }
@@ -535,7 +544,8 @@ impl Controller {
                 if self.claims.owner(Control::of_target(target)) == Some(claim) {
                     let module = if target == TARGET_DIAL { ModuleKind::Dial } else { ModuleKind::Keypad };
                     for serial in self.serials_of(module) {
-                        self.refresh_target(&serial, target);
+                        let hw = if target == TARGET_DIAL { target } else { self.key_of(&serial, target) };
+                        self.refresh_target(&serial, hw);
                     }
                 }
             }
@@ -579,8 +589,9 @@ impl Controller {
             match *ctl {
                 Control::Key(k) => {
                     for s in self.serials_of(ModuleKind::Keypad) {
-                        self.anims.remove(&(s.clone(), k));
-                        self.refresh_target(&s, k);
+                        let hw = self.key_of(&s, k);
+                        self.anims.remove(&(s.clone(), hw));
+                        self.refresh_target(&s, hw);
                     }
                 }
                 Control::Dial => {
@@ -775,6 +786,19 @@ impl Controller {
         self.page = old_page.and_then(|n| pages.iter().position(|p| p.name == n)).unwrap_or(0);
         let folders = self.profile_ref().map(|p| p.folders.clone()).unwrap_or_default();
         self.folders.retain(|f| folders.iter().any(|x| &x.name == f));
+        let lanes: Vec<String> = self.lane_pages.keys().cloned().collect();
+        for serial in lanes {
+            let Some((n, fs)) = self.lane(&serial).map(|l| (l.pages.len(), l.folders.iter().map(|f| f.name.clone()).collect::<Vec<_>>()))
+            else {
+                self.lane_pages.remove(&serial);
+                continue;
+            };
+            let (page, folders) = self.lane_pages.get_mut(&serial).unwrap();
+            if *page >= n {
+                *page = 0;
+            }
+            folders.retain(|f| fs.contains(f));
+        }
         {
             let mut s = self.snapshot.lock().unwrap();
             s.config = self.config.clone();
@@ -815,10 +839,37 @@ impl Controller {
         }
     }
 
-    /// The key at `index` on screen: pinned, the page's own, or inherited from a base.
-    fn key_ref(&self, index: u8) -> Option<&masterhub_core::config::KeyConfig> {
+    /// Key `index` (as numbered in the config) on keypad `serial`: its own page's, else pinned, the page's own, or
+    /// inherited from a base.
+    fn key_ref(&self, serial: &str, index: u8) -> Option<&masterhub_core::config::KeyConfig> {
+        if let Some(lane) = self.lane(serial) {
+            return lane.page_for(self.lane_view(serial))?.key(index);
+        }
         let setup = self.active_setup().name;
         self.config.key_at(self.profile_name()?, self.view(), Some(&setup), index)
+    }
+
+    /// The live profile's own controls for module `serial`, if it has any.
+    fn lane(&self, serial: &str) -> Option<&ModuleConfig> {
+        let kind = self.modules.get(serial)?.info.kind;
+        self.config.module_of(self.profile_name()?, serial, kind)
+    }
+
+    /// The page on screen of a keypad with pages of its own.
+    fn lane_view(&self, serial: &str) -> PageView<'_> {
+        match self.lane_pages.get(serial) {
+            Some((_, folders)) if !folders.is_empty() => PageView::Folder(folders.last().unwrap()),
+            Some((page, _)) => PageView::Page(*page),
+            None => PageView::Page(0),
+        }
+    }
+
+    /// The dial module `serial` shows: its own, else the profile's.
+    fn dial_for(&self, serial: &str) -> Option<&DialConfig> {
+        match self.lane(serial) {
+            Some(lane) => lane.dial.as_ref(),
+            None => self.config.dial_of(self.profile_name()?),
+        }
     }
 
     fn index_of(&self, name: &str) -> Option<usize> {
@@ -1162,7 +1213,8 @@ impl Controller {
         }
         if let Some(h) = self.dial_hold.as_mut().filter(|h| !h.fired && now >= h.since + LONG_PRESS) {
             h.fired = true;
-            if let Some(a) = self.config.dial_of(self.profile_name().unwrap_or_default()).and_then(|d| d.long_press.clone()) {
+            let serial = h.serial.clone();
+            if let Some(a) = self.dial_for(&serial).and_then(|d| d.long_press.clone()) {
                 self.run_action(a, None, None);
             }
         }
@@ -1206,14 +1258,15 @@ impl Controller {
         }
     }
 
-    /// Set the Base light to one static colour (setup blink).
+    /// Set every Base light to one static colour (setup blink).
     fn send_base_color(&self, c: Rgb) {
-        let Some(m) = self.base_serial().and_then(|s| self.modules.get(&s)) else { return };
         let t = LedTarget::Index(0);
-        let mut reports: Vec<Vec<u8>> = led_mode(ModuleKind::Base, t, LedMode::Static).into_iter().collect();
-        reports.extend(led_color(ModuleKind::Base, t, c));
-        reports.extend(led_brightness(ModuleKind::Base, t, 100));
-        let _ = m.tx.send(DeviceCmd::Output(reports));
+        for m in self.bases() {
+            let mut reports: Vec<Vec<u8>> = led_mode(ModuleKind::Base, t, LedMode::Static).into_iter().collect();
+            reports.extend(led_color(ModuleKind::Base, t, c));
+            reports.extend(led_brightness(ModuleKind::Base, t, 100));
+            let _ = m.tx.send(DeviceCmd::Output(reports));
+        }
     }
 
     fn switch_profile(&mut self, index: usize) {
@@ -1227,6 +1280,7 @@ impl Controller {
         self.page = 0;
         self.session_offset = 0;
         self.folders.clear();
+        self.lane_pages.clear();
         self.anims.clear();
         let serials: Vec<String> = self.modules.keys().cloned().collect();
         for s in &serials {
@@ -1331,11 +1385,11 @@ impl Controller {
         self.refresh_module(serial);
     }
 
-    /// Global LED colours, with the active profile's overrides applied per field.
-    /// (Its bases' first.)
-    fn effective_leds(&self) -> Leds {
+    /// LED colours of module `serial`: global, with the active profile's overrides (its bases'
+    /// first) and then the module's own applied per field.
+    fn leds_for(&self, serial: &str) -> Leds {
         match self.profile_name() {
-            Some(p) => self.config.leds_of(p),
+            Some(p) => self.config.leds_for(p, serial),
             None => self.config.leds.clone(),
         }
     }
@@ -1347,8 +1401,8 @@ impl Controller {
         if (kind == ModuleKind::Base && self.setup_blink.is_some()) || self.identify.as_ref().is_some_and(|i| i.serial == serial) {
             return;
         }
-        let leds = self.effective_leds();
-        let rules = self.led_rules(&leds);
+        let leds = self.leds_for(serial);
+        let rules = self.led_rules(&leds, serial);
         let colors = match kind {
             ModuleKind::Base => self.status_color().or(leds.base).map(masterhub_core::config::OneOrMany::One),
             ModuleKind::Fader => leds.fader.clone(),
@@ -1452,30 +1506,34 @@ impl Controller {
     /// Show the Base light: a claim's, the status colour, the configured colour, or the
     /// firmware's cycling.
     fn apply_base_led(&self) {
-        let Some(serial) = self.base_serial() else { return };
-        if self.base_busy() {
-            return;
+        for serial in self.bases().map(|m| m.info.serial.clone()).collect::<Vec<_>>() {
+            if !self.base_busy(&serial) {
+                self.apply_base_led_to(&serial);
+            }
         }
-        let leds = self.effective_leds();
+    }
+
+    fn apply_base_led_to(&self, serial: &str) {
+        let leds = self.leds_for(serial);
         let plain = leds.base.is_none()
             && leds.brightness.as_ref().and_then(|b| b.level("base", 0)).is_none()
-            && self.active_rule(&self.led_rules(&leds), LedZone::Base).is_none();
+            && self.active_rule(&self.led_rules(&leds, serial), LedZone::Base).is_none();
         if self.shown_status.is_none() && plain && self.claimed_led(LedZone::Base).is_none() {
             // No Base colour or brightness configured: back to the power-on colour cycle.
-            if let Some(m) = self.modules.get(&serial) {
+            if let Some(m) = self.modules.get(serial) {
                 let t = LedTarget::Index(0);
                 let mut reports: Vec<Vec<u8>> = led_mode(ModuleKind::Base, t, LedMode::POWER_ON).into_iter().collect();
                 reports.extend(led_brightness(ModuleKind::Base, t, 100));
                 let _ = m.tx.send(DeviceCmd::Output(reports));
             }
         } else {
-            self.send_leds(&serial);
+            self.send_leds(serial);
         }
     }
 
-    /// The setup blink or an identify flash is using the Base light.
-    fn base_busy(&self) -> bool {
-        self.setup_blink.is_some() || self.identify.as_ref().is_some_and(|i| Some(&i.serial) == self.base_serial().as_ref())
+    /// The setup blink or an identify flash is using the light of the Base `serial`.
+    fn base_busy(&self, serial: &str) -> bool {
+        self.setup_blink.is_some() || self.identify.as_ref().is_some_and(|i| i.serial == serial)
     }
 
     fn advance_blink(&mut self, now: Instant) {
@@ -1483,12 +1541,13 @@ impl Controller {
         self.blink_on = !self.blink_on;
         self.blink_due = Some((due + BLINK).max(now));
         if self.shown_status == Some(Status::Attention)
-            && !self.base_busy()
             && self.claims.owner(Control::Led(LedZone::Base)).is_none()
-            && let (Some(c), Some(m)) = (self.status_color(), self.base_serial().and_then(|s| self.modules.get(&s)))
+            && let Some(c) = self.status_color()
         {
-            let reports = led_color(ModuleKind::Base, LedTarget::Index(0), c.0).into_iter().collect();
-            let _ = m.tx.send(DeviceCmd::Output(reports));
+            for m in self.bases().filter(|m| !self.base_busy(&m.info.serial)) {
+                let reports = led_color(ModuleKind::Base, LedTarget::Index(0), c.0).into_iter().collect();
+                let _ = m.tx.send(DeviceCmd::Output(reports));
+            }
         }
         self.refresh_sessions();
     }
@@ -1709,8 +1768,23 @@ impl Controller {
         }
     }
 
-    fn base_serial(&self) -> Option<String> {
-        self.modules.values().find(|m| m.info.kind == ModuleKind::Base).map(|m| m.info.serial.clone())
+    /// The connected Bases, in USB order (controller, then port path): the first is the main one.
+    fn bases(&self) -> impl Iterator<Item = &Module> {
+        let mut bases: Vec<&Module> = self.modules.values().filter(|m| m.info.kind == ModuleKind::Base).collect();
+        bases.sort_by(|a, b| (&a.info.usb_bus, &a.info.usb_ports, &a.info.serial).cmp(&(&b.info.usb_bus, &b.info.usb_ports, &b.info.serial)));
+        bases.into_iter()
+    }
+
+    fn is_base(&self, serial: &str) -> bool {
+        self.modules.get(serial).is_some_and(|m| m.info.kind == ModuleKind::Base)
+    }
+
+    /// Rotation of a Base on the desk: from the config, or for `auto` from that Base's tilt sensor
+    /// (the main Base's when the module's Base is not known).
+    fn base_rotation(&self, base: Option<&str>) -> u16 {
+        let main = self.bases().next().map(|m| m.info.serial.as_str());
+        let sensor = base.or(main).and_then(|b| self.sensor_horizontal.get(b)).copied();
+        self.config.orientation.rotation(sensor)
     }
 
     fn refresh_all(&mut self) {
@@ -1733,23 +1807,34 @@ impl Controller {
         }
     }
 
-    fn face_for(&self, target: u8) -> Option<Face> {
+    /// What display `target` (a hardware key, or the dial) of module `serial` shows.
+    fn face_for(&self, serial: &str, target: u8) -> Option<Face> {
         let on = |c: &Condition| self.conditions.get(c).copied().unwrap_or(false);
         if target == TARGET_DIAL {
-            self.config.dial_of(self.profile_name()?).map(|d| d.face_now(on))
+            self.dial_for(serial).map(|d| d.face_now(on))
         } else {
-            self.key_ref(target).map(|k| k.face_now(on))
+            self.key_ref(serial, self.key_of(serial, target)).map(|k| k.face_now(on))
         }
     }
 
-    /// LED rules of the live profile, after those `knob_mute_red` implies (so rules win).
-    fn led_rules(&self, leds: &Leds) -> Vec<LedRule> {
+    /// Hardware key `hw` of keypad `serial` as the config, claims and clients number it (and
+    /// back: the mapping is its own inverse).
+    fn key_of(&self, serial: &str, hw: u8) -> u8 {
+        layout::key_index(hw, self.modules.get(serial).map_or(0, |m| m.key_turn))
+    }
+
+    /// LED rules of module `serial` in the live profile, after those `knob_mute_red` implies
+    /// (so rules win).
+    fn led_rules(&self, leds: &Leds, serial: &str) -> Vec<LedRule> {
         let mut rules = Vec::new();
         if leds.knob_mute_red == Some(true)
             && let Some(p) = self.profile_name()
         {
             for i in 0..3 {
-                let knob = self.config.knob_of(p, i);
+                let knob = match self.lane(serial) {
+                    Some(lane) => lane.knobs.iter().find(|k| k.index == i),
+                    None => self.config.knob_of(p, i),
+                };
                 let target = knob.and_then(|k| [&k.cw, &k.ccw].into_iter().flatten().find_map(|a| match a {
                     Action::Volume(v) => Some(v.target.clone()),
                     _ => None,
@@ -1777,9 +1862,26 @@ impl Controller {
     /// Tell the conditions thread what the keys, the dial and the LEDs of the live profile
     /// depend on, when that changed.
     fn watch_conditions(&mut self) {
-        let mut conds: Vec<Condition> = (0..KEY_COUNT as u8).filter_map(|i| self.key_ref(i).and_then(|k| k.when.clone())).collect();
-        conds.extend(self.profile_name().and_then(|p| self.config.dial_of(p)).and_then(|d| d.when.clone()));
-        conds.extend(self.led_rules(&self.effective_leds()).into_iter().map(|r| r.when));
+        let setup = self.active_setup().name;
+        let p = self.profile_name().unwrap_or_default();
+        let mut conds: Vec<Condition> =
+            (0..KEY_COUNT as u8).filter_map(|i| self.config.key_at(p, self.view(), Some(&setup), i)?.when.clone()).collect();
+        conds.extend(self.config.dial_of(p).and_then(|d| d.when.clone()));
+        // Modules with controls of their own.
+        for (serial, m) in self.modules.iter().filter(|(s, _)| self.lane(s).is_some()) {
+            match m.info.kind {
+                ModuleKind::Keypad => {
+                    conds.extend((0..KEY_COUNT as u8).filter_map(|i| self.key_ref(serial, i).and_then(|k| k.when.clone())))
+                }
+                ModuleKind::Dial => conds.extend(self.dial_for(serial).and_then(|d| d.when.clone())),
+                _ => {}
+            }
+        }
+        // LED rules of the profile, and of modules with lights of their own.
+        conds.extend(self.led_rules(&self.leds_for(""), "").into_iter().map(|r| r.when));
+        for serial in self.modules.keys() {
+            conds.extend(self.led_rules(&self.leds_for(serial), serial).into_iter().map(|r| r.when));
+        }
         let mut watched: Vec<crate::conditions::Watched> = Vec::new();
         for c in conds {
             if watched.iter().any(|(w, _)| *w == c) {
@@ -1821,9 +1923,10 @@ impl Controller {
             }
             return;
         }
-        if let Some(owner) = self.claims.owner(Control::of_target(target)) {
+        let ctl = if target == TARGET_DIAL { target } else { self.key_of(serial, target) };
+        if let Some(owner) = self.claims.owner(Control::of_target(ctl)) {
             self.anims.remove(&(serial.to_owned(), target));
-            let frame = self.claims.get(owner).and_then(|c| c.frames.get(&target).cloned());
+            let frame = self.claims.get(owner).and_then(|c| c.frames.get(&ctl).cloned());
             // Nothing pushed yet: blank, rather than the config's face under it.
             let jpeg = match frame {
                 Some(f) => f,
@@ -1851,7 +1954,7 @@ impl Controller {
                 return;
             }
         }
-        let face = self.face_for(target).unwrap_or_default();
+        let face = self.face_for(serial, target).unwrap_or_default();
         let fit = face.fit.unwrap_or_default();
         let picture = face.image.as_ref().and_then(|p| self.picture(p, size, fit));
         let frame = match picture.as_deref() {
@@ -1904,8 +2007,9 @@ impl Controller {
         if !self.config.upright {
             return 0;
         }
-        let module = self.modules.get(serial).and_then(|m| m.placement).map_or(0, |p| p.rotation);
-        layout::upright_turn(module, self.config.orientation.rotation(self.sensor_horizontal))
+        let m = self.modules.get(serial);
+        let module = m.and_then(|m| m.placement).map_or(0, |p| p.rotation);
+        layout::upright_turn(module, self.base_rotation(m.and_then(|m| m.base.as_deref())))
     }
 
     fn advance_animations(&mut self, now: Instant) {
@@ -1913,7 +2017,7 @@ impl Controller {
         for (serial, target) in due {
             let size = if target == TARGET_DIAL { DIAL_SIZE } else { KEY_SIZE };
             let delay = self
-                .face_for(target)
+                .face_for(&serial, target)
                 .and_then(|f| Some((f.image?, f.fit.unwrap_or_default())))
                 .and_then(|(p, fit)| self.picture(&p, size, fit))
                 .and_then(|pic| match &*pic {
@@ -1974,16 +2078,16 @@ impl Controller {
     /// The shortest `refresh` of each visible widget that has one.
     fn widget_refresh(&self) -> HashMap<Widget, u16> {
         let mut out: HashMap<Widget, u16> = HashMap::new();
-        let mut targets: Vec<u8> = Vec::new();
-        for m in self.modules.values() {
+        let mut targets: Vec<(&str, u8)> = Vec::new();
+        for (s, m) in &self.modules {
             match m.info.kind {
-                ModuleKind::Keypad => targets.extend(0..KEY_COUNT as u8),
-                ModuleKind::Dial => targets.push(TARGET_DIAL),
+                ModuleKind::Keypad => targets.extend((0..KEY_COUNT as u8).map(|t| (s.as_str(), t))),
+                ModuleKind::Dial => targets.push((s, TARGET_DIAL)),
                 _ => {}
             }
         }
-        for t in targets {
-            if let Some(w) = self.face_for(t).and_then(|f| f.widget)
+        for (s, t) in targets {
+            if let Some(w) = self.face_for(s, t).and_then(|f| f.widget)
                 && let Some(r) = w.refresh
             {
                 let e = out.entry(w.widget).or_insert(r);
@@ -1996,17 +2100,17 @@ impl Controller {
     /// Widgets on the connected displays right now.
     fn visible_widgets(&self) -> Vec<Widget> {
         let mut needed = Vec::new();
-        for m in self.modules.values() {
+        for (s, m) in &self.modules {
             let targets: Vec<u8> = match m.info.kind {
                 ModuleKind::Keypad => (0..KEY_COUNT as u8).collect(),
                 ModuleKind::Dial => vec![TARGET_DIAL],
                 _ => continue,
             };
             for t in targets {
-                if self.claims.owner(Control::of_target(t)).is_some() {
+                if self.claims.owner(Control::of_target(if t == TARGET_DIAL { t } else { self.key_of(s, t) })).is_some() {
                     continue;
                 }
-                if let Some(w) = self.face_for(t).and_then(|f| f.widget) {
+                if let Some(w) = self.face_for(s, t).and_then(|f| f.widget) {
                     needed.push(w.widget);
                 }
             }
@@ -2021,8 +2125,9 @@ impl Controller {
         let Some(m) = self.modules.get_mut(serial) else { return };
         match report {
             InputReport::Keys(state) => {
+                let turn = m.key_turn;
                 for (i, down) in m.keys.update(state) {
-                    events.push(("key", i as u8, if down { "down" } else { "up" }, None));
+                    events.push(("key", layout::key_index(i as u8, turn), if down { "down" } else { "up" }, None));
                 }
             }
             InputReport::Faders(pos) => {
@@ -2055,10 +2160,11 @@ impl Controller {
             InputReport::DialTurn(r) => events.push(("dial", 0, if r == Rotation::Clockwise { "cw" } else { "ccw" }, None)),
             InputReport::DialButton { pressed } => events.push(("dial", 0, if pressed { "down" } else { "up" }, None)),
             InputReport::BaseOrientation { horizontal } => {
-                if self.sensor_horizontal != Some(horizontal) {
+                if self.sensor_horizontal.get(serial) != Some(&horizontal) {
                     log::info!("Base tilt sensor: {}", if horizontal { "landscape" } else { "portrait" });
-                    self.sensor_horizontal = Some(horizontal);
+                    self.sensor_horizontal.insert(serial.to_owned(), horizontal);
                     self.publish_state();
+                    self.publish_modules();
                     // Turn the screens to the new orientation.
                     self.refresh_all();
                     self.publish_claims();
@@ -2082,10 +2188,13 @@ impl Controller {
             if claim.is_some() || self.paused {
                 continue;
             }
-            if control == "dial" && self.dial_input(event) {
+            if control == "dial" && self.dial_input(serial, event) {
                 continue;
             }
-            if let Some(action) = self.binding(control, index, event) {
+            if let Some(action) = self.binding(serial, control, index, event) {
+                if self.navigate_lane(serial, &action) {
+                    continue;
+                }
                 let coalesce = (control == "fader").then(|| format!("{serial}/fader{index}"));
                 self.run_action(action, value, coalesce);
             }
@@ -2093,7 +2202,7 @@ impl Controller {
     }
 
     /// The picker and `long_press` on the dial; whether they took the event.
-    fn dial_input(&mut self, event: &str) -> bool {
+    fn dial_input(&mut self, serial: &str, event: &str) -> bool {
         if event == "up" && std::mem::take(&mut self.swallow_dial_up) {
             return true;
         }
@@ -2103,18 +2212,18 @@ impl Controller {
         if self.picker.is_some() {
             return self.picker_input(event);
         }
-        let has_long = self.config.dial_of(self.profile_name().unwrap_or_default()).is_some_and(|d| d.long_press.is_some());
+        let has_long = self.dial_for(serial).is_some_and(|d| d.long_press.is_some());
         match event {
             "down" if has_long => {
                 // Press waits for the release, to tell it from a long press.
-                self.dial_hold = Some(DialHold { since: Instant::now(), fired: false });
+                self.dial_hold = Some(DialHold { serial: serial.to_owned(), since: Instant::now(), fired: false });
                 true
             }
             "up" => match self.dial_hold.take() {
                 Some(h) if h.fired => true,
-                Some(_) => {
+                Some(h) => {
                     for e in ["down", "up"] {
-                        if let Some(a) = self.binding("dial", 0, e) {
+                        if let Some(a) = self.binding(&h.serial, "dial", 0, e) {
                             self.run_action(a, None, None);
                         }
                     }
@@ -2137,6 +2246,36 @@ impl Controller {
         }
     }
 
+    /// Page, folder and `back` (in a folder) from a keypad with pages of its own move that
+    /// keypad only; whether it took the action.
+    fn navigate_lane(&mut self, serial: &str, action: &Action) -> bool {
+        let Some(lane) = self.lane(serial).filter(|l| !l.pages.is_empty() || !l.folders.is_empty()) else { return false };
+        let n = lane.pages.len().max(1);
+        let named = match action {
+            Action::Page(name) => lane.pages.iter().position(|x| x.name == *name),
+            _ => None,
+        };
+        let (page, folders) = self.lane_pages.entry(serial.to_owned()).or_default();
+        match action {
+            Action::Page(which) => {
+                *page = match which.as_str() {
+                    "next" => (*page + 1) % n,
+                    "prev" => (*page + n - 1) % n,
+                    _ => named.unwrap_or(*page),
+                };
+                folders.clear();
+            }
+            Action::Folder(name) => folders.push(name.clone()),
+            Action::Back(_) if !folders.is_empty() => {
+                folders.pop();
+            }
+            _ => return false,
+        }
+        self.anims.retain(|(s, _), _| s != serial);
+        self.refresh_module(serial);
+        true
+    }
+
     /// Run an action from a control or a `run_action` request.
     fn run_action(&mut self, action: Action, value: Option<u8>, coalesce: Option<String>) {
         match &action {
@@ -2154,9 +2293,10 @@ impl Controller {
         }
     }
 
-    /// The action bound to an input in the active profile.
-    fn binding(&self, control: &str, index: u8, event: &str) -> Option<Action> {
+    /// The action bound to an input of module `serial` in the active profile.
+    fn binding(&self, serial: &str, control: &str, index: u8, event: &str) -> Option<Action> {
         let p = self.profile_name()?;
+        let lane = self.lane(serial);
         let pick = |cw: &Option<Action>, ccw: &Option<Action>, press: &Option<Action>, release: &Option<Action>| {
             match event {
                 "cw" => cw.clone(),
@@ -2168,21 +2308,31 @@ impl Controller {
         };
         match control {
             "key" => {
-                let k = self.key_ref(index)?;
+                let k = self.key_ref(serial, index)?;
                 if event == "down" { k.press.clone() } else { k.release.clone() }
             }
-            "fader" => self.config.fader_of(p, index)?.change.clone(),
+            "fader" => match lane {
+                Some(l) => l.faders.iter().find(|f| f.index == index)?.change.clone(),
+                None => self.config.fader_of(p, index)?.change.clone(),
+            },
             "knob" => {
-                let k = self.config.knob_of(p, index)?;
+                let k = match lane {
+                    Some(l) => l.knobs.iter().find(|k| k.index == index)?,
+                    None => self.config.knob_of(p, index)?,
+                };
                 pick(&k.cw, &k.ccw, &k.press, &k.release)
             }
             "dial" => {
-                let d = self.config.dial_of(p)?;
+                let d = self.dial_for(serial)?;
                 pick(&d.cw, &d.ccw, &d.press, &d.release)
             }
             "roller" => {
                 let side = if index == 0 { Side::Left } else { Side::Right };
-                match self.config.roller_of(p, side) {
+                let roller = match lane {
+                    Some(l) => l.rollers.iter().find(|r| r.side == side),
+                    None => self.config.roller_of(p, side),
+                };
+                match roller {
                     Some(r) => if event == "away" { r.away.clone() } else { r.toward.clone() },
                     // Unbound, the left roller scrolls the session keys on screen.
                     None if side == Side::Left && self.session_slots() > 0 => {
@@ -2202,8 +2352,8 @@ impl Controller {
             profile: self.profile_name().unwrap_or_default().to_owned(),
             page: self.page_ref().map(|p| p.name.clone()).or_else(|| self.folders.last().cloned()).unwrap_or_default(),
             in_folder: !self.folders.is_empty(),
-            horizontal: self.config.orientation.rotation(self.sensor_horizontal) % 180 == 90,
-            rotation: self.config.orientation.rotation(self.sensor_horizontal),
+            horizontal: self.base_rotation(None) % 180 == 90,
+            rotation: self.base_rotation(None),
             active_app: self.active_app.clone(),
             setup: Some(self.active_setup().name),
             reason: self.reason.clone(),
@@ -2222,20 +2372,22 @@ impl Controller {
     }
 
     fn publish_modules(&mut self) {
-        let base_ports = self
-            .modules
-            .values()
-            .find(|m| m.info.kind == ModuleKind::Base)
-            .and_then(|m| m.info.usb_ports.clone());
-        let modules: Vec<ModuleState> = self
+        let bases: Vec<(String, Option<String>, Vec<u8>)> =
+            self.bases().filter_map(|b| Some((b.info.serial.clone(), b.info.usb_bus.clone(), b.info.usb_ports.clone()?))).collect();
+        let mut modules: Vec<ModuleState> = self
             .modules
             .values()
             .map(|m| {
-                let socket = base_ports.as_ref().and_then(|base| layout::socket(m.info.usb_ports.as_deref()?, base));
+                let base = m.info.usb_ports.as_deref().and_then(|ports| base_of(m.info.usb_bus.as_deref(), ports, &bases));
+                let socket = base.and_then(|b| layout::socket(m.info.usb_ports.as_deref()?, &bases[b].2));
                 let placement = socket.as_deref().and_then(|s| layout::place(m.info.kind, s));
+                let base = base.map(|b| bases[b].0.clone());
                 ModuleState {
                     kind: m.info.kind.name().to_owned(),
                     serial: m.info.serial.clone(),
+                    rotation: (m.info.kind == ModuleKind::Base).then(|| self.base_rotation(Some(&m.info.serial))),
+                    key_turn: None,
+                    base,
                     socket,
                     placement,
                     firmware: m.firmware.clone(),
@@ -2244,12 +2396,27 @@ impl Controller {
                 }
             })
             .collect();
+        // Bases in USB order, each followed by its modules; modules on no known Base last.
+        let order = |ms: &ModuleState| {
+            let b = ms.base.as_ref().and_then(|s| bases.iter().position(|(serial, ..)| serial == s)).unwrap_or(usize::MAX);
+            (b, ms.kind != "base")
+        };
+        modules.sort_by_key(order);
+        // Keypads facing the other way from the first one number their keys from the far corner.
+        let turn = |ms: &ModuleState| Some(layout::upright_turn(ms.placement?.rotation, self.base_rotation(ms.base.as_deref())));
+        let first = modules.iter().filter(|ms| ms.kind == "keypad").find_map(turn);
+        for ms in modules.iter_mut().filter(|ms| ms.kind == "keypad") {
+            ms.key_turn = turn(ms).zip(first).map(|(t, f)| layout::key_turn(t, f)).filter(|&t| t != 0);
+        }
         let mut moved = false;
         for ms in &modules {
+            let key_turn = ms.key_turn.unwrap_or(0);
             if let Some(m) = self.modules.get_mut(&ms.serial)
-                && m.placement != ms.placement
+                && (m.placement != ms.placement || m.base != ms.base || m.key_turn != key_turn)
             {
                 m.placement = ms.placement;
+                m.base = ms.base.clone();
+                m.key_turn = key_turn;
                 moved = true;
             }
         }
@@ -2260,6 +2427,17 @@ impl Controller {
         }
         self.publish_claims();
     }
+}
+
+/// Which of `bases` (serial, USB bus, USB ports) a module at `bus`/`ports` sits on: the one whose
+/// top hub is above it, the deepest when several are (a Base behind another hub).
+fn base_of(bus: Option<&str>, ports: &[u8], bases: &[(String, Option<String>, Vec<u8>)]) -> Option<usize> {
+    bases
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, b_bus, b_ports))| b_bus.as_deref() == bus && layout::socket(ports, b_ports).is_some())
+        .max_by_key(|(_, (_, _, b_ports))| b_ports.len())
+        .map(|(i, _)| i)
 }
 
 #[cfg(target_os = "linux")]
@@ -2436,6 +2614,130 @@ fn waited_too_long(status: Status, idle: bool, silent: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn faders_with_lights_of_their_own() {
+        let mut c = controller(
+            r##"
+[[profile]]
+name = "A"
+[profile.leds]
+fader = "#0000ff"
+[[profile.module]]
+serial = "F2"
+leds = { fader = "#ff0000" }
+"##,
+        );
+        let mut rxs = HashMap::new();
+        for serial in ["F1", "F2"] {
+            let info = ModuleInfo { kind: ModuleKind::Fader, serial: serial.into(), path: String::new(), usb_bus: None, usb_ports: None };
+            let (tx, rx) = std::sync::mpsc::channel();
+            c.handle(Msg::Connected { info, firmware: None, commands: tx, needs_replug: false });
+            rxs.insert(serial, rx);
+        }
+        let sent = |c: &Controller, s: &str| {
+            while rxs[s].try_recv().is_ok() {}
+            c.send_leds(s);
+            match rxs[s].try_recv() {
+                Ok(DeviceCmd::Output(r)) => r,
+                _ => panic!("no LED reports for {s}"),
+            }
+        };
+        let t = LedTarget::Index(0);
+        let red = led_color(ModuleKind::Fader, t, Color::parse("#ff0000").unwrap().0).unwrap();
+        let blue = led_color(ModuleKind::Fader, t, Color::parse("#0000ff").unwrap().0).unwrap();
+        assert!(sent(&c, "F2").contains(&red));
+        assert!(sent(&c, "F1").contains(&blue));
+    }
+
+    #[test]
+    fn keypads_with_pages_of_their_own() {
+        let mut c = controller(
+            r#"
+[[profile]]
+name = "A"
+[[profile.page]]
+name = "Main"
+[[profile.page.key]]
+index = 0
+label = "Shared"
+[[profile.module]]
+serial = "K2"
+[[profile.module.page]]
+name = "One"
+[[profile.module.page.key]]
+index = 0
+label = "Own"
+press = { page = "next" }
+[[profile.module.page]]
+name = "Two"
+[[profile.module.page.key]]
+index = 0
+label = "Second"
+press = { page = "One" }
+"#,
+        );
+        for serial in ["K1", "K2"] {
+            let info = ModuleInfo { kind: ModuleKind::Keypad, serial: serial.into(), path: String::new(), usb_bus: None, usb_ports: None };
+            let (tx, _rx) = std::sync::mpsc::channel();
+            c.handle(Msg::Connected { info, firmware: None, commands: tx, needs_replug: false });
+        }
+        let label = |c: &Controller, s: &str| c.face_for(s, 0).and_then(|f| f.label);
+        assert_eq!(label(&c, "K1").as_deref(), Some("Shared"));
+        assert_eq!(label(&c, "K2").as_deref(), Some("Own"));
+        // Paging the second keypad leaves the first, and the profile, where they were.
+        let next = c.binding("K2", "key", 0, "down").unwrap();
+        assert!(c.navigate_lane("K2", &next));
+        assert_eq!(label(&c, "K2").as_deref(), Some("Second"));
+        assert_eq!((label(&c, "K1").as_deref(), c.page), (Some("Shared"), 0));
+        let one = c.binding("K2", "key", 0, "down").unwrap();
+        assert!(c.navigate_lane("K2", &one));
+        assert_eq!(label(&c, "K2").as_deref(), Some("Own"));
+        // A keypad showing the profile's pages pages the profile.
+        assert!(!c.navigate_lane("K1", &next));
+        // Another profile starts every keypad on its first page.
+        c.lane_pages.insert("K2".into(), (1, Vec::new()));
+        c.switch_profile(0);
+        assert_eq!(label(&c, "K2").as_deref(), Some("Own"));
+    }
+
+    #[test]
+    fn keypads_facing_each_other_number_keys_alike() {
+        use masterhub_core::layout::ports_from_sysfs;
+        let mut c = controller("[[profile]]\nname = \"A\"\n[[profile.page]]\nname = \"P\"\n[[profile.page.key]]\nindex = 0\nlabel = \"First\"\n");
+        // A Base with keypads in sockets 122 (as the Base) and 141 (turned 180°).
+        for (kind, serial, sysfs) in [(ModuleKind::Base, "B", "1-2.1.4.4"), (ModuleKind::Keypad, "K1", "1-2.1.2.2"), (ModuleKind::Keypad, "K2", "1-2.1.4.1")] {
+            let info = ModuleInfo { kind, serial: serial.into(), path: String::new(), usb_bus: Some("1".into()), usb_ports: ports_from_sysfs(sysfs) };
+            let (tx, _rx) = std::sync::mpsc::channel();
+            c.handle(Msg::Connected { info, firmware: None, commands: tx, needs_replug: false });
+        }
+        assert_eq!((c.modules["K1"].key_turn, c.modules["K2"].key_turn), (0, 180));
+        let label = |c: &Controller, s: &str, hw: u8| c.face_for(s, hw).and_then(|f| f.label);
+        assert_eq!(label(&c, "K1", 0).as_deref(), Some("First"));
+        assert_eq!(label(&c, "K2", 14).as_deref(), Some("First"));
+        assert_eq!(label(&c, "K2", 0), None);
+    }
+
+    #[test]
+    fn modules_find_their_base() {
+        use masterhub_core::layout::ports_from_sysfs;
+        let p = |n: &str| ports_from_sysfs(n).unwrap();
+        // Two Bases on root ports 2 and 3 of bus 1, a third on bus 3 at the same ports as the first.
+        let bases = vec![
+            ("A".to_owned(), Some("1".to_owned()), p("1-2.1.4.4")),
+            ("B".to_owned(), Some("1".to_owned()), p("1-3.1.4.4")),
+            ("C".to_owned(), Some("3".to_owned()), p("3-2.1.4.4")),
+        ];
+        let on = |bus: &str, ports: &str| base_of(Some(bus), &p(ports), &bases);
+        assert_eq!(on("1", "1-2.2.3"), Some(0));
+        assert_eq!(on("1", "1-2.1.4.4"), Some(0));
+        assert_eq!(on("1", "1-3.4.1"), Some(1));
+        assert_eq!(on("3", "3-2.1.1.3"), Some(2));
+        assert_eq!(on("1", "1-4.1"), None);
+        // A Base behind a hub on root port 2 is deeper than one directly on it.
+        let nested = vec![("A".to_owned(), None, p("1-2.1.4.4")), ("B".to_owned(), None, p("1-2.1.1.1.4.4"))];
+        assert_eq!(base_of(None, &p("1-2.1.1.1.2.3"), &nested), Some(1));
+    }
 
     #[test]
     fn background_reports_never_hide_attention() {
@@ -2709,22 +3011,22 @@ dial = { press = { page = "next" } }
 "#;
         let mut c = controller(toml);
         // Held: the long press, then the release does nothing.
-        assert!(c.dial_input("down"));
+        assert!(c.dial_input("", "down"));
         let since = c.dial_hold.as_ref().unwrap().since;
         c.advance_timers(since + Duration::from_millis(599));
         assert_eq!(c.active_setup().name, "A");
         c.advance_timers(since + LONG_PRESS);
         assert_eq!((c.active_setup().name.as_str(), c.profile_name()), ("B", Some("Two")));
-        assert!(c.dial_input("up"));
+        assert!(c.dial_input("", "up"));
         assert_eq!(c.profile_name(), Some("Two"));
         // Two has no long press: press and release go through as before.
-        assert!(!c.dial_input("down"));
-        assert!(!c.dial_input("up"));
+        assert!(!c.dial_input("", "down"));
+        assert!(!c.dial_input("", "up"));
         c.run_action(Action::Profile("next".into()), None, None);
         assert_eq!(c.profile_name(), Some("One"));
         // Tapped: the press runs on release.
-        assert!(c.dial_input("down"));
-        assert!(c.dial_input("up"));
+        assert!(c.dial_input("", "down"));
+        assert!(c.dial_input("", "up"));
         assert_eq!(c.profile_name(), Some("Two"));
         // `pick` without a dial connected steps to the next.
         c.run_action(Action::Setup("pick".into()), None, None);
@@ -2828,9 +3130,9 @@ cw = { volume = { level = "+2", app = "discord" } }
 "##,
         );
         let mic = Condition::Muted(AudioTarget::Input);
-        assert_eq!(c.face_for(0).unwrap().label.as_deref(), Some("Mic"));
+        assert_eq!(c.face_for("", 0).unwrap().label.as_deref(), Some("Mic"));
         c.handle(Msg::Conditions(HashMap::from([(mic.clone(), true)])));
-        let face = c.face_for(0).unwrap();
+        let face = c.face_for("", 0).unwrap();
         assert_eq!((face.label.as_deref(), face.background), (Some("Muted"), Color::parse("#c62828")));
 
         c.watch_conditions();
@@ -2840,7 +3142,7 @@ cw = { volume = { level = "+2", app = "discord" } }
         assert_eq!(watched, vec![&mic, &discord, &cmd]);
 
         // knob_mute_red comes first, so a configured rule for the same ring wins.
-        let rules = c.led_rules(&c.effective_leds());
+        let rules = c.led_rules(&c.leds_for(""), "");
         let both = HashMap::from([(discord.clone(), true), (cmd, true)]);
         c.handle(Msg::Conditions(both));
         assert_eq!(c.active_rule(&rules, LedZone::Knob(0)).unwrap().color, Color::parse("#00ff00"));

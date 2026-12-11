@@ -3,10 +3,11 @@
 // history and saves to the service shortly after the last change.
 
 import { invoke, listen } from './backend';
-import { activeSetup } from './model/setups';
+import { activeSetup, baseChain } from './model/setups';
+import { laneOf, type Lane } from './model/precedence';
 import { describeObs } from './obs';
 import { adoptAppSettings } from './theme/theme.svelte';
-import type { Action, AudioTarget, Capability, ClaimInfo, Config, Display, HubState, InputMsg, KeyConfig, ModuleState, Page, Profile, Selection, Snapshot, Side } from './types';
+import type { Action, AudioTarget, Capability, ClaimInfo, Config, ControlSet, Display, HubState, InputMsg, KeyConfig, Leds, ModuleState, Page, Profile, Selection, Snapshot, Side } from './types';
 import { ui, type ToastSpec } from './ui.svelte';
 
 export const hub = $state({
@@ -36,6 +37,8 @@ export const editor = $state({
   profile: '',
   page: '',
   followLive: true,
+  /** Serial of the module last picked on the canvas: its own controls are edited if it has them. */
+  module: '',
 });
 
 /** Undo/redo availability, for buttons. */
@@ -237,6 +240,14 @@ function tidy(c: Config) {
     p.fader = (p.fader ?? []).filter((f) => f.change);
     p.roller = (p.roller ?? []).filter((r) => r.away || r.toward);
     if (p.dial && isEmpty(p.dial)) delete p.dial;
+    // Module sections keep their empty entries: an empty dial still gives the module its own.
+    for (const m of p.module ?? []) {
+      for (const page of [...(m.page ?? []), ...(m.folder ?? [])]) {
+        page.key = (page.key ?? []).filter((k) => !isEmpty({ ...k, index: undefined }));
+      }
+    }
+    p.module = (p.module ?? []).filter((m) => m.page?.length || m.folder?.length || m.dial || m.knob?.length || m.fader?.length || m.roller?.length || m.leds);
+    if (!p.module.length) delete p.module;
   }
 }
 
@@ -255,15 +266,82 @@ export function profileMut(c: Config): Profile {
   return c.profile.find((p) => p.name === editor.profile) ?? c.profile[0];
 }
 
+/** Select a control or module picked on the canvas: its module's own controls are edited if it has them. */
+export function selectOn(serial: string, sel: Selection) {
+  editor.module = serial;
+  hub.selection = sel;
+}
+
+/** Whether a control of module `serial` is the selected one (only on the module picked last). */
+export function selectedOn(serial: string, sel: Selection): boolean {
+  if (editor.module && editor.module !== serial && hub.modules.some((m) => m.serial === editor.module)) return false;
+  return JSON.stringify(sel) === JSON.stringify(hub.selection);
+}
+
+/** The own controls of the module picked on the canvas in the edited profile, if it has them. */
+export function editedLane(): Lane | undefined {
+  const m = hub.modules.find((x) => x.serial === editor.module);
+  const p = currentProfile();
+  return m && p ? laneOf(hub.config, p.name, m.serial, m.kind) : undefined;
+}
+
+/** The own lights of module `serial` in the edited profile, or in its nearest base. */
+export function moduleLeds(serial: string | undefined): { profile: string; leds: Leds } | undefined {
+  const p = currentProfile();
+  if (!serial || !p) return undefined;
+  for (const q of [p, ...baseChain(hub.config, p.name)]) {
+    const m = q.module?.find((x) => x.serial === serial && x.leds);
+    if (m?.leds) return { profile: q.name, leds: m.leds };
+  }
+  return undefined;
+}
+
+/** The own lights of module `serial`, for changing them (copied from a base profile first). */
+export function moduleLedsMut(c: Config, serial: string): Leds | undefined {
+  const from = moduleLeds(serial);
+  if (!from) return undefined;
+  const p = profileMut(c);
+  p.module ??= [];
+  let m = p.module.find((x) => x.serial === serial);
+  if (!m) {
+    p.module.push({ serial });
+    m = p.module.at(-1)!;
+  }
+  m.leds ??= JSON.parse(JSON.stringify(from.leds));
+  return m.leds;
+}
+
+/** The controls being edited: the picked module's own, else the profile's. */
+export function currentControls(): ControlSet | undefined {
+  return editedLane()?.module ?? currentProfile();
+}
+
+/**
+ * The controls being edited, for changing them. A module section inherited from a base
+ * profile is copied into the edited profile first.
+ */
+export function controlsMut(c: Config): ControlSet {
+  const p = profileMut(c);
+  const lane = editedLane();
+  if (!lane) return p;
+  p.module ??= [];
+  let own = p.module.find((m) => m.serial === lane.module.serial);
+  if (!own) {
+    p.module.push(JSON.parse(JSON.stringify(lane.module)));
+    own = p.module.at(-1)!;
+  }
+  return own;
+}
+
 /** The page shown in the editor. */
 export function currentPage(): Page | undefined {
-  const p = currentProfile();
+  const p = currentControls();
   if (!p) return undefined;
   return [...(p.page ?? []), ...(p.folder ?? [])].find((x) => x.name === editor.page) ?? p.page?.[0];
 }
 
 export function pageMut(c: Config): Page {
-  const p = profileMut(c);
+  const p = controlsMut(c);
   p.page ??= [];
   if (p.page.length === 0) p.page.push({ name: 'Main' });
   return [...p.page, ...(p.folder ?? [])].find((x) => x.name === editor.page) ?? p.page[0];
@@ -283,7 +361,7 @@ export function keyMut(c: Config, index: number): KeyConfig {
 }
 
 export function knobMut(c: Config, index: number) {
-  const p = profileMut(c);
+  const p = controlsMut(c);
   p.knob ??= [];
   let k = p.knob.find((x) => x.index === index);
   if (!k) p.knob.push((k = { index }));
@@ -291,21 +369,21 @@ export function knobMut(c: Config, index: number) {
 }
 
 export function faderMut(c: Config, index: number) {
-  const p = profileMut(c);
+  const p = controlsMut(c);
   p.fader ??= [];
   if (!p.fader.some((x) => x.index === index)) p.fader.push({ index });
   return p.fader.find((x) => x.index === index)!;
 }
 
 export function rollerMut(c: Config, side: Side) {
-  const p = profileMut(c);
+  const p = controlsMut(c);
   p.roller ??= [];
   if (!p.roller.some((x) => x.side === side)) p.roller.push({ side });
   return p.roller.find((x) => x.side === side)!;
 }
 
 export function dialMut(c: Config) {
-  const p = profileMut(c);
+  const p = controlsMut(c);
   return (p.dial ??= {});
 }
 
@@ -341,7 +419,8 @@ export function setFollowLive(on: boolean) {
 /** Show a page in the editor; on the live profile it is also shown on the hub. */
 export async function showPage(name: string) {
   editor.page = name;
-  if (!isEditingLive()) return;
+  // A module's own pages are only browsed in the editor; the hub pages that keypad itself.
+  if (!isEditingLive() || editedLane()) return;
   hub.state.page = name;
   try {
     await invoke('show_page', { name });
@@ -401,10 +480,11 @@ export function audioTargetName(t: AudioTarget): string {
   return device(t.output, '');
 }
 
-/** Effective LED colour of a module's LED (profile override over global). */
-export function ledColor(kind: 'base' | 'fader' | 'knob', index: number): string | undefined {
+/** Effective LED colour of a module's LED (the module's own over the profile's over global). */
+export function ledColor(kind: 'base' | 'fader' | 'knob', index: number, serial?: string): string | undefined {
   const pick = (v: string | string[] | undefined) => (Array.isArray(v) ? v[index] : v);
+  const m = moduleLeds(serial)?.leds;
   const o = currentProfile()?.leds;
   const g = hub.config.leds;
-  return pick(o?.[kind]) ?? pick(g?.[kind]);
+  return pick(m?.[kind]) ?? pick(o?.[kind]) ?? pick(g?.[kind]);
 }

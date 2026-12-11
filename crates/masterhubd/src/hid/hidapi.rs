@@ -13,9 +13,9 @@ use masterhub_proto::{FEATURE_COMMAND, FEATURE_LEN, FeatureCommand, ModuleKind, 
 
 use super::ModuleInfo;
 #[cfg(target_os = "macos")]
-use super::macos::usb_ports;
+use super::macos::usb_location;
 #[cfg(windows)]
-use super::windows::usb_ports;
+use super::windows::usb_location;
 
 fn api() -> Result<&'static Mutex<HidApi>> {
     static API: OnceLock<Option<Mutex<HidApi>>> = OnceLock::new();
@@ -45,12 +45,8 @@ pub fn enumerate() -> Vec<ModuleInfo> {
         if found.iter().any(|m| m.path == path) {
             continue; // one entry per top-level collection
         }
-        found.push(ModuleInfo {
-            kind,
-            serial: d.serial_number().unwrap_or_default().to_owned(),
-            usb_ports: usb_ports(&path),
-            path,
-        });
+        let (usb_bus, usb_ports) = usb_location(&path).unzip();
+        found.push(ModuleInfo { kind, serial: d.serial_number().unwrap_or_default().to_owned(), usb_bus, usb_ports, path });
     }
     found.sort_by(|a, b| a.serial.cmp(&b.serial));
     found

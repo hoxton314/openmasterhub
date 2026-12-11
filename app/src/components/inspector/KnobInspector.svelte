@@ -1,7 +1,7 @@
 <!-- A knob: turn left/right, press, and its ring light. -->
 <script lang="ts">
   import { ArrowDown, ArrowUp, RotateCcw, RotateCw } from 'lucide-svelte';
-  import { currentProfile, edit, hasCapability, hub, knobMut } from '../../lib/hub.svelte';
+  import { currentControls, edit, hasCapability, hub, knobMut } from '../../lib/hub.svelte';
   import type { KnobConfig } from '../../lib/types';
   import InspectorSection from '../ui/InspectorSection.svelte';
   import ControlFooter from './ControlFooter.svelte';
@@ -20,7 +20,7 @@
   let unlocked = $state(false);
   let open = $state<string | null>(null);
   const shown = $derived<KnobConfig>(
-    (owner.kind === 'base' ? (baseConfig(owner, ctl) as KnobConfig | undefined) : currentProfile()?.knob?.find((k) => k.index === index)) ?? { index },
+    (owner.kind === 'base' ? (baseConfig(owner, ctl) as KnobConfig | undefined) : currentControls()?.knob?.find((k) => k.index === index)) ?? { index },
   );
   const readonly = $derived(owner.kind === 'base' || (owner.kind === 'claim' && !unlocked));
   const ring = $derived(hasCapability('knob_volume'));

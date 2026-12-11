@@ -1,6 +1,6 @@
 // Hub drawing geometry, in cells. Each module is drawn in its natural orientation; an SVG
 // transform places it on the Base (vertical frame) and rotates the Base to the user's view.
-
+import { orderBases } from './baseOrder';
 import type { ModuleKind, ModuleState, Placement } from './types';
 
 export const GRID_COLS = 4;
@@ -109,6 +109,8 @@ export const faderX = (i: number) => 0.4 + i * 0.8;
 export const U = 92;
 /** The Base's visible margin around its sockets. */
 export const BASE_MARGIN = 17;
+/** Space between two Bases on the canvas, in cells. */
+export const BASE_GAP = 1.2;
 
 export type Box = [x: number, y: number, w: number, h: number];
 
@@ -153,23 +155,14 @@ export interface PlacedModule {
 
 /**
  * Where every module sits on the canvas, shared by the editor and the read-only drawings so they
- * agree: the Base first, placed modules by socket and rotation, unplaced ones in a tray below.
+ * agree: each Base with its modules (by socket and rotation), Bases side by side, unplaced
+ * modules in a tray below.
  * `w`/`h` are the stage size in px including `pad`; `ox`/`oy` move the world into it.
  */
-export function layoutModules(modules: ModuleState[], rotation: number, pad: number, tray = true) {
-  const view = viewMatrix(rotation);
-  const mods = [...modules].sort((a, b) => Number(a.kind !== 'base') - Number(b.kind !== 'base'));
+export function layoutModules(modules: ModuleState[], rotation: number, pad: number, tray = true, order: string[] = []) {
   const placed: PlacedModule[] = [];
   const unplaced: ModuleState[] = [];
   const fp = (k: ModuleKind): Box => [0, 0, FOOTPRINT[k][0] * U, FOOTPRINT[k][1] * U];
-  for (const m of mods) {
-    const p = m.placement ?? (m.kind === 'base' ? { col: 0, row: 0, cols: GRID_COLS, rows: GRID_ROWS, rotation: 0 } : undefined);
-    if (p) {
-      const matrix = then(placementMatrix(p, m.kind), view);
-      placed.push({ m, matrix, unknown: false, bounds: boundsPx(matrix, fp(m.kind)) });
-    } else unplaced.push(m);
-  }
-  const rest = tray ? unplaced : [];
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const grow = ([x, y, w, h]: Box, extra = 0) => {
     x0 = Math.min(x0, x - extra);
@@ -177,8 +170,43 @@ export function layoutModules(modules: ModuleState[], rotation: number, pad: num
     x1 = Math.max(x1, x + w + extra);
     y1 = Math.max(y1, y + h + extra);
   };
-  for (const p of placed) grow(p.bounds, p.m.kind === 'base' ? BASE_MARGIN : 0);
-  if (!isFinite(x0)) grow(boundsPx(view, [0, 0, GRID_COLS * U, GRID_ROWS * U]), BASE_MARGIN);
+
+  // One group per Base, side by side in `order`, else the service's (the main Base first). A
+  // service that does not say which Base a module is on (older versions) knows only one.
+  const grouped = modules.some((m) => m.base);
+  const groups = new Map<string, ModuleState[]>();
+  for (const m of modules) {
+    const key = grouped ? m.base : '';
+    if (key === undefined || (!m.placement && m.kind !== 'base')) unplaced.push(m);
+    else groups.set(key, [...(groups.get(key) ?? []), m]);
+  }
+  let cursor = 0;
+  const keys = grouped ? orderBases(modules, order).filter((b) => groups.has(b)) : [...groups.keys()];
+  for (const group of keys.map((k) => groups.get(k)!)) {
+    const mods = [...group].sort((a, b) => Number(a.kind !== 'base') - Number(b.kind !== 'base'));
+    const base = mods.find((m) => m.kind === 'base');
+    const view = viewMatrix(base?.rotation ?? rotation);
+    const items = mods.map((m) => {
+      const p = m.placement ?? { col: 0, row: 0, cols: GRID_COLS, rows: GRID_ROWS, rotation: 0 };
+      return { m, matrix: then(placementMatrix(p, m.kind), view) };
+    });
+    // The group's left edge in cells, its Base's margin included.
+    let gx0 = Infinity;
+    for (const { m, matrix } of items) gx0 = Math.min(gx0, boundsPx(matrix, fp(m.kind))[0] - (m.kind === 'base' ? BASE_MARGIN : 0));
+    const shift = translate(cursor - gx0 / U, 0);
+    let gx1 = -Infinity;
+    for (const { m, matrix } of items) {
+      const moved = then(matrix, shift);
+      const bounds = boundsPx(moved, fp(m.kind));
+      placed.push({ m, matrix: moved, unknown: false, bounds });
+      grow(bounds, m.kind === 'base' ? BASE_MARGIN : 0);
+      gx1 = Math.max(gx1, bounds[0] + bounds[2] + (m.kind === 'base' ? BASE_MARGIN : 0));
+    }
+    cursor = gx1 / U + BASE_GAP;
+  }
+  if (!isFinite(x0)) grow(boundsPx(viewMatrix(rotation), [0, 0, GRID_COLS * U, GRID_ROWS * U]), BASE_MARGIN);
+
+  const rest = tray ? unplaced : [];
   let tx = x0 / U;
   const ty = y1 / U + 0.5;
   for (const m of rest) {

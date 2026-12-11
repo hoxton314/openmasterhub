@@ -29,11 +29,15 @@ PADS = [
     (15.4, 58.9), (47.2, 58.9), (78.9, 58.8),
 ]
 PADS = [(x, -y) for x, y in PADS]
-PAD = 6.1  # pad square
+PAD = 6.4  # pad square (caliper)
+PAD_DEPTH = 2.0  # socket well depth (caliper 2.01-2.03)
+PIN_PITCH = 2.5  # 2 x 2 spring pins (scan: 2.54 x 2.51)
+PIN_D = 0.5
+PIN_TOP = -1.0  # free spring-pin tips stand 1 mm above the well floor
 PAD10 = ((-37.1, 34.2), (19.6, 6.4))  # the 2 × 6 connector: centre, size
 
-# Locating holes: a checkerboard of cell centres.
-HOLE_D = 2.6
+# Locating domes: a checkerboard of cell centres (caliper: Ø3.5, 1.85 tall; 10 mm from a socket centre).
+DOME_D, DOME_H = 3.5, 1.85
 
 
 def hole_centres():
@@ -110,14 +114,9 @@ def main():
 
     cuts = []
     for i, (x, y) in enumerate(PADS):
-        cuts.append(c.cutter(f'cut_pad{i}', c.rounded_poly(PAD, PAD, 0.5, 2, x, y), -0.5, 1))
+        cuts.append(c.cutter(f'cut_pad{i}', c.rounded_poly(PAD, PAD, 0.5, 2, x, y), -PAD_DEPTH, 1))
     (px, py), (pw, ph) = PAD10
     cuts.append(c.cutter('cut_pad10', c.rounded_poly(pw, ph, 0.6, 2, px, py), -0.5, 1))
-    for i, (x, y) in enumerate(hole_centres()):
-        circ = [(x + HOLE_D / 2 * math.cos(a * math.pi / 12), y + HOLE_D / 2 * math.sin(a * math.pi / 12)) for a in range(24)]
-        cuts.append(c.cutter(f'cut_hole{i}', circ, -3, 1))
-        sink = [(x + 1.9 * math.cos(a * math.pi / 12), y + 1.9 * math.sin(a * math.pi / 12)) for a in range(24)]
-        cuts.append(c.cutter(f'cut_sink{i}', sink, -0.35, 1))
     logo = c.rounded_hex(SMALL_HEX, 2.2)
     cuts.append(c.cutter('cut_logo', c.offset(logo, 1.1), -0.6, 1))
     for side, u, _ in PORTS:
@@ -132,12 +131,17 @@ def main():
         cuts.append(g)
     c.boolean(body, cuts)
 
+    # Locating domes, joined into base_domes below.
+    for i, (x, y) in enumerate(hole_centres()):
+        d = c.prism(f'dome_{i:02d}', c.circle(DOME_D / 2, 32, x, y), -0.1, DOME_H, m_body, root)
+        c.bevelled(d, 0.9, seg=4)
+
     # Socket pads: dark floor with four gold contacts each.
     for i, (x, y) in enumerate(PADS):
-        c.prism(f'socket_{i:02d}', c.rounded_poly(PAD, PAD, 0.5, 2, x, y), -0.7, -0.5, m_pad, root)
-        for dx in (-1.25, 1.25):
-            for dy in (-1.1, 1.1):
-                c.prism(f'socket_{i:02d}_pin', c.rounded_poly(1.5, 0.7, 0.3, 3, x + dx, y + dy), -0.5, -0.3, m_pin, root)
+        c.prism(f'socket_{i:02d}', c.rounded_poly(PAD, PAD, 0.5, 2, x, y), -PAD_DEPTH - 0.2, -PAD_DEPTH, m_pad, root)
+        for dx in (-PIN_PITCH / 2, PIN_PITCH / 2):
+            for dy in (-PIN_PITCH / 2, PIN_PITCH / 2):
+                c.prism(f'socket_{i:02d}_pin', c.circle(PIN_D / 2, 16, x + dx, y + dy), -PAD_DEPTH, PIN_TOP, m_pin, root)
     c.prism('connector_12', c.rounded_poly(pw, ph, 0.6, 2, px, py), -0.7, -0.5, m_pad, root)
     for k in range(6):
         for dy in (-1.2, 1.2):
@@ -225,7 +229,7 @@ def main():
 
     # The small parts (116 pins alone) as one mesh per material: the app draws each mesh separately.
     keep = {'base_body', 'base_led_logo', 'base_led_edge'}
-    for mat, name in ((m_pin, 'base_pins'), (m_pad, 'base_sockets'), (m_port, 'base_ports'), (m_rubber, 'base_feet'), (m_print, 'base_print'), (m_ridge, 'base_ridge')):
+    for mat, name in ((m_body, 'base_domes'), (m_pin, 'base_pins'), (m_pad, 'base_sockets'), (m_port, 'base_ports'), (m_rubber, 'base_feet'), (m_print, 'base_print'), (m_ridge, 'base_ridge')):
         c.join(name, [ob for ob in root.children if ob.type == 'MESH' and ob.name not in keep and ob.data.materials[:1] == [mat]])
 
     root.scale = (0.001, 0.001, 0.001)  # mm → m in the GLB

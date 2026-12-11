@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { ctlId } from '../../components/editor/controls';
+import { moduleCtlId } from '../../components/editor/controls';
 import { FOOTPRINT, type Matrix } from '../geometry';
 import type { ControlRef } from '../model';
 import type { ModuleKind } from '../types';
@@ -116,7 +116,7 @@ const refOf = (u: Record<string, unknown>): ControlRef | undefined => {
   }
   return undefined;
 };
-const idOf = (r: ControlRef) => ctlId(r);
+const idOf = (serial: string, r: ControlRef) => moduleCtlId(serial, r);
 
 /** Any CSS colour → THREE.Color (via a canvas, so oklch() and friends work too). */
 function cssColor(css: string, fallback: string): THREE.Color {
@@ -308,7 +308,7 @@ export class HubView3D {
     root.traverse((o) => {
       const ref = refOf(o.userData);
       if (!ref) return;
-      const id = idOf(ref);
+      const id = idOf(spec.serial, ref);
       const prev = this.ctls.get(id);
       // The dial has two nodes (ring and glass): the ring moves, the glass only glows.
       if (prev && prev.serial === spec.serial) {
@@ -600,7 +600,7 @@ export class HubView3D {
     let ref: ControlRef | undefined;
     for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
       ref ??= refOf(o.userData);
-      if (typeof o.userData.serial === 'string') return ref ? { serial: o.userData.serial, ref, id: idOf(ref) } : { serial: o.userData.serial };
+      if (typeof o.userData.serial === 'string') return ref ? { serial: o.userData.serial, ref, id: idOf(o.userData.serial, ref) } : { serial: o.userData.serial };
     }
     return undefined;
   }

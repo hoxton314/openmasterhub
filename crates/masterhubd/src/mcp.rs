@@ -175,6 +175,9 @@ pub(crate) mod tests {
                 Request::GetModules => serde_json::to_value(vec![ModuleState {
                     kind: "keypad".into(),
                     serial: "SERIAL-NOT-SHOWN".into(),
+                    base: None,
+                    rotation: None,
+                    key_turn: None,
                     socket: Some("22".into()),
                     placement: None,
                     firmware: Some("1.0".into()),

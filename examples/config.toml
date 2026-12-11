@@ -249,6 +249,25 @@ side = "right"
 away = { keys = "pageup" }
 toward = { keys = "pagedown" }
 
+# With two keypads (or dials, knobs, ...) every one shows the controls above. Give one its own
+# by serial (`masterhubd --list`, or "Give it its own pages" on the module in the app). Its
+# pages don't fall through to the profile or to pinned keys, and its page keys page it alone.
+# [[profile.module]]
+# serial = "MHKP01AA000000000000"
+# name = "Right keypad"
+# [[profile.module.page]]
+# name = "Streaming"
+# [[profile.module.page.key]]
+# index = 0
+# label = "Scene 1"
+# press = { keys = "ctrl+f1" }
+#
+# A module can also have lights of its own, over the profile's per field ("Give it its own
+# lights" in the app), e.g. the second fader module's tracks in red:
+# [[profile.module]]
+# serial = "MHFD01AA000000000000"
+# leds = { fader = "#ff0000", brightness = { fader = 60 } }
+
 # ─────────────────────── OBS profile (active while OBS is focused) ───────────────────────
 [[profile]]
 name = "Streaming"

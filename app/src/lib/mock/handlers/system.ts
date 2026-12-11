@@ -5,6 +5,7 @@
 //   ?replug                              the keypad needs a replug (S06)
 //   ?vendor                              the vendor MasterHUB app is running (S06)
 //   ?firstrun                            the config has no `app.first_run_done` (S29)
+//   ?hubs=2                              a second Base with the same modules (portrait); its keypad has pages of its own
 
 import type { Snapshot } from '../../types';
 import type { MockContext, MockHandlers } from '../mock';
@@ -54,6 +55,20 @@ const own: MockHandlers = {
 export function init({ snapshot }: MockContext) {
   if (service) snapshot.online = false;
   if (params.get('modules') === 'none') snapshot.modules = [];
+  if (params.get('hubs') === '2') {
+    const main = snapshot.modules.find((m) => m.kind === 'base')?.serial;
+    for (const m of snapshot.modules) m.base = main;
+    const second = snapshot.modules.map((m) => ({ ...m, serial: m.serial.replace('DEMO1', 'DEMO2'), base: main?.replace('DEMO1', 'DEMO2') }));
+    for (const m of second) if (m.kind === 'base') m.rotation = 0;
+    snapshot.modules.push(...second);
+    // The second keypad has pages of its own in the first profile.
+    const keypad = second.find((m) => m.kind === 'keypad')?.serial;
+    const first = snapshot.config?.profile?.[0];
+    if (keypad && first) {
+      const key = (index: number, label: string, background: string) => ({ index, label, background, press: { keys: 'ctrl+f' + (index + 1) } });
+      first.module = [{ serial: keypad, name: 'Right keypad', page: [{ name: 'Streaming', key: [key(0, 'Scene 1', '#1e5eff'), key(1, 'Scene 2', '#1e5eff'), key(2, 'Mic', '#c62828')] }] }];
+    }
+  }
   if (params.has('replug')) for (const m of snapshot.modules) if (m.kind === 'keypad') m.needs_replug = true;
   if (params.has('oldfw'))
     for (const m of snapshot.modules)

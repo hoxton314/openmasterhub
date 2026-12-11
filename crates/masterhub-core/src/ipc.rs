@@ -80,6 +80,17 @@ pub struct ModuleState {
     /// `ModuleKind::name()`: base, keypad, fader, knob, roller, dial.
     pub kind: String,
     pub serial: String,
+    /// Serial of the Base the module sits on (its own for a Base); none when no Base above it is
+    /// connected. Modules are listed Base by Base, the main Base first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// A Base's rotation on the desk (0/90/180/270, as `HubState::rotation`); only on Bases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<u16>,
+    /// A keypad turned 180° from the first keypad (`layout::key_turn`): its key `n` in the config
+    /// is hardware key `14 - n`, so both read the same from the user's seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_turn: Option<u16>,
     /// USB socket below the Base's top hub, e.g. "22".
     pub socket: Option<String>,
     pub placement: Option<Placement>,
@@ -185,6 +196,10 @@ pub mod capability {
     pub const CONDITIONS: &str = "conditions";
     /// `[leds] knob_mute_red`.
     pub const KNOB_MUTE_RED: &str = "knob_mute_red";
+    /// `[[profile.module]]`: controls of one module's own, and `ModuleState::base`.
+    pub const MODULE_CONTROLS: &str = "module_controls";
+    /// `leds` in `[[profile.module]]`: lights of one module's own.
+    pub const MODULE_LEDS: &str = "module_leds";
 }
 
 /// One open window, for `get_open_windows`.

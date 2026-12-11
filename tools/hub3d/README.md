@@ -27,7 +27,7 @@ Controls carry `extras.control` (and `index` or `side`); LED parts carry `extras
 
 | GLB | Nodes |
 |---|---|
-| base | `base_body`, `base_led_logo` (glossy hex window), `base_led_edge` (side strip), `anchor_grid_origin`; the small parts are one mesh per material (`base_pins`, `base_sockets`, `base_ports`, `base_feet`, `base_print`, `base_ridge`) |
+| base | `base_body`, `base_domes` (locating domes), `base_led_logo` (glossy hex window), `base_led_edge` (side strip), `anchor_grid_origin`; the small parts are one mesh per material (`base_pins`, `base_sockets`, `base_ports`, `base_feet`, `base_print`, `base_ridge`) |
 | keypad | `key_00…14` (clear caps, row-major from top left), each with a `key_NN_screen` child: 15 mm square, UV 0..1, image top at +Y |
 | fader | `fader_0…4` caps (move along local Y by `extras.travel_mm`, 100 % at +Y), `fader_N_led` slot light |
 | knob | `knob_0…2` (pivot on the knob axis; 0 and 1 below, 2 above), `knob_N_led` rings |

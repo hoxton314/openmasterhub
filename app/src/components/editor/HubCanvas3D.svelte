@@ -6,13 +6,13 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { hub, ledColor } from '../../lib/hub.svelte';
+  import { hub, ledColor, selectOn, selectedOn } from '../../lib/hub.svelte';
   import { HubView3D, type Hit, type ViewPreset } from '../../lib/hub3d/scene';
   import { ctlLabel, hubScene } from '../../lib/hubScene.svelte';
   import { chosenTheme } from '../../lib/theme/theme.svelte';
   import { ui } from '../../lib/ui.svelte';
   import CanvasMarker, { type MarkerKind } from '../ui/CanvasMarker.svelte';
-  import { ctlId, neighbour, type Dir, type Spot } from './controls';
+  import { neighbour, type Dir, type Spot } from './controls';
 
   let { onfail }: { onfail?: (err: unknown) => void } = $props();
 
@@ -64,9 +64,9 @@
       view.setControl(c.id, {
         picture: kind === 'key' || kind === 'dial' ? scene.picture(c) : undefined,
         pictureTurn: scene.live ? 0 : c.rot,
-        led: kind === 'knob' || kind === 'fader' ? ledColor(kind, c.ref.index) : undefined,
+        led: kind === 'knob' || kind === 'fader' ? ledColor(kind, c.ref.index, c.serial) : undefined,
         fader: kind === 'fader' ? hub.faders[`${c.serial}/${c.ref.index}`] : undefined,
-        selected: ctlId(hub.selection) === c.id,
+        selected: selectedOn(c.serial, c.ref),
         flash: hub.flashes[c.flash],
       });
     }
@@ -106,8 +106,8 @@
     }
     return out;
   });
-  const spots = $derived<Spot[]>(scene.controls.filter((c) => projected[c.id]).map((c) => ({ id: c.id, sel: c.ref, cx: projected[c.id].cx, cy: projected[c.id].cy })));
-  const selectedCtl = $derived(scene.controls.find((c) => c.id === ctlId(hub.selection)));
+  const spots = $derived<Spot[]>(scene.controls.filter((c) => projected[c.id]).map((c) => ({ id: c.id, serial: c.serial, sel: c.ref, cx: projected[c.id].cx, cy: projected[c.id].cy })));
+  const selectedCtl = $derived(scene.controls.find((c) => selectedOn(c.serial, c.ref)));
 
   // ─── pointer: click selects (a drag orbits), hover highlights ───
   let down: { x: number; y: number; t: number } | undefined;
@@ -123,7 +123,10 @@
     select(view.pick(e.clientX, e.clientY));
   }
   function select(hit: Hit | undefined) {
-    hub.selection = hit?.ref ?? (hit ? { kind: 'module', serial: hit.serial } : { kind: 'none' });
+    // By id: a turned keypad's hardware key is another key in the config.
+    const ctl = hit?.id ? scene.controls.find((c) => c.id === hit.id) : undefined;
+    if (hit) selectOn(hit.serial, ctl?.ref ?? hit.ref ?? { kind: 'module', serial: hit.serial });
+    else hub.selection = { kind: 'none' };
   }
   let hoverFrame = 0;
   function pointermove(e: PointerEvent) {
@@ -147,10 +150,10 @@
     const dir = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, Dir>)[e.key];
     if (dir) {
       e.preventDefault();
-      const from = selectedCtl?.id ?? spots.find((s) => s.id.startsWith('key:'))?.id ?? spots[0]?.id;
+      const from = selectedCtl?.id ?? spots.find((s) => s.sel.kind === 'key')?.id ?? spots[0]?.id;
       if (!from) return;
       const next = selectedCtl ? neighbour(spots, from, dir) : spots.find((s) => s.id === from);
-      if (next) hub.selection = next.sel;
+      if (next) selectOn(next.serial, next.sel);
     } else if (e.key === 'Escape' && hub.selection.kind !== 'none') {
       hub.selection = { kind: 'none' };
     }

@@ -233,6 +233,24 @@ export interface Profile {
   fader?: FaderConfig[];
   knob?: KnobConfig[];
   roller?: RollerConfig[];
+  /** Modules with controls of their own in this profile (capability `module_controls`). */
+  module?: ModuleConfig[];
+}
+
+/** The controls of a profile, or of one module in it. */
+export type ControlSet = Pick<Profile, 'page' | 'folder' | 'dial' | 'fader' | 'knob' | 'roller'>;
+
+/**
+ * One module's own controls in a profile, by serial (a second keypad with its own pages). A
+ * module without one shows the profile's controls. They do not fall through to the profile,
+ * to a base profile or to pinned keys.
+ */
+export interface ModuleConfig extends ControlSet {
+  serial: string;
+  /** Name shown in the app ("Left keypad"). */
+  name?: string;
+  /** Lights of this module's own, over the profile's per field (capability `module_leds`). */
+  leds?: Leds;
 }
 
 export type Orientation = 'auto' | 'portrait' | 'landscape' | 'portrait_flipped' | 'landscape_flipped';
@@ -322,6 +340,13 @@ export type ModuleKind = 'base' | 'keypad' | 'fader' | 'knob' | 'roller' | 'dial
 export interface ModuleState {
   kind: ModuleKind;
   serial: string;
+  /** Serial of the Base it sits on (its own for a Base); unset with no Base above it, or from
+   *  a service that knows only one Base. */
+  base?: string;
+  /** A Base's rotation on the desk, as `HubState.rotation` (Bases only). */
+  rotation?: number;
+  /** A keypad turned 180° from the first keypad: its config key `n` is hardware key `14 - n`. */
+  key_turn?: number;
   socket?: string;
   placement?: Placement;
   firmware?: string;
@@ -387,7 +412,9 @@ export type Capability =
   | 'module_brightness'
   | 'obs'
   | 'conditions'
-  | 'knob_mute_red';
+  | 'knob_mute_red'
+  | 'module_controls'
+  | 'module_leds';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

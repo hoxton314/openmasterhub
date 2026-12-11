@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { AppWindow, ChevronDown, ChevronRight, Folder, LayoutGrid, Layers, PanelRight, Redo2, Search, Undo2 } from 'lucide-svelte';
-  import { currentPage, currentProfile, editProfile, editor, hub, isEditingLive, redo, setFollowLive, setProfile, showPage, undo, undoState } from '../../lib/hub.svelte';
+  import { currentControls, currentPage, currentProfile, editProfile, editor, hub, isEditingLive, redo, setFollowLive, setProfile, showPage, undo, undoState } from '../../lib/hub.svelte';
   import { profilesOf } from '../../lib/model';
   import { ui } from '../../lib/ui.svelte';
   import IconButton from '../ui/IconButton.svelte';
@@ -21,6 +21,8 @@
   const setup = $derived(shownSetup());
   const profile = $derived(currentProfile());
   const page = $derived(currentPage());
+  /** Pages of the profile, or of the picked module if it has its own. */
+  const controls = $derived(currentControls());
   const focused = $derived(hub.state.active_app?.split('.').pop());
   const isLive = $derived(isEditingLive());
   const isLiveSetup = $derived(setup.name === liveSetupName());
@@ -40,10 +42,10 @@
     return items;
   };
   const pageItems = (close: () => void): MenuEntry[] => [
-    ...(profile?.page ?? []).map((p) => ({ label: p.name, icon: LayoutGrid, checked: p.name === page?.name, onselect: () => (close(), showPage(p.name)) })),
-    ...(profile?.folder ?? []).map((p) => ({ label: p.name, icon: Folder, checked: p.name === page?.name, hint: 'folder', onselect: () => (close(), showPage(p.name)) })),
+    ...(controls?.page ?? []).map((p) => ({ label: p.name, icon: LayoutGrid, checked: p.name === page?.name, onselect: () => (close(), showPage(p.name)) })),
+    ...(controls?.folder ?? []).map((p) => ({ label: p.name, icon: Folder, checked: p.name === page?.name, hint: 'folder', onselect: () => (close(), showPage(p.name)) })),
   ];
-  const isFolder = $derived((profile?.folder ?? []).some((f) => f.name === page?.name));
+  const isFolder = $derived((controls?.folder ?? []).some((f) => f.name === page?.name));
 </script>
 
 {#snippet crumb(label: string, menu: (close: () => void) => MenuEntry[], opts: { icon?: typeof Layers; live?: boolean; last?: boolean; menuLabel: string })}

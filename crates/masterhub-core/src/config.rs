@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use masterhub_proto::Rgb;
+use masterhub_proto::{ModuleKind, Rgb};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -313,6 +313,96 @@ pub struct Profile {
     pub knobs: Vec<KnobConfig>,
     #[serde(default, rename = "roller", skip_serializing_if = "Vec::is_empty")]
     pub rollers: Vec<RollerConfig>,
+    /// Modules with controls of their own in this profile (a second keypad with its own pages).
+    #[serde(default, rename = "module", skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<ModuleConfig>,
+}
+
+/// One module's own controls in a profile, by serial: a second keypad with its own pages, a
+/// second dial with its own actions. A module without one shows the profile's controls, so
+/// every keypad shows the same pages unless one is given its own. Its controls do not fall
+/// through to the profile or to pinned keys; a base profile's section for the same module is
+/// used when the profile has none.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleConfig {
+    pub serial: String,
+    /// Name shown in the app ("Left keypad").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, rename = "page", skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<Page>,
+    #[serde(default, rename = "folder", skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial: Option<DialConfig>,
+    #[serde(default, rename = "fader", skip_serializing_if = "Vec::is_empty")]
+    pub faders: Vec<FaderConfig>,
+    #[serde(default, rename = "knob", skip_serializing_if = "Vec::is_empty")]
+    pub knobs: Vec<KnobConfig>,
+    #[serde(default, rename = "roller", skip_serializing_if = "Vec::is_empty")]
+    pub rollers: Vec<RollerConfig>,
+    /// LED overrides for this module only, applied per field over the profile's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leds: Option<Leds>,
+}
+
+impl ModuleConfig {
+    /// Whether it gives a module of `kind` controls of its own.
+    pub fn sets(&self, kind: ModuleKind) -> bool {
+        match kind {
+            ModuleKind::Keypad => !self.pages.is_empty() || !self.folders.is_empty(),
+            ModuleKind::Dial => self.dial.is_some(),
+            ModuleKind::Knob => !self.knobs.is_empty(),
+            ModuleKind::Fader => !self.faders.is_empty(),
+            ModuleKind::Roller => !self.rollers.is_empty(),
+            ModuleKind::Base => false,
+        }
+    }
+
+    /// Page `view`: the page at that position, or the folder of that name.
+    pub fn page_for(&self, view: PageView) -> Option<&Page> {
+        match view {
+            PageView::Folder(name) => self.folders.iter().find(|f| f.name == name),
+            PageView::Page(n) => self.pages.get(n),
+        }
+    }
+
+    fn controls(&self) -> Controls<'_> {
+        Controls { pages: &self.pages, folders: &self.folders, dial: self.dial.as_ref(), faders: &self.faders, knobs: &self.knobs, rollers: &self.rollers }
+    }
+}
+
+/// The controls of a profile, or of one of its module sections, for walking them alike.
+#[derive(Debug, Clone, Copy)]
+pub struct Controls<'a> {
+    pub pages: &'a [Page],
+    pub folders: &'a [Page],
+    pub dial: Option<&'a DialConfig>,
+    pub faders: &'a [FaderConfig],
+    pub knobs: &'a [KnobConfig],
+    pub rollers: &'a [RollerConfig],
+}
+
+impl<'a> Controls<'a> {
+    pub fn keys(&self) -> impl Iterator<Item = &'a KeyConfig> + use<'a> {
+        self.pages.iter().chain(self.folders).flat_map(|p| &p.keys)
+    }
+
+    /// Faces of keys and the dial.
+    pub fn faces(&self) -> impl Iterator<Item = &'a Face> + use<'a> {
+        self.keys().map(|k| &k.face).chain(self.dial.map(|d| &d.face))
+    }
+
+    pub fn actions(&self) -> impl Iterator<Item = &'a Action> + use<'a> {
+        self.keys()
+            .flat_map(|k| [&k.press, &k.release])
+            .chain(self.dial.into_iter().flat_map(|d| [&d.cw, &d.ccw, &d.press, &d.release, &d.long_press]))
+            .chain(self.faders.iter().map(|f| &f.change))
+            .chain(self.knobs.iter().flat_map(|k| [&k.cw, &k.ccw, &k.press, &k.release]))
+            .chain(self.rollers.iter().flat_map(|r| [&r.away, &r.toward]))
+            .flatten()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -400,6 +490,20 @@ pub enum LedEffect {
 impl Leds {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Apply the fields `o` sets (brightness per module or LED).
+    pub fn overlay(&mut self, o: &Leds) {
+        self.base = o.base.or(self.base);
+        self.fader = o.fader.clone().or(self.fader.take());
+        self.knob = o.knob.clone().or(self.knob.take());
+        self.brightness = match (&self.brightness, &o.brightness) {
+            (Some(b), Some(over)) => Some(b.overlay(over)),
+            (b, over) => over.clone().or(b.clone()),
+        };
+        self.knob_volume = o.knob_volume.or(self.knob_volume);
+        self.knob_mute_red = o.knob_mute_red.or(self.knob_mute_red);
+        self.rules = o.rules.clone().or(self.rules.take());
     }
 }
 
@@ -1035,6 +1139,12 @@ impl Config {
         p.page_for(view)?.key(index)
     }
 
+    /// The section giving module `serial` (of `kind`) its own controls in `profile`: the
+    /// profile's, else its nearest base's. `None`: the module shows the profile's controls.
+    pub fn module_of(&self, profile: &str, serial: &str, kind: ModuleKind) -> Option<&ModuleConfig> {
+        self.profile(profile).into_iter().chain(self.bases(profile)).flat_map(|p| &p.modules).find(|m| m.serial == serial && m.sets(kind))
+    }
+
     /// The dial of `profile`, inherited from a base if it sets none.
     pub fn dial_of(&self, profile: &str) -> Option<&DialConfig> {
         match self.supplier(profile, PageView::Page(0), None, ControlRef::Dial) {
@@ -1064,16 +1174,19 @@ impl Config {
         let mut leds = self.leds.clone();
         let chain = self.profile(profile).into_iter().chain(self.bases(profile)).collect::<Vec<_>>();
         for o in chain.iter().rev().filter_map(|p| p.leds.as_ref()) {
-            leds.base = o.base.or(leds.base);
-            leds.fader = o.fader.clone().or(leds.fader);
-            leds.knob = o.knob.clone().or(leds.knob);
-            leds.brightness = match (&leds.brightness, &o.brightness) {
-                (Some(b), Some(over)) => Some(b.overlay(over)),
-                (b, over) => over.clone().or(b.clone()),
-            };
-            leds.knob_volume = o.knob_volume.or(leds.knob_volume);
-            leds.knob_mute_red = o.knob_mute_red.or(leds.knob_mute_red);
-            leds.rules = o.rules.clone().or(leds.rules);
+            leds.overlay(o);
+        }
+        leds
+    }
+
+    /// LED colours of module `serial` in `profile`: [`Config::leds_of`] with the module's own
+    /// sections (of the bases, farthest first, then of the profile) applied per field.
+    pub fn leds_for(&self, profile: &str, serial: &str) -> Leds {
+        let mut leds = self.leds_of(profile);
+        let chain = self.profile(profile).into_iter().chain(self.bases(profile)).collect::<Vec<_>>();
+        let own = chain.iter().rev().flat_map(|p| &p.modules).filter(|m| m.serial == serial).filter_map(|m| m.leds.as_ref());
+        for o in own {
+            leds.overlay(o);
         }
         leds
     }
@@ -1642,13 +1755,13 @@ impl Config {
     pub fn parse_unchecked(text: &str, base_dir: &Path) -> Result<Self> {
         let mut cfg: Config = toml::from_str(text)?;
         for profile in &mut cfg.profiles {
-            let faces = profile
-                .pages
-                .iter_mut()
-                .chain(profile.folders.iter_mut())
-                .flat_map(|p| p.keys.iter_mut().map(|k| &mut k.face))
-                .chain(profile.dial.iter_mut().map(|d| &mut d.face));
-            for face in faces {
+            let own = profile.pages.iter_mut().chain(profile.folders.iter_mut()).flat_map(|p| p.keys.iter_mut().map(|k| &mut k.face));
+            let own = own.chain(profile.dial.iter_mut().map(|d| &mut d.face));
+            let modules = profile.modules.iter_mut().flat_map(|m| {
+                let keys = m.pages.iter_mut().chain(m.folders.iter_mut()).flat_map(|p| p.keys.iter_mut().map(|k| &mut k.face));
+                keys.chain(m.dial.iter_mut().map(|d| &mut d.face))
+            });
+            for face in own.chain(modules) {
                 if let Some(img) = &mut face.image {
                     *img = expand(base_dir, img);
                 }
@@ -1688,8 +1801,7 @@ impl Config {
         if ["keypad", "dial"].iter().any(|s| self.backlight.of(s) > 100) {
             bail!("backlight must be 0..=100");
         }
-        let led_sets = std::iter::once(&self.leds).chain(self.profiles.iter().filter_map(|p| p.leds.as_ref()));
-        for leds in led_sets {
+        for leds in self.led_sets() {
             if let Some(b) = &leds.brightness {
                 b.check()?;
             }
@@ -1711,8 +1823,10 @@ impl Config {
             .profiles
             .iter()
             .flat_map(|p| {
-                let keys = p.pages.iter().chain(&p.folders).flat_map(|pg| &pg.keys).map(move |k| (p.name.clone(), &k.when, &k.active));
-                keys.chain(p.dial.iter().map(move |d| (p.name.clone(), &d.when, &d.active)))
+                p.control_sets().flat_map(move |c| {
+                    let keys = c.keys().map(move |k| (p.name.clone(), &k.when, &k.active));
+                    keys.chain(c.dial.map(move |d| (p.name.clone(), &d.when, &d.active)))
+                })
             })
             .chain(self.pinned.iter().map(|p| ("pinned key".to_owned(), &p.key.when, &p.key.active)));
         for (owner, when, active) in states {
@@ -1731,37 +1845,50 @@ impl Config {
             if !names.insert(p.name.as_str()) {
                 bail!("profile {:?} defined twice", p.name);
             }
-            for page in p.pages.iter().chain(&p.folders) {
-                let mut seen = [false; 15];
-                for k in &page.keys {
-                    if k.index > 14 {
-                        bail!("{}/{}: key index {} out of range 0..=14", p.name, page.name, k.index);
-                    }
-                    if std::mem::replace(&mut seen[k.index as usize], true) {
-                        bail!("{}/{}: key {} configured twice", p.name, page.name, k.index);
+            let mut serials = std::collections::HashSet::new();
+            if let Some(m) = p.modules.iter().find(|m| !serials.insert(m.serial.as_str())) {
+                bail!("{}: module {:?} configured twice", p.name, m.serial);
+            }
+            let own = p.control_sets().next().expect("a profile has its own controls");
+            for (i, set) in p.control_sets().enumerate() {
+                let who = match i {
+                    0 => p.name.clone(),
+                    i => format!("{} (module {})", p.name, p.modules[i - 1].name.as_deref().unwrap_or(&p.modules[i - 1].serial)),
+                };
+                for page in set.pages.iter().chain(set.folders) {
+                    let mut seen = [false; 15];
+                    for k in &page.keys {
+                        if k.index > 14 {
+                            bail!("{who}/{}: key index {} out of range 0..=14", page.name, k.index);
+                        }
+                        if std::mem::replace(&mut seen[k.index as usize], true) {
+                            bail!("{who}/{}: key {} configured twice", page.name, k.index);
+                        }
                     }
                 }
-            }
-            if let Some(f) = p.faders.iter().find(|f| f.index > 4) {
-                bail!("{}: fader index {} out of range 0..=4", p.name, f.index);
-            }
-            if let Some(k) = p.knobs.iter().find(|k| k.index > 2) {
-                bail!("{}: knob index {} out of range 0..=2", p.name, k.index);
-            }
-            for action in p.actions() {
-                match action {
-                    Action::Folder(f) if !p.folders.iter().any(|x| &x.name == f) => {
-                        bail!("{}: folder {f:?} does not exist", p.name)
+                if let Some(f) = set.faders.iter().find(|f| f.index > 4) {
+                    bail!("{who}: fader index {} out of range 0..=4", f.index);
+                }
+                if let Some(k) = set.knobs.iter().find(|k| k.index > 2) {
+                    bail!("{who}: knob index {} out of range 0..=2", k.index);
+                }
+                // Page actions of a module with its own pages go to those; others to the profile's.
+                let nav = if set.pages.is_empty() && set.folders.is_empty() { own } else { set };
+                for action in set.actions() {
+                    match action {
+                        Action::Folder(f) if !nav.folders.iter().any(|x| &x.name == f) => {
+                            bail!("{who}: folder {f:?} does not exist")
+                        }
+                        Action::Page(pg)
+                            if pg != "next" && pg != "prev" && !nav.pages.iter().any(|x| &x.name == pg) =>
+                        {
+                            bail!("{who}: page {pg:?} does not exist")
+                        }
+                        Action::Volume(v) if VolumeChange::parse(&v.level, None).is_none() => {
+                            bail!("{who}: volume {:?} must be like \"+2\", \"-2\", \"40\" or \"{{value}}\"", v.level)
+                        }
+                        _ => {}
                     }
-                    Action::Page(pg)
-                        if pg != "next" && pg != "prev" && !p.pages.iter().any(|x| &x.name == pg) =>
-                    {
-                        bail!("{}: page {pg:?} does not exist", p.name)
-                    }
-                    Action::Volume(v) if VolumeChange::parse(&v.level, None).is_none() => {
-                        bail!("{}: volume {:?} must be like \"+2\", \"-2\", \"40\" or \"{{value}}\"", p.name, v.level)
-                    }
-                    _ => {}
                 }
             }
         }
@@ -1830,8 +1957,8 @@ impl Config {
             }
         }
         for p in &self.profiles {
-            let faces = p.pages.iter().chain(&p.folders).flat_map(|pg| &pg.keys).map(|k| &k.face).chain(p.dial.iter().map(|d| &d.face));
-            if faces.filter_map(|f| f.widget.as_ref()).any(|w| w.refresh == Some(0)) {
+            let mut faces = p.control_sets().flat_map(|c| c.faces());
+            if faces.any(|f| f.widget.as_ref().is_some_and(|w| w.refresh == Some(0))) {
                 bail!("{}: widget refresh must be at least 1 second", p.name);
             }
         }
@@ -1950,16 +2077,22 @@ impl Config {
     /// Whether anything talks to OBS: an `[obs]` section, an `obs` action or an `obs` widget.
     /// Every `when` condition: of keys, pinned keys, dials and LED rules.
     pub fn conditions(&self) -> impl Iterator<Item = &Condition> {
-        let keys = self.profiles.iter().flat_map(|p| p.pages.iter().chain(&p.folders)).flat_map(|p| &p.keys).chain(self.pinned.iter().map(|p| &p.key));
-        let dials = self.profiles.iter().filter_map(|p| p.dial.as_ref()).filter_map(|d| d.when.as_ref());
-        let leds = std::iter::once(&self.leds).chain(self.profiles.iter().filter_map(|p| p.leds.as_ref()));
-        keys.filter_map(|k| k.when.as_ref()).chain(dials).chain(leds.flat_map(|l| l.rules.iter().flatten()).map(|r| &r.when))
+        let sets = || self.profiles.iter().flat_map(Profile::control_sets);
+        let keys = sets().flat_map(|c| c.keys()).chain(self.pinned.iter().map(|p| &p.key));
+        let dials = sets().filter_map(|c| c.dial).filter_map(|d| d.when.as_ref());
+        let leds = self.led_sets().flat_map(|l| l.rules.iter().flatten()).map(|r| &r.when);
+        keys.filter_map(|k| k.when.as_ref()).chain(dials).chain(leds)
+    }
+
+    /// Every LED section: global, of profiles and of their modules.
+    fn led_sets(&self) -> impl Iterator<Item = &Leds> {
+        let profiles = self.profiles.iter().flat_map(|p| p.leds.iter().chain(p.modules.iter().filter_map(|m| m.leds.as_ref())));
+        std::iter::once(&self.leds).chain(profiles)
     }
 
     pub fn uses_obs(&self) -> bool {
         let pinned = self.pinned.iter().map(|p| &p.key);
-        let keys = self.profiles.iter().flat_map(|p| p.pages.iter().chain(&p.folders)).flat_map(|p| &p.keys).chain(pinned.clone());
-        let faces = keys.map(|k| &k.face).chain(self.profiles.iter().filter_map(|p| p.dial.as_ref()).map(|d| &d.face));
+        let faces = self.profiles.iter().flat_map(Profile::control_sets).flat_map(|c| c.faces()).chain(pinned.clone().map(|k| &k.face));
         let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release]).flatten());
         !self.obs.is_empty()
             || self.conditions().any(|c| matches!(c, Condition::Obs { .. }))
@@ -1969,18 +2102,15 @@ impl Config {
 }
 
 impl Profile {
-    /// Every action configured in this profile.
+    /// Every action configured in this profile, its module sections included.
     pub fn actions(&self) -> impl Iterator<Item = &Action> {
-        self.pages
-            .iter()
-            .chain(&self.folders)
-            .flat_map(|p| &p.keys)
-            .flat_map(|k| [&k.press, &k.release])
-            .chain(self.dial.iter().flat_map(|d| [&d.cw, &d.ccw, &d.press, &d.release, &d.long_press]))
-            .chain(self.faders.iter().map(|f| &f.change))
-            .chain(self.knobs.iter().flat_map(|k| [&k.cw, &k.ccw, &k.press, &k.release]))
-            .chain(self.rollers.iter().flat_map(|r| [&r.away, &r.toward]))
-            .flatten()
+        self.control_sets().flat_map(|c| c.actions())
+    }
+
+    /// The profile's own controls, then each module section's.
+    pub fn control_sets(&self) -> impl Iterator<Item = Controls<'_>> {
+        let own = Controls { pages: &self.pages, folders: &self.folders, dial: self.dial.as_ref(), faders: &self.faders, knobs: &self.knobs, rollers: &self.rollers };
+        std::iter::once(own).chain(self.modules.iter().map(ModuleConfig::controls))
     }
 }
 
@@ -2624,5 +2754,78 @@ active = { label = "Games muted" }
             assert!(Config::parse(&rule(b), Path::new(".")).is_err(), "{b}");
         }
         assert!(Config::parse(&rule("when={muted={}}\nled='base'\ncolor='#ff0000'"), Path::new(".")).is_ok());
+    }
+
+    #[test]
+    fn modules_with_lights_of_their_own() {
+        let text = r##"
+[leds]
+fader = "#0000ff"
+brightness = 50
+[[profile]]
+name = "Base"
+[[profile.module]]
+serial = "F2"
+leds = { fader = "#00ff00" }
+[[profile]]
+name = "A"
+base = "Base"
+[profile.leds]
+knob = "#ffffff"
+[[profile.module]]
+serial = "F2"
+leds = { brightness = { fader = [100, 0] } }
+"##;
+        let c = Config::parse(text, Path::new(".")).unwrap();
+        let mine = c.leds_for("A", "F2");
+        assert_eq!(mine.fader, Some(OneOrMany::One(Color::parse("#00ff00").unwrap())));
+        assert_eq!(mine.knob, Some(OneOrMany::One(Color::parse("#ffffff").unwrap())));
+        let b = mine.brightness.unwrap();
+        assert_eq!((b.level("fader", 0), b.level("fader", 1), b.level("fader", 2)), (Some(100), Some(0), None));
+        assert_eq!(b.level("knob", 0), Some(50));
+        // Another fader module keeps the profile's lights.
+        assert_eq!(c.leds_for("A", "F1"), c.leds_of("A"));
+        // A section with lights only gives no controls.
+        assert!(c.module_of("A", "F2", ModuleKind::Fader).is_none());
+    }
+
+    #[test]
+    fn modules_with_controls_of_their_own() {
+        let text = r#"
+[[profile]]
+name = "Base"
+[[profile.module]]
+serial = "D2"
+dial = { cw = { keys = "a" } }
+
+[[profile]]
+name = "A"
+base = "Base"
+[[profile.page]]
+name = "Main"
+[[profile.module]]
+serial = "K2"
+name = "Left keypad"
+[[profile.module.page]]
+name = "Own"
+[[profile.module.page.key]]
+index = 0
+press = { page = "Own" }
+"#;
+        let c = Config::parse(text, Path::new(".")).unwrap();
+        assert_eq!(c.module_of("A", "K2", ModuleKind::Keypad).and_then(|m| m.name.as_deref()), Some("Left keypad"));
+        // Only for the kind it sets, and inherited from a base.
+        assert!(c.module_of("A", "K2", ModuleKind::Dial).is_none());
+        assert!(c.module_of("A", "D2", ModuleKind::Dial).is_some());
+        assert!(c.module_of("A", "K1", ModuleKind::Keypad).is_none());
+        let bad = [
+            // A page only the profile has.
+            text.replace(r#"press = { page = "Own" }"#, r#"press = { page = "Main" }"#),
+            text.replace(r#"name = "Left keypad""#, "name = \"Left keypad\"\nbogus = 1"),
+            text.replace("[[profile.module.page]]", "[[profile.module]]\nserial = \"K2\"\n[[profile.module.page]]"),
+        ];
+        for b in bad {
+            assert!(Config::parse(&b, Path::new(".")).is_err(), "{b}");
+        }
     }
 }

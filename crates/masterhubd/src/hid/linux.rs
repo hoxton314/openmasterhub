@@ -26,11 +26,13 @@ pub fn enumerate() -> Vec<ModuleInfo> {
                 return None;
             }
             let serial = uevent.lines().find_map(|l| l.strip_prefix("HID_UNIQ="))?.to_owned();
+            let usb = usb_name(&e.path());
             Some(ModuleInfo {
                 kind: ModuleKind::from_pid(pid)?,
                 serial,
                 path: Path::new("/dev").join(e.file_name()).display().to_string(),
-                usb_ports: usb_name(&e.path()).and_then(|n| ports_from_sysfs(&n)),
+                usb_bus: usb.as_deref().and_then(|n| n.split_once('-')).map(|(bus, _)| bus.to_owned()),
+                usb_ports: usb.as_deref().and_then(ports_from_sysfs),
             })
         })
         .collect();

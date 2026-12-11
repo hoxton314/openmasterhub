@@ -20,6 +20,9 @@ export const ctlId = (c: ControlRef | Selection): string => {
   }
 };
 
+/** A control on one module: unique when several modules of a kind are connected. */
+export const moduleCtlId = (serial: string, c: ControlRef): string => `${serial}/${ctlId(c)}`;
+
 export const sameSel = (a: Selection, b: Selection) => ctlId(a) === ctlId(b);
 
 /** A short name for what an action does, shown under knobs and rollers. */
@@ -47,6 +50,8 @@ export type Dir = 'left' | 'right' | 'up' | 'down';
 
 export interface Spot {
   id: string;
+  /** The module it is on. */
+  serial: string;
   sel: Selection;
   cx: number;
   cy: number;

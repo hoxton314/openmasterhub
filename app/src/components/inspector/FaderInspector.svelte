@@ -1,7 +1,7 @@
 <!-- A fader: its live position, what moving it does, and its track light. -->
 <script lang="ts">
   import { Move } from 'lucide-svelte';
-  import { currentProfile, faderMut, hub } from '../../lib/hub.svelte';
+  import { currentControls, faderMut, hub } from '../../lib/hub.svelte';
   import type { FaderConfig } from '../../lib/types';
   import InspectorSection from '../ui/InspectorSection.svelte';
   import ControlFooter from './ControlFooter.svelte';
@@ -19,7 +19,7 @@
   let unlocked = $state(false);
   let open = $state<string | null>('move');
   const shown = $derived<FaderConfig>(
-    (owner.kind === 'base' ? (baseConfig(owner, ctl) as FaderConfig | undefined) : currentProfile()?.fader?.find((f) => f.index === index)) ?? { index },
+    (owner.kind === 'base' ? (baseConfig(owner, ctl) as FaderConfig | undefined) : currentControls()?.fader?.find((f) => f.index === index)) ?? { index },
   );
   const readonly = $derived(owner.kind === 'base' || (owner.kind === 'claim' && !unlocked));
   const serial = $derived(hub.modules.find((m) => m.kind === 'fader')?.serial ?? '');

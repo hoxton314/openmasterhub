@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { describeControls, neighbour, type Spot } from './controls';
 
-const spot = (id: string, cx: number, cy: number): Spot => ({ id, sel: { kind: 'none' }, cx, cy });
+const spot = (id: string, cx: number, cy: number): Spot => ({ id, serial: 'S', sel: { kind: 'none' }, cx, cy });
 
 describe('neighbour', () => {
   const spots = [spot('a', 0, 0), spot('b', 70, 0), spot('c', 140, 0), spot('d', 0, 70), spot('e', 300, 300)];

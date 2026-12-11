@@ -6,11 +6,12 @@
 <script lang="ts">
   import { DIAL_PX, FOOTPRINT, KNOB_PX, ROLLER_PX, U, cssMatrix, faderBox, keyBox, layoutModules, type Box } from '../../lib/geometry';
   import { hub } from '../../lib/hub.svelte';
+  import { ui } from '../../lib/ui.svelte';
   import type { ModuleState } from '../../lib/types';
 
   let { modules = hub.modules, rotation = hub.state.rotation ?? 90, width = 260, height = 260, highlight }: { modules?: ModuleState[]; rotation?: number; width?: number; height?: number; highlight?: string } = $props();
 
-  const layout = $derived(layoutModules(modules, rotation, 14, false));
+  const layout = $derived(layoutModules(modules, rotation, 14, false, ui.baseOrder));
   const scale = $derived(Math.min(width / layout.w, height / layout.h));
   const kit = (m: ModuleState): Box[] => {
     switch (m.kind) {

@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import { ArrowDown, ChevronsUpDown, Layers, Plus } from 'lucide-svelte';
-  import { editProfile, editor, hub, showPage } from '../../lib/hub.svelte';
+  import { currentControls, editProfile, editor, hub, showPage } from '../../lib/hub.svelte';
   import { games, refreshGames } from '../../lib/games.svelte';
   import { avatarColor, fallbackOf, profilesOf } from '../../lib/model';
   import type { Profile } from '../../lib/types';
@@ -40,8 +40,10 @@
   }
   const live = (p: Profile) => isLiveSetup && hub.state.profile === p.name;
 
-  const pages = $derived(hub.config.profile?.find((p) => p.name === selectedProfile)?.page ?? []);
-  const folders = $derived(hub.config.profile?.find((p) => p.name === selectedProfile)?.folder ?? []);
+  // The edited profile's pages, or those of the module picked on the canvas if it has its own.
+  const controls = $derived(currentControls());
+  const pages = $derived(controls?.page ?? []);
+  const folders = $derived(controls?.folder ?? []);
   const currentPageName = $derived(editor.page || pages[0]?.name);
 </script>
 

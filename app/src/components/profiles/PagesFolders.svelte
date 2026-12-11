@@ -4,9 +4,9 @@
 -->
 <script lang="ts">
   import { ArrowLeft, ChevronLeft, ChevronRight, Folder, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-svelte';
-  import { currentProfile, edit, editor, showPage, toastUndo } from '../../lib/hub.svelte';
-  import { renamePage } from '../../lib/model';
-  import type { Action, KeyConfig, Page, Profile } from '../../lib/types';
+  import { controlsMut, currentControls, currentProfile, edit, editedLane, editor, showPage, toastUndo } from '../../lib/hub.svelte';
+  import { renamePageIn } from '../../lib/model';
+  import type { Action, ControlSet, KeyConfig, Page } from '../../lib/types';
   import { ui } from '../../lib/ui.svelte';
   import Button from '../ui/Button.svelte';
   import Card from '../ui/Card.svelte';
@@ -20,13 +20,16 @@
   import TemplatePreview from './TemplatePreview.svelte';
 
   const profile = $derived(currentProfile());
-  const pages = $derived(profile?.page ?? []);
-  const folders = $derived(profile?.folder ?? []);
+  /** The profile's pages, or those of the module picked on the canvas if it has its own. */
+  const controls = $derived(currentControls());
+  const lane = $derived(editedLane());
+  const pages = $derived(controls?.page ?? []);
+  const folders = $derived(controls?.folder ?? []);
 
   type Where = { page: string; key: number };
   const press = (k: KeyConfig): Action[] => [k.press, k.release].filter((a): a is Action => !!a);
   /** Keys that open `folder` (`{ folder }`) or page (`{ page }`), as "key 14 on Views". */
-  function openers(p: Profile, kind: 'folder' | 'page', name: string): Where[] {
+  function openers(p: ControlSet, kind: 'folder' | 'page', name: string): Where[] {
     const out: Where[] = [];
     for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) if (press(k).some((a) => kind in a && (a as Record<string, unknown>)[kind] === name)) out.push({ page: pg.name, key: k.index + 1 });
     return out;
@@ -37,15 +40,8 @@
   // ── mutations ──
   const names = $derived([...pages, ...folders].map((p) => p.name));
 
-  function mutate(f: (p: Profile) => void, label: string) {
-    const name = profile?.name;
-    edit(
-      (c) => {
-        const p = (c.profile ?? []).find((x) => x.name === name);
-        if (p) f(p);
-      },
-      { label },
-    );
+  function mutate(f: (p: ControlSet) => void, label: string) {
+    edit((c) => f(controlsMut(c)), { label });
   }
 
   function move(from: number, to: number) {
@@ -84,8 +80,7 @@
         if (!n || n === pg.name) return;
         if (names.includes(n)) return ui.toast({ text: `“${n}” is already a page or folder.`, kind: 'warning' });
         const old = pg.name;
-        const prof = profile?.name;
-        edit((c) => renamePage(c, prof!, old, n), { label: `Rename ${old}` });
+        mutate((p) => renamePageIn(p, old, n), `Rename ${old}`);
         if (editor.page === old) editor.page = n;
       },
     });
@@ -93,7 +88,7 @@
 
   function remove(pg: Page, kind: 'page' | 'folder') {
     if (kind === 'page' && pages.length < 2) return ui.toast({ text: 'A profile keeps at least one page.', kind: 'warning' });
-    const by = profile ? openers(profile, kind, pg.name) : [];
+    const by = controls ? openers(controls, kind, pg.name) : [];
     ui.confirm({
       title: `Delete ${kind} ${pg.name}?`,
       body: `${keysIn(pg)} set key${keysIn(pg) === 1 ? '' : 's'} on it will go.${by.length ? ` ${by.length} key${by.length > 1 ? 's open' : ' opens'} it and will do nothing.` : ''} Ctrl+Z restores it.`,
@@ -142,7 +137,7 @@
   {:else}
     <header>
       <div class="titles">
-        <h1 class="t-title">{profile.name} · pages and folders</h1>
+        <h1 class="t-title">{profile.name}{lane ? ` · ${lane.module.name || 'own keypad'}` : ''} · pages and folders</h1>
         <span class="muted t-small">{count}</span>
       </div>
       <Button icon={ArrowLeft} onclick={back}>Back to editor</Button>
@@ -169,7 +164,7 @@
                 <GripVertical size={14} class="grip" />
                 <div class="grow">
                   <b>{pg.name}</b>
-                  <span class="muted t-small">Page {i + 1}{openers(profile, 'page', pg.name).length ? ` · opened by key ${openers(profile, 'page', pg.name)[0].key}` : ''}</span>
+                  <span class="muted t-small">Page {i + 1}{openers(controls ?? profile, 'page', pg.name).length ? ` · opened by key ${openers(controls ?? profile, 'page', pg.name)[0].key}` : ''}</span>
                 </div>
                 {@render more(pg, 'page', i)}
               </div>
@@ -185,7 +180,7 @@
       <p class="muted t-small">Opened by a key, left with Back. Not part of the cycle.</p>
       <ol class="cards">
         {#each folders as f, i (f.name)}
-          {@const by = openers(profile, 'folder', f.name)}
+          {@const by = openers(controls ?? profile, 'folder', f.name)}
           {@const bk = backKey(f)}
           <li>
             <Card padding={10} label={f.name}>
