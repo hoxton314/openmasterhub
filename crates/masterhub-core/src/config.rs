@@ -230,8 +230,8 @@ pub enum ReleasePolicy {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Orientation {
-    /// Follow the Base's tilt sensor when it reports; landscape until then. The sensor is
-    /// silent while the Base lies flat, so in practice this is often plain landscape.
+    /// Follow the Base's tilt sensor when it reports; landscape until then. The sensor reports
+    /// only while the Base sits at a stand's angle, so flat on a desk this stays as it was.
     #[default]
     Auto,
     Portrait,

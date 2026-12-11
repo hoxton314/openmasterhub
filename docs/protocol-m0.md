@@ -295,10 +295,11 @@ The device sends a report whenever any fader moves, and each report carries all 
 
 | byte | meaning |
 |------|---------|
-| `data[0]` | orientation: `1` = horizontal, anything else = vertical (which physical edge is down is unconfirmed) |
+| `data[0]` | orientation: `1` = horizontal, anything else = vertical |
 
-The Base has no key events in this SDK. On firmware 02.00.04.00 the event is sent only on some
-orientation changes and never while the Base lies flat; it is not repeated periodically.
+The Base has no key events in this SDK. On firmware 02.00.04.00 the event repeats about every
+0.5 s while the Base sits at the stand's angle (`1` landscape, `0` portrait) and stops while it lies
+flat or stands upright; see `PROTOCOL.md` for the stray readings sent while it moves.
 
 ## 5. Feature reports (GET only)
 

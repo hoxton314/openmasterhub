@@ -11,7 +11,6 @@ anyhow = "1.0.104"
 base64 = "0.23.1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif"] }
 interprocess = "2.4.5"
-jiff = "0.2.38"
 log = "0.4.34"
 masterhub-proto = { path = "../masterhub-proto" }
 serde = { version = "1.0.229", features = ["derive"] }

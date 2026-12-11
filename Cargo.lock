@@ -2441,7 +2441,6 @@ dependencies = [
  "base64 0.23.1",
  "image",
  "interprocess",
- "jiff",
  "libc",
  "log",
  "masterhub-proto",
