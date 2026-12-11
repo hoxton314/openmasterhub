@@ -94,9 +94,6 @@ Still open:
 
 - Action library: media controls without `playerctl`.
 - Focus tracking beyond Hyprland and KDE on Linux: GNOME (extension), Sway (IPC).
-- Base tilt sensor: input `0x2B` is sent only on some changes and never while the Base lies flat,
-  and feature `0x35` is empty, so `auto` stays landscape until a report arrives. Still to confirm:
-  which edge down gives `1` (issue 13 reports it may be inverted).
 - Confirm which physical roller is "left" when the roller module is rotated.
 - More than one Base: `masterhubd` assumes a single Base (`base_serial()` in
   `crates/masterhubd/src/controller.rs` takes the first one it finds). Supporting several means

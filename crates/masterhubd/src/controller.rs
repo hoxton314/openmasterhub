@@ -186,6 +186,8 @@ pub struct Controller {
     folders: Vec<String>,
     /// Last orientation reported by the Base's sensor, if any.
     sensor_horizontal: Option<bool>,
+    /// Filters the sensor's passing readings out, per Base (see [`TiltFilter`]).
+    tilt: HashMap<String, TiltFilter>,
     active_app: Option<String>,
     active_title: Option<String>,
     anims: HashMap<(String, u8), Anim>,
@@ -281,7 +283,8 @@ impl Controller {
             s.config_path = config_path.clone();
         }
         if config.orientation.is_auto() {
-            // The sensor only reports some changes and nothing while the Base lies flat.
+            // The sensor reports only while the Base sits at a stand's angle, and only after a
+            // few readings in a row (see `TiltFilter`).
             log::info!(
                 "orientation = \"auto\": no tilt sensor reading yet, assuming landscape \
                  (set orientation in the config to pin it)"
@@ -300,6 +303,7 @@ impl Controller {
             page: 0,
             folders: Vec::new(),
             sensor_horizontal: None,
+            tilt: HashMap::new(),
             active_app: None,
             active_title: None,
             anims: HashMap::new(),
@@ -397,8 +401,15 @@ impl Controller {
                 self.publish_modules();
             }
             Msg::Disconnected { serial } => {
-                if self.modules.remove(&serial).is_some() {
+                if let Some(m) = self.modules.remove(&serial) {
                     log::info!("{serial} disconnected");
+                    if m.info.kind == ModuleKind::Base {
+                        self.tilt.remove(&serial);
+                        // A Base plugged in later starts from landscape again, as at startup.
+                        if self.base_serial().is_none() && self.sensor_horizontal.take().is_some() {
+                            self.publish_state();
+                        }
+                    }
                     self.anims.retain(|(s, _), _| s != &serial);
                     self.snapshot.lock().unwrap().displays.retain(|(s, _), _| s != &serial);
                     self.publish_modules();
@@ -2055,6 +2066,10 @@ impl Controller {
             InputReport::DialTurn(r) => events.push(("dial", 0, if r == Rotation::Clockwise { "cw" } else { "ccw" }, None)),
             InputReport::DialButton { pressed } => events.push(("dial", 0, if pressed { "down" } else { "up" }, None)),
             InputReport::BaseOrientation { horizontal } => {
+                let Some(horizontal) = self.tilt.entry(serial.to_owned()).or_default().reading(horizontal, Instant::now())
+                else {
+                    return;
+                };
                 if self.sensor_horizontal != Some(horizontal) {
                     log::info!("Base tilt sensor: {}", if horizontal { "landscape" } else { "portrait" });
                     self.sensor_horizontal = Some(horizontal);
@@ -2431,6 +2446,33 @@ fn reported_status(old: Option<Status>, new: Status, background: bool) -> Status
 /// a lost hook event).
 fn waited_too_long(status: Status, idle: bool, silent: Duration) -> bool {
     status == Status::Working && idle && silent >= BACKGROUND_TIMEOUT
+}
+
+/// The Base's tilt sensor, measured on hardware: while the Base sits at a stand's angle it
+/// repeats its orientation every ~0.5 s (`1` landscape, `0` portrait); lying flat or standing
+/// upright it goes quiet. While it is being moved it can send a reading or two that match
+/// neither the old position nor the new one, and the last of them may be all there is once it
+/// lies flat. A reading counts only once it has come [`TILT_REPEATS`] times in a row, each
+/// within [`TILT_GAP`] of the one before, which the steady stream on a stand does within ~1.5 s.
+/// The gap keeps stray readings from separate moves, with silence between them, from adding up.
+#[derive(Debug, Default)]
+struct TiltFilter {
+    last: Option<(bool, Instant)>,
+    count: u8,
+}
+
+const TILT_REPEATS: u8 = 3;
+/// Twice the stream's ~0.5 s interval.
+const TILT_GAP: Duration = Duration::from_secs(1);
+
+impl TiltFilter {
+    /// The orientation once `horizontal` has repeated enough, else `None`.
+    fn reading(&mut self, horizontal: bool, now: Instant) -> Option<bool> {
+        let streaming = self.last.is_some_and(|(h, at)| h == horizontal && now.saturating_duration_since(at) <= TILT_GAP);
+        self.count = if streaming { self.count.saturating_add(1) } else { 1 };
+        self.last = Some((horizontal, now));
+        (self.count >= TILT_REPEATS).then_some(horizontal)
+    }
 }
 
 #[cfg(test)]
@@ -2847,5 +2889,39 @@ cw = { volume = { level = "+2", app = "discord" } }
         c.handle(Msg::Conditions(HashMap::from([(discord, true)])));
         assert_eq!(c.active_rule(&rules, LedZone::Knob(0)).unwrap().color, Color::parse("#ff0000"));
         assert!(c.active_rule(&rules, LedZone::Knob(1)).is_none());
+    }
+
+    #[test]
+    fn tilt_ignores_passing_readings() {
+        // Based on the recordings: landscape on the stand, then laid flat with one stray
+        // portrait reading and silence, then portrait on the stand. Readings come every 0.5 s.
+        let mut t = TiltFilter::default();
+        let mut now = Instant::now();
+        let mut feed = |t: &mut TiltFilter, rs: &[u8]| {
+            rs.iter()
+                .filter_map(|&r| {
+                    now += Duration::from_millis(500);
+                    t.reading(r == 1, now)
+                })
+                .last()
+        };
+        assert_eq!(feed(&mut t, &[1, 1]), None);
+        assert_eq!(feed(&mut t, &[1, 1, 1, 1]), Some(true));
+        assert_eq!(feed(&mut t, &[0]), None);
+        assert_eq!(feed(&mut t, &[0, 1, 1, 1]), Some(true), "two stray portrait readings, then landscape");
+        assert_eq!(feed(&mut t, &[0, 0, 0, 0]), Some(false));
+    }
+
+    #[test]
+    fn tilt_strays_from_separate_moves_do_not_add_up() {
+        // Laid flat three times, each move leaving one stray portrait reading, then silence.
+        let mut t = TiltFilter::default();
+        let start = Instant::now();
+        for (i, secs) in [0, 60, 120].into_iter().enumerate() {
+            assert_eq!(t.reading(false, start + Duration::from_secs(secs)), None, "stray {i}");
+        }
+        // Two quick strays in one move, then a third a while later.
+        assert_eq!(t.reading(false, start + Duration::from_millis(180_200)), None);
+        assert_eq!(t.reading(false, start + Duration::from_secs(200)), None);
     }
 }

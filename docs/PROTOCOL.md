@@ -106,11 +106,16 @@ Detailed specs (vendor reverse-engineering, see the note at the top of each):
 - It sends one report per click.
 
 **Base (`01f6`):** input `01 2b 01 00 01` (orientation, 1 = horizontal).
-- On firmware 02.00.04.00 it is sent only on some changes, never while the Base is stationary, and
-  not at all while it lies flat (a gravity sensor has nothing to measure then). There is no reading
-  at startup, and feature `0x35` returns an empty payload, so it cannot be polled either.
-- Whether `1` means "long edge down" when the Base is propped up is unconfirmed; one report (issue 13)
-  saw `1` with the Base standing upright.
+- On firmware 02.00.04.00, measured with the official stand: while the Base sits at the stand's
+  angle (or is held at that angle without it) it repeats its orientation about every 0.5 s, `1` on
+  the landscape stand position and `0` on the portrait one. Lying flat, or standing upright on any
+  of its four edges, it is silent, so portrait is only sensed on the stand.
+- While the Base is being moved it can send one or two readings that match neither position (a
+  `0` when laid flat from landscape, a `1` when stood on an edge, as issue 13 saw). Sometimes that
+  stray reading is the last one before it goes quiet, so the service counts a reading only after
+  three in a row, each within 1 s of the one before.
+- There is no reading at startup until the stream begins, and feature `0x35` returns an empty
+  payload, so it cannot be polled either.
 
 **M0 firmware info** (feature `0x2D` = bootloader, `0x2E`/`0x2F` = application): `[id 0f crc:4 "vv.vv.vv.vv"]`.
 - Base: 02.00.04.00
