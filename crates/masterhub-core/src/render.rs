@@ -37,6 +37,9 @@ pub enum LiveData {
     /// A dial card on a profile or setup switch, and the dial picker: a small `caption`
     /// ("SETUP"), the `name`, a `sub` line, inside a ring in the setup colour.
     Card { caption: String, name: String, sub: String, ring: Color },
+    /// A question on the dial (the MCP `ask` tool): who asks in small capitals on top, the
+    /// question in up to four lines at the largest size that fits, a ring in `ring`.
+    Question { caption: String, text: String, ring: Color },
     /// A status that is on or off, e.g. OBS recording: like `Text`, on a background of `lit`
     /// while on and in dimmed text while off.
     Lamp { text: String, caption: Option<String>, lit: Option<Color> },
@@ -197,6 +200,28 @@ impl Renderer {
                 self.text(&mut img, &caption.to_uppercase(), s * 0.31, s * 0.075, s * 0.6, dim(white));
                 self.two_lines(&mut img, name, s * 0.5, s * 0.15, s * 0.72, white);
                 self.text(&mut img, sub, s * 0.69, s * 0.065, s * 0.66, dim(white));
+            }
+            Some(LiveData::Question { caption, text, ring }) => {
+                img = RgbImage::from_pixel(size, size, Rgb([0, 0, 0]));
+                draw_circle(&mut img, *ring);
+                let white = Color::new(255, 255, 255);
+                self.text(&mut img, &caption.to_uppercase(), s * 0.22, s * 0.065, s * 0.5, dim(white));
+                if self.font.is_some() {
+                    for scale in [0.13, 0.11, 0.095, 0.08] {
+                        let px = s * scale;
+                        let step = px * 1.12;
+                        let width = s * 0.68;
+                        let (lines, truncated) = wrap(text, 4, |_, line| self.measure(line, px) <= width);
+                        if truncated && scale > 0.08 {
+                            continue;
+                        }
+                        let top = s * 0.53 - step * (lines.len() as f32 - 1.0) / 2.0;
+                        for (i, line) in lines.iter().enumerate() {
+                            self.text(&mut img, line, top + step * i as f32, px, width, white);
+                        }
+                        break;
+                    }
+                }
             }
             None => {
                 let over = face.label_over_image == Some(true) && face.label.is_some();
@@ -1076,5 +1101,38 @@ mod lamp_tests {
         let off = r.render_rgb(&Face::default(), 72, None, Some(&lamp(None)));
         assert!(on.get_pixel(1, 1).0[0] > 150 && on.get_pixel(1, 1).0[1] < 60);
         assert_eq!(off.get_pixel(1, 1).0, [0, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod dial_session_tests {
+    use super::*;
+
+    /// Set `OMH_PREVIEW_DIR` to also write the faces as PNGs, to look at.
+    fn keep(img: &RgbImage, name: &str) {
+        if let Some(dir) = std::env::var_os("OMH_PREVIEW_DIR") {
+            img.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    }
+
+    #[test]
+    fn questions_shrink_before_they_are_cut() {
+        let r = Renderer::new(None);
+        let q = |text: &str| LiveData::Question { caption: "openmasterhub".into(), text: text.into(), ring: Color::new(0xff, 0x40, 0) };
+        let short = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&q("Ship it?")));
+        let long = r.render_rgb(
+            &Face::default(),
+            DIAL_SIZE,
+            None,
+            Some(&q("Apply the migration to the production database now, or wait for the backup to finish first?")),
+        );
+        keep(&short, "dial-question-short");
+        keep(&long, "dial-question-long");
+        // Nothing drawn in the corners, outside the round screen.
+        for img in [&short, &long] {
+            for (x, y) in [(2, 2), (DIAL_SIZE - 3, 2), (2, DIAL_SIZE - 3), (DIAL_SIZE - 3, DIAL_SIZE - 3)] {
+                assert_eq!(img.get_pixel(x, y).0, [0, 0, 0]);
+            }
+        }
     }
 }
