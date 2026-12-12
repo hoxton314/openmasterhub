@@ -34,7 +34,7 @@ pub fn spawn(controller: Sender<Msg>) {
                         }
                     }
                     None if !warned => {
-                        log::debug!("Sway not detected; watching for it");
+                        log::info!("Sway not detected; watching for it");
                         warned = true;
                     }
                     None => {}

@@ -95,8 +95,8 @@ A setup is a set of profiles plus how they switch:
 - **Follow** changes the profile with the app in front. Give each profile window classes (or
   `.exe` names on Windows) with `*` wildcards, pick them from the windows open right now, and
   try a window to see which profile it would get. Works on Hyprland, Sway (the Wayland app id,
-  or the class for XWayland windows) and KDE Plasma (the KWin script loads by itself), on Windows and on macOS (the frontmost app's bundle id, such as
-  `com.obsproject.obs-studio`).
+  or the class for XWayland windows) and KDE Plasma (the KWin script loads by itself), on
+  Windows and on macOS (the frontmost app's bundle id, such as `com.obsproject.obs-studio`).
 - **Manual** keeps the profiles in order and ignores focus: step through *Starting soon → Live →
   BRB → Ending* from the dial, a key or a shortcut.
 - **Hybrid** follows the app until you **pin** a profile, and the pin lets go on a timeout, the
