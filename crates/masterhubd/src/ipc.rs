@@ -159,6 +159,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::MODULE_LEDS,
     capability::BASE_ORIENTATION,
     capability::MEDIA,
+    capability::SESSION_NOTE,
 ];
 
 /// Live-surface claim ids, unique for the service's lifetime.
@@ -245,6 +246,10 @@ fn handle(
         }
         Request::SetStatus { source, status, pid, background, detail } => {
             controller.send(Msg::SetStatus { source, status, pid, background, detail })?;
+            json(())
+        }
+        Request::SetNote { source, note } => {
+            controller.send(Msg::SetNote { source, note })?;
             json(())
         }
         Request::GetOpenApps => json(crate::focus::open_apps()?),
@@ -458,6 +463,7 @@ mod tests {
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
             capability::FIRMWARE_UPDATE, capability::OBS, capability::CONDITIONS, capability::KNOB_MUTE_RED,
             capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,
+            capability::SESSION_NOTE,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));
     }

@@ -431,7 +431,8 @@ export type Capability =
   | 'module_leds'
   | 'base_orientation'
   | 'media'
-  | 'hyprland_dpms';
+  | 'hyprland_dpms'
+  | 'session_note';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

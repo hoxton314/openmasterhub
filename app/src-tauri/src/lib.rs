@@ -176,6 +176,8 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
             checked: false,
             above: None,
             below: None,
+            doing: None,
+            progress: None,
         },
         other => LiveData::Gauge { fraction: 0.42, text: "42%".into(), caption: other.title().split(' ').next().unwrap_or("").to_owned() },
     });

@@ -85,7 +85,19 @@ shapes as the config file ([`examples/config.toml`](../examples/config.toml)), a
 `{"label": "Mute", "press": {"keys": "ctrl+shift+m"}}`; the tool schemas list every field.
 
 Live (change what the hub shows, not the config): `switch_setup`, `switch_profile`, `show_page`,
-`pin_profile`, `release_pin`.
+`pin_profile`, `release_pin`, `set_status`.
+
+## Session progress
+
+Call `set_status` with a short note such as
+`{"text":"Testing profiles","done":3,"total":5}`. Omit both counts for text
+alone. Keep the note to one line of at most 160 characters.
+The note clears when the turn ends or when you send `{"text":null}`.
+
+The service must recognize the session that launched this MCP server.
+Currently [Claude Code](CLAUDE_CODE.md#a-session-on-the-dial) provides that
+identity through its session files.
+The agent cannot choose a target session or change permission state.
 
 ## Safety
 
