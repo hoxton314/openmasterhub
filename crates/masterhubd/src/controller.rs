@@ -42,7 +42,7 @@ pub enum Msg {
     Input { serial: String, report: InputReport },
     ActiveApp(String),
     /// The focused window's title; sent just before its `ActiveApp` (and when it changes).
-    /// Only the Hyprland backend sends it so far.
+    /// Only the Hyprland and Sway backends send it so far.
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     ActiveTitle(String),
     /// A validated config from the app (IPC) (already saved to disk) with its TOML text.

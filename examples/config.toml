@@ -49,7 +49,7 @@
 #   steam = true
 #
 # The first profile is the default. Other profiles activate when the focused window's class
-# matches one of their `apps` (Hyprland or KDE window class, the .exe name on Windows or the
+# matches one of their `apps` (Hyprland, Sway or KDE window class, the .exe name on Windows or the
 # bundle id on macOS; case-insensitive, * wildcards).
 #
 # Setups (written by the app). Without [[setup]] there is one setup, "Default", that works as

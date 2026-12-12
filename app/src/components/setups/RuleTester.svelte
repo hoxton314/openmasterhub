@@ -67,7 +67,7 @@
       <span class="t-small muted">{windows.loaded ? 'No windows found.' : 'Looking for windows…'}</span>
     {/each}
   </div>
-  <p class="note t-chip faint"><Info size={13} /><span>Window class on Linux (Hyprland, KDE), the .exe name on Windows. Focus tracking depends on your desktop.</span></p>
+  <p class="note t-chip faint"><Info size={13} /><span>Window class on Linux (Hyprland, Sway, KDE), the .exe name on Windows. Focus tracking depends on your desktop.</span></p>
 </InspectorSection>
 
 <style>

@@ -549,7 +549,7 @@ pub fn system_checks(state: State<AppState>) -> Vec<Check> {
         Ok(SystemInfo { focus_backend: Some(b), .. }) => check("focus", "Focus tracking", "success", "Works", format!("following the focused window through {}", backend_name(&b))),
         Ok(_) => Check {
             help: Some("masterhubd ctl profile NAME switches by hand".into()),
-            ..check("focus", "Focus tracking", "warning", "Limited", "Per-app profiles need Hyprland, KDE Plasma or Windows. Elsewhere, switch profiles by hand or from the tray.")
+            ..check("focus", "Focus tracking", "warning", "Limited", "Per-app profiles need Hyprland, Sway, KDE Plasma or Windows. Elsewhere, switch profiles by hand or from the tray.")
         },
         Err(_) => check("focus", "Focus tracking", "off", "Unknown", "needs the service"),
     });
@@ -584,6 +584,7 @@ pub fn system_checks(state: State<AppState>) -> Vec<Check> {
 fn backend_name(b: &str) -> &str {
     match b {
         "hyprland" => "Hyprland",
+        "sway" => "Sway",
         "kwin" => "KWin",
         "win32" => "Windows",
         "macos" => "macOS",

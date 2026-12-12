@@ -94,9 +94,9 @@ the look without the hub.
 
 ## Platform notes
 
-- **Window following** uses masterhubd's focus backends: Hyprland or KDE on Linux, the
-  foreground program on Windows.
-- **Window titles** (`class@title`) come only from the Hyprland backend so far.
+- **Window following** uses masterhubd's focus backends: Hyprland, Sway or KDE on Linux,
+  the foreground program on Windows.
+- **Window titles** (`class@title`) come from the Hyprland and Sway backends only so far.
 - **WoW's live strip** is read with `grim` and `hyprctl` on Linux (Hyprland), and with GDI on
   Windows.
 - **Readouts:** GPU readouts use `nvidia-smi`. CPU and the music player (`playerctl`) are
