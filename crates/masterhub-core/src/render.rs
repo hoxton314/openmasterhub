@@ -150,13 +150,19 @@ impl Renderer {
                 }
             }
             Some(LiveData::Media { title, artist, art }) => {
+                // On the dial a long title wraps upward, so the cover is shaded from its top.
+                let block = if size == DIAL_SIZE { self.title_layout(&img, title, s * 0.61) } else { None };
                 if let Some(art) = art {
                     let cover = image::imageops::resize(art, size, size, FilterType::Triangle);
                     blend_over(&mut img, &cover, 0, 0, 1.0);
-                    darken_bottom(&mut img);
+                    darken_bottom(&mut img, block.as_ref().map(|(_, px, top, _)| (top - px, px * 0.5)));
                 }
                 if size == DIAL_SIZE {
-                    self.title_block(&mut img, title, s * 0.61, fg);
+                    if let Some((lines, px, top, step)) = &block {
+                        for (i, line) in lines.iter().enumerate() {
+                            self.text(&mut img, line, top + step * i as f32, *px, s * 0.9, fg);
+                        }
+                    }
                     self.text(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg));
                 } else {
                     self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
@@ -198,7 +204,7 @@ impl Renderer {
                     let (x, y) = ((size.saturating_sub(pic.width())) / 2, (size.saturating_sub(pic.height())) / 2);
                     if over {
                         blend_over(&mut img, pic, x, y, 1.0);
-                        darken_bottom(&mut img);
+                        darken_bottom(&mut img, None);
                     } else if face.label.is_some() {
                         // Shrink the picture to leave room for the label underneath.
                         let small = image::imageops::resize(pic, size * 2 / 3, size * 2 / 3, FilterType::Triangle);
@@ -232,13 +238,14 @@ impl Renderer {
         Ok(out)
     }
 
-    /// The now-playing title on the round dial, kept readable: the largest of a few sizes at
-    /// which it fits in one to three lines inside the circle; at the smallest size, three lines
-    /// with the last cut by `…`. Never smaller than that.
-    fn title_block(&self, img: &mut RgbImage, text: &str, center_y: f32, fg: Color) {
+    /// Lay out the now-playing title on the round dial, kept readable: the largest of a few
+    /// sizes at which it fits in one to three lines inside the circle; at the smallest size,
+    /// three lines with the last cut by `…`. Never smaller than that. Returns the lines, their
+    /// `px`, the centre of the first line and the line step.
+    fn title_layout(&self, img: &RgbImage, text: &str, center_y: f32) -> Option<(Vec<String>, f32, f32, f32)> {
         let text = text.trim();
         if self.font.is_none() || text.is_empty() {
-            return;
+            return None;
         }
         let s = img.width() as f32;
         let sizes = [s * 0.12, s * 0.108, s * 0.096];
@@ -265,14 +272,11 @@ impl Renderer {
                 }
             }
         }
-        let (lines, px, top, step) = chosen.unwrap_or_else(|| {
+        Some(chosen.unwrap_or_else(|| {
             let px = sizes[sizes.len() - 1];
             let (lines, _, top, step) = layout(px, 3);
             (lines, px, top, step)
-        });
-        for (i, line) in lines.iter().enumerate() {
-            self.text(img, line, top + step * i as f32, px, s * 0.9, fg);
-        }
+        }))
     }
 
     /// Width of `text` at `px`.
@@ -395,6 +399,18 @@ fn wrap(text: &str, max_lines: usize, fits: impl Fn(usize, &str) -> bool) -> (Ve
             n -= 1;
         }
         if n == 0 {
+            // Nothing fits on this line: end the previous one with `…` instead.
+            if let Some(previous) = lines.pop() {
+                let mut chars: Vec<char> = previous.chars().collect();
+                while !chars.is_empty() {
+                    let cand = format!("{}…", chars.iter().collect::<String>().trim_end());
+                    if fits(lines.len(), &cand) {
+                        lines.push(cand);
+                        break;
+                    }
+                    chars.pop();
+                }
+            }
             break;
         }
         // Prefer breaking after a space unless that wastes most of the line.
@@ -601,10 +617,15 @@ fn draw_ring(img: &mut RgbImage, fraction: f32, accent: Color) {
     }
 }
 
-fn darken_bottom(img: &mut RgbImage) {
+/// Darken the bottom of cover art so text over it stays readable. With `shade = (start, ramp)`,
+/// also darken from row `start` down, fading in over `ramp` px, for text that reaches higher.
+fn darken_bottom(img: &mut RgbImage, shade: Option<(f32, f32)>) {
     let h = img.height() as f32;
     for (_, y, p) in img.enumerate_pixels_mut() {
-        let t = ((y as f32 / h - 0.45) / 0.55).clamp(0.0, 1.0) * 0.8;
+        let mut t = ((y as f32 / h - 0.45) / 0.55).clamp(0.0, 1.0) * 0.8;
+        if let Some((start, ramp)) = shade {
+            t = t.max(((y as f32 - start) / ramp).clamp(0.0, 1.0) * 0.6);
+        }
         for c in p.0.iter_mut() {
             *c = (*c as f32 * (1.0 - t)) as u8;
         }
@@ -737,6 +758,21 @@ mod tests {
     }
 
     #[test]
+    fn long_titles_stay_readable_on_bright_covers() {
+        let renderer = dial_renderer();
+        let live = LiveData::Media {
+            title: "An extremely long song title that cannot possibly fit".into(),
+            artist: "Somebody".into(),
+            art: Some(RgbaImage::from_pixel(16, 16, image::Rgba([200, 200, 200, 255]))),
+        };
+        let img = renderer.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&live));
+        // The cover is grey (200); only the white title reaches 250.
+        let top = img.rows().position(|row| row.into_iter().any(|p| p[0] >= 250)).expect("a title") as u32;
+        let darkest = (0..DIAL_SIZE).map(|x| img.get_pixel(x, top)[0]).min().unwrap();
+        assert!(darkest < 120, "cover behind the title's first row is not darkened ({darkest})");
+    }
+
+    #[test]
     fn picture_labels_and_card_captions_shrink_without_truncation() {
         let renderer = dial_renderer();
         let size = DIAL_SIZE as f32;
@@ -816,6 +852,9 @@ mod tests {
         assert!(!wrap("To Be Continued…", 2, fits).1);
         assert!(wrap("Continued… extra", 1, fits).1);
         assert_eq!(wrap("wide", 1, |_, _| false), (Vec::new(), true));
+        // No room on the second line: the first one carries the `…`.
+        let first_only = |index: usize, text: &str| index == 0 && text.chars().count() <= 10;
+        assert_eq!(wrap("openmasterhub-protocol", 2, first_only), (vec!["openmaste…".to_owned()], true));
     }
 
     #[test]
