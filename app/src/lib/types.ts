@@ -189,6 +189,7 @@ export interface Leds {
   knob_volume?: boolean;
   /** Knob rings change colour while their turn action's target is muted (capability `knob_mute_red`). */
   knob_mute_red?: boolean;
+  /** Colour for `knob_mute_red` (capability `knob_mute_color`), red when unset. */
   knob_mute_color?: string;
   /** `[[leds.rule]]` (capability `conditions`). A profile's list replaces the global one. */
   rule?: LedRule[];

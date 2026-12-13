@@ -79,8 +79,7 @@
 # | "prev" }, { profile = "next" | "prev" }, { pin = "toggle" | "release" },
 # { keys = { combo = "o", hold = 700 } }; dial `long_press`; faces `fit = "fit" | "fill" |
 # "center"`, `label_over_image`, widget `refresh = <seconds>`; [status] `blink_on_setup`;
-# [leds] knob_mute_color = "#ff8080" overrides the red used when knob_mute_red = true.
-# [leds] `knob_volume`, `knob_mute_red`; and [app] for the app's own settings (theme, …).
+# [leds] `knob_volume`, `knob_mute_red`, `knob_mute_color`; and [app] for the app's own settings (theme, …).
 
 # OBS Studio's WebSocket server (Tools → WebSocket Server Settings in OBS), for obs actions
 # and widgets. Both optional: url defaults to ws://127.0.0.1:4455.

@@ -531,8 +531,8 @@ impl Leds {
             (b, over) => over.clone().or(b.clone()),
         };
         self.knob_volume = o.knob_volume.or(self.knob_volume);
-        self.knob_mute_color = o.knob_mute_color.or(self.knob_mute_color);
         self.knob_mute_red = o.knob_mute_red.or(self.knob_mute_red);
+        self.knob_mute_color = o.knob_mute_color.or(self.knob_mute_color);
         self.rules = o.rules.clone().or(self.rules.take());
     }
 }
@@ -2936,6 +2936,26 @@ active = { label = "Games muted" }
             assert!(Config::parse(&rule(b), Path::new(".")).is_err(), "{b}");
         }
         assert!(Config::parse(&rule("when={muted={}}\nled='base'\ncolor='#ff0000'"), Path::new(".")).is_ok());
+    }
+
+    #[test]
+    fn knob_lights_inherit_the_mute_colour_unless_overridden() {
+        let mut c = Config::parse(r##"
+[leds]
+knob_mute_color = "#ff8080"
+[[profile]]
+name = "A"
+[[profile.module]]
+serial = "K1"
+leds = { knob = "#ffffff" }
+[[profile.module]]
+serial = "K2"
+leds = { knob_mute_color = "#ffaa00" }
+"##, Path::new(".")).unwrap();
+        assert_eq!(c.leds_for("A", "K1").knob_mute_color, Color::parse("#ff8080"));
+        c.leds.knob_mute_color = Color::parse("#aa0000");
+        assert_eq!(c.leds_for("A", "K1").knob_mute_color, c.leds.knob_mute_color);
+        assert_eq!(c.leds_for("A", "K2").knob_mute_color, Color::parse("#ffaa00"));
     }
 
     #[test]
