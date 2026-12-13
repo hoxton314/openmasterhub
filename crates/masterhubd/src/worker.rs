@@ -14,7 +14,7 @@ use crate::hid::{HidDevice, ModuleInfo};
 
 /// Commands from the controller to a worker.
 pub enum DeviceCmd {
-    Image { target: ImageTarget, jpeg: Arc<Vec<u8>> },
+    Image { target: ImageTarget, jpeg: Arc<Vec<u8>>, written: Option<Arc<std::sync::OnceLock<std::time::Instant>>> },
     /// Raw 64-byte output reports (LED commands).
     Output(Vec<Vec<u8>>),
     Backlight(u8),
@@ -122,9 +122,9 @@ impl Worker {
         let mut cmds: Vec<DeviceCmd> = Vec::new();
         loop {
             match rx.try_recv() {
-                Ok(DeviceCmd::Image { target, jpeg }) => {
+                Ok(DeviceCmd::Image { target, jpeg, written }) => {
                     cmds.retain(|c| !matches!(c, DeviceCmd::Image { target: t, .. } if *t == target));
-                    cmds.push(DeviceCmd::Image { target, jpeg });
+                    cmds.push(DeviceCmd::Image { target, jpeg, written });
                 }
                 // LED reports: a newer one for the same command and LED replaces the older,
                 // so a fast stream of LED changes can't back up behind the 4 ms pacing.
@@ -149,9 +149,12 @@ impl Worker {
                 break;
             }
             match cmd {
-                DeviceCmd::Image { target, jpeg } => {
+                DeviceCmd::Image { target, jpeg, written } => {
                     for pkt in image_packets(target, &jpeg) {
                         self.dev.write_output(&pkt)?;
+                    }
+                    if let Some(done) = written {
+                        let _ = done.set(std::time::Instant::now());
                     }
                 }
                 DeviceCmd::Output(reports) => {

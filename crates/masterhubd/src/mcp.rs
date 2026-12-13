@@ -5,7 +5,7 @@
 //! process holds no state and never opens a module. It refuses to start, and refuses each tool
 //! call, unless the config has `[app] mcp = true` (Settings › AI agents in the app).
 
-mod ask;
+pub(crate) mod ask;
 mod tools;
 
 pub(crate) use ask::claim_priority;

@@ -107,8 +107,12 @@ fn question_controls() -> Controls {
     Controls { keys: (0..MAX_CHOICES as u8).collect(), dial: true, ..Default::default() }
 }
 
+pub(crate) fn is_question(name: &str, program: Option<&str>) -> bool {
+    name == QUESTION_NAME && program == Some(QUESTION_PROGRAM)
+}
+
 pub(crate) fn claim_priority(name: &str, program: Option<&str>, priority: i32, claim: u64) -> i32 {
-    if name == QUESTION_NAME && program == Some(QUESTION_PROGRAM) && priority >= PRIORITY {
+    if is_question(name, program) && priority >= PRIORITY {
         i32::MAX - claim.min((i32::MAX - PRIORITY) as u64) as i32
     } else {
         priority

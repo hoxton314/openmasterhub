@@ -108,6 +108,8 @@ struct Module {
     faders: Option<[u8; 5]>,
     /// What each display target currently shows.
     shown: HashMap<u8, Arc<Vec<u8>>>,
+    // Dynamic controls wait for the matching image transfer. Coalesced frames never arm it.
+    bindings: HashMap<u8, (String, Arc<std::sync::OnceLock<Instant>>)>,
     /// Where the module sits on its Base, once the Base is known.
     placement: Option<layout::Placement>,
     /// Serial of the Base the module sits on (a Base's own serial for a Base).
@@ -409,6 +411,7 @@ impl Controller {
                         knob_buttons: KeyTracker::default(),
                         faders: None,
                         shown: HashMap::new(),
+                        bindings: HashMap::new(),
                         placement: None,
                         base: None,
                         key_turn: 0,
@@ -1964,6 +1967,7 @@ impl Controller {
         if let Some(owner) = self.claims.owner(Control::of_target(ctl)) {
             self.anims.remove(&(serial.to_owned(), target));
             let frame = self.claims.get(owner).and_then(|c| c.frames.get(&ctl).cloned());
+            let binding = frame.as_ref().and_then(|_| self.question_binding(owner));
             // Nothing pushed yet: blank, rather than the config's face under it.
             let jpeg = match frame {
                 Some(f) => f,
@@ -1972,7 +1976,7 @@ impl Controller {
                     Err(e) => return log::error!("rendering: {e:#}"),
                 },
             };
-            self.show(serial, target, jpeg, true);
+            self.show_bound(serial, target, jpeg, true, binding);
             return;
         }
         if target == TARGET_DIAL {
@@ -2020,13 +2024,25 @@ impl Controller {
     /// Send an image to a display target if it changed. `throttle`: claimed frames, whose
     /// `display` events are rate-limited (see [`Controller::flush_displays`]).
     fn show(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool) {
+        self.show_bound(serial, target, jpeg, throttle, None);
+    }
+
+    fn show_bound(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool, binding: Option<String>) {
         let Some(m) = self.modules.get_mut(serial) else { return };
-        if m.shown.get(&target).is_some_and(|old| *old == jpeg) {
+        if m.shown.get(&target).is_some_and(|old| *old == jpeg)
+            && m.bindings.get(&target).map(|(id, _)| id) == binding.as_ref()
+        {
             return;
         }
+        m.bindings.remove(&target);
+        let written = binding.map(|id| {
+            let done = Arc::new(std::sync::OnceLock::new());
+            m.bindings.insert(target, (id, done.clone()));
+            done
+        });
         m.shown.insert(target, jpeg.clone());
         let it = if target == TARGET_DIAL { ImageTarget::Dial } else { ImageTarget::Key(target) };
-        let _ = m.tx.send(DeviceCmd::Image { target: it, jpeg: jpeg.clone() });
+        let _ = m.tx.send(DeviceCmd::Image { target: it, jpeg: jpeg.clone(), written });
         let key = (serial.to_owned(), target);
         self.snapshot.lock().unwrap().displays.insert(key.clone(), jpeg.clone());
         if throttle && self.display_sent.get(&key).is_some_and(|t| t.elapsed() < DISPLAY_EVERY) {
@@ -2222,6 +2238,13 @@ impl Controller {
                 continue;
             }
             let claim = self.claims.owner(target);
+            let ctl = if control == "dial" { TARGET_DIAL } else { index };
+            if event == "down" && matches!(control, "key" | "dial")
+                && let Some(id) = claim.and_then(|owner| self.question_binding(owner))
+                && !self.binding_ready(serial, ctl, &id, at)
+            {
+                continue;
+            }
             let msg = InputMsg {
                 serial: serial.to_owned(),
                 control: control.into(),
@@ -2340,6 +2363,20 @@ impl Controller {
     }
 
     /// The action bound to an input of module `serial` in the active profile.
+    fn question_binding(&self, owner: u64) -> Option<String> {
+        let claim = self.claims.get(owner)?;
+        crate::mcp::ask::is_question(&claim.name, claim.program.as_deref()).then(|| format!("question/{owner}"))
+    }
+
+    fn binding_ready(&self, serial: &str, ctl: u8, id: &str, at: Instant) -> bool {
+        let hw = if ctl == TARGET_DIAL { ctl } else { self.key_of(serial, ctl) };
+        // Compare the worker's input timestamp, even if the controller was busy
+        // rendering for long enough that a queued press looks fresh at dispatch.
+        self.modules[serial].bindings.get(&hw).is_some_and(|(shown, written)| {
+            shown == id && written.get().is_some_and(|time| at.saturating_duration_since(*time) >= Duration::from_millis(180))
+        })
+    }
+
     fn binding(&self, serial: &str, control: &str, index: u8, event: &str) -> Option<Action> {
         let p = self.profile_name()?;
         let lane = self.lane(serial);
@@ -3199,6 +3236,30 @@ dial = { press = { page = "next" } }
         // A previous profile that no longer exists is skipped.
         assert_eq!(back_target(5, Some(9), 5, 6), Some(0));
         assert_eq!(back_target(0, None, 0, 1), None);
+    }
+
+    #[test]
+    fn question_waits_for_its_own_image_even_when_choices_match() {
+        let mut hub = controller("[[profile]]\nname='Desk'\n[[profile.page]]\nname='Main'");
+        let info = ModuleInfo { kind: ModuleKind::Keypad, serial: "keys".into(), path: String::new(), usb_bus: None, usb_ports: None };
+        let (commands, _rx) = std::sync::mpsc::channel();
+        hub.handle(Msg::Connected { info, firmware: None, commands, needs_replug: false });
+        let pixels = hub.modules["keys"].shown[&2].clone();
+        for claim in [17, 18] {
+            hub.handle(Msg::Claim { claim, name: "Agent question".into(),
+                controls: Controls { keys: vec![2], dial: true, ..Default::default() },
+                apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()) });
+            let id = hub.question_binding(claim).unwrap();
+            assert!(!hub.binding_ready("keys", 2, &id, Instant::now()));
+            hub.handle(Msg::Frame { claim, target: 2, jpeg: pixels.clone() });
+            let at = Instant::now();
+            assert!(!hub.binding_ready("keys", 2, &id, at));
+            hub.modules["keys"].bindings[&2].1.set(at).unwrap();
+            assert!(!hub.binding_ready("keys", 2, &id, at));
+            assert!(hub.binding_ready("keys", 2, &id, at + Duration::from_secs(1)));
+            hub.handle(Msg::Release { claim });
+            assert!(!hub.binding_ready("keys", 2, &id, at + Duration::from_secs(1)));
+        }
     }
 
     #[test]
