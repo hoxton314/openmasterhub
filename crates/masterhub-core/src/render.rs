@@ -247,6 +247,9 @@ impl Renderer {
     /// size is split, and a label too long for three lines ends in `…`.
     fn key_label(&self, img: &mut RgbImage, label: &str, fg: Color) {
         let label = label.trim();
+        if draw_transport(img, label, fg) {
+            return;
+        }
         if self.font.is_none() || label.is_empty() {
             return;
         }
@@ -569,6 +572,38 @@ fn draw_mascot(img: &mut RgbImage, sprite: &[&str; 11], top: f32, height: f32, b
     }
 }
 
+/// Standalone transport labels on a 72 px key. Many system fonts lack
+/// these symbols, and a text-sized glyph would use little of the key.
+fn draw_transport(img: &mut RgbImage, label: &str, fg: Color) -> bool {
+    let label = label.strip_suffix(['\u{fe0e}', '\u{fe0f}']).unwrap_or(label);
+    if !matches!(label, "⏮" | "⏯" | "⏭") {
+        return false;
+    }
+    // Mirror the next-track face for previous. Blend the sloping edges
+    // over one pixel so the triangles stay smooth after JPEG encoding.
+    for y in 18..54 {
+        let height = 18.0 - (y as f32 + 0.5 - 36.0).abs();
+        for x in 12..60 {
+            let triangle = |left: u32, width: f32| {
+                if x < left { 0.0 } else { (height * width / 18.0 - (x - left) as f32).clamp(0.0, 1.0) }
+            };
+            let coverage = if label == "⏯" {
+                if (41..47).contains(&x) || (52..58).contains(&x) { 1.0 } else { triangle(14, 23.0) }
+            } else if x >= 54 {
+                1.0
+            } else {
+                triangle(12, 20.0).max(triangle(32, 20.0))
+            };
+            let col = if label == "⏮" { KEY_SIZE - 1 - x } else { x };
+            let pixel = img.get_pixel_mut(col, y);
+            let [r, g, b] = pixel.0;
+            let color = mix(Color::new(r, g, b), fg, coverage);
+            *pixel = Rgb([color.r, color.g, color.b]);
+        }
+    }
+    true
+}
+
 /// A small triangle in the top-right corner (pointing up) or the bottom-right one (pointing
 /// down), clear of the mascot and the name.
 fn draw_arrow(img: &mut RgbImage, up: bool, c: Color) {
@@ -720,6 +755,36 @@ fn find_default_font() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_keys_are_themed_and_font_independent() {
+        let renderer = Renderer { font: None };
+        let key = |label: &str| {
+            let face = Face {
+                label: Some(label.into()),
+                background: crate::config::Color::parse("#123456"),
+                text_color: crate::config::Color::parse("#abcdef"),
+                ..Default::default()
+            };
+            renderer.render_rgb(&face, KEY_SIZE, None, None)
+        };
+        let bg = Rgb([0x12, 0x34, 0x56]);
+        let fg = Rgb([0xab, 0xcd, 0xef]);
+        let play = key("⏯");
+        let next = key("⏭");
+        assert_eq!(key("⏮"), image::imageops::flip_horizontal(&next));
+        assert_eq!(key("⏯\u{fe0f}"), play);
+        assert_eq!(key("⏭\u{fe0e}"), next);
+        assert_eq!(next[(56, 20)], fg);
+        assert_eq!(next[(14, 36)], fg);
+        assert_eq!(next[(34, 36)], fg);
+        assert_eq!(play[(15, 36)], fg);
+        assert_eq!(play[(44, 36)], fg);
+        assert_eq!(play[(50, 36)], bg);
+        assert_eq!(play[(55, 36)], fg);
+        assert_eq!(play[(0, 0)], bg);
+        assert!(key("⏯ Music").pixels().all(|p| *p == bg));
+    }
 
     #[test]
     fn renders_baseline_jpeg_of_right_size() {
