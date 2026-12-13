@@ -187,8 +187,9 @@ export interface Leds {
   brightness?: number | LedBrightness;
   /** Knob rings show the volume level of their turn action (capability `knob_volume`). */
   knob_volume?: boolean;
-  /** Knob rings turn red while their turn action's target is muted (capability `knob_mute_red`). */
+  /** Knob rings change colour while their turn action's target is muted (capability `knob_mute_red`). */
   knob_mute_red?: boolean;
+  knob_mute_color?: string;
   /** `[[leds.rule]]` (capability `conditions`). A profile's list replaces the global one. */
   rule?: LedRule[];
 }
@@ -427,6 +428,7 @@ export type Capability =
   | 'obs'
   | 'conditions'
   | 'knob_mute_red'
+  | 'knob_mute_color'
   | 'module_controls'
   | 'module_leds'
   | 'base_orientation'

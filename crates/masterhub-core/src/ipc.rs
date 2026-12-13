@@ -194,6 +194,8 @@ pub mod capability {
     pub const OBS: &str = "obs";
     /// `when` and `active` on keys and the dial, and `[[leds.rule]]`.
     pub const CONDITIONS: &str = "conditions";
+    /// `[leds] knob_mute_color`.
+    pub const KNOB_MUTE_COLOR: &str = "knob_mute_color";
     /// `[leds] knob_mute_red`.
     pub const KNOB_MUTE_RED: &str = "knob_mute_red";
     /// `[[profile.module]]`: controls of one module's own, and `ModuleState::base`.

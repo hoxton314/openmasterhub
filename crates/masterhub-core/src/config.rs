@@ -462,9 +462,12 @@ pub struct Leds {
     /// Knob rings show the volume level of their turn action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob_volume: Option<bool>,
-    /// Knob rings turn red while their volume target is muted.
+    /// Knob rings change colour while their volume target is muted (default red).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob_mute_red: Option<bool>,
+    /// Override the colour used by knob_mute_red.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knob_mute_color: Option<Color>,
     /// `[[leds.rule]]`: LEDs that change while a condition holds. A profile's list replaces
     /// the global one; for the same LED a later rule wins.
     #[serde(default, rename = "rule", skip_serializing_if = "Option::is_none")]
@@ -528,6 +531,7 @@ impl Leds {
             (b, over) => over.clone().or(b.clone()),
         };
         self.knob_volume = o.knob_volume.or(self.knob_volume);
+        self.knob_mute_color = o.knob_mute_color.or(self.knob_mute_color);
         self.knob_mute_red = o.knob_mute_red.or(self.knob_mute_red);
         self.rules = o.rules.clone().or(self.rules.take());
     }

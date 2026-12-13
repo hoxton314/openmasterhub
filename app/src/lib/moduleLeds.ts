@@ -26,7 +26,10 @@ function seedLeds(kind: LedModule): Leds {
       const zs = zonesOf(r).filter(mine);
       return { ...r, led: zs.length === 1 ? zs[0] : zs };
     });
-  if (kind === 'knob') leds.knob_mute_red = profile?.leds?.knob_mute_red ?? hub.config.leds?.knob_mute_red;
+  if (kind === 'knob') {
+    leds.knob_mute_red = profile?.leds?.knob_mute_red ?? hub.config.leds?.knob_mute_red;
+    leds.knob_mute_color = profile?.leds?.knob_mute_color ?? hub.config.leds?.knob_mute_color;
+  }
   return leds;
 }
 
