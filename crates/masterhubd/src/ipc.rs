@@ -309,6 +309,11 @@ fn handle(
             controller.send(Msg::Led { claim, zone, mode, color: color.map(|c| c.0), brightness })?;
             json(())
         }
+        Request::GetCapabilities if crate::focus::backend() == Some("hyprland") => {
+            let mut caps = CAPABILITIES.to_vec();
+            caps.push(capability::HYPRLAND_DPMS);
+            json(caps)
+        }
         Request::GetCapabilities => json(CAPABILITIES),
         Request::SetSetup { name } => {
             if !snapshot.lock().unwrap().config.effective_setups().iter().any(|s| s.name == name) {

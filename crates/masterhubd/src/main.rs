@@ -163,6 +163,8 @@ fn main() -> Result<()> {
             .context("spawning controller")?;
     }
     focus::spawn(ctl_tx.clone());
+    #[cfg(target_os = "linux")]
+    focus::spawn_power(ctl_tx.clone(), snapshot.clone());
     audio::spawn_watcher();
 
     log::info!("masterhubd started, config {}", path.display());

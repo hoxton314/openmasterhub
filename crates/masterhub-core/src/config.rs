@@ -19,6 +19,9 @@ pub struct Config {
     /// LCD backlight, 0..=100: one level for keypad and dial, or `{ keypad, dial }`.
     #[serde(default)]
     pub backlight: Backlight,
+    /// Follow Hyprland monitor power and let hub input wake the monitors.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hyprland_dpms: bool,
     #[serde(default, skip_serializing_if = "Leds::is_empty")]
     pub leds: Leds,
     /// Base LED colours for tool status, such as Claude Code sessions (`masterhubd claude-hook`).
@@ -61,6 +64,7 @@ impl Default for Config {
             app: AppSettings::default(),
             font: None,
             backlight: Backlight::default(),
+            hyprland_dpms: false,
             leds: Leds::default(),
             status: StatusLeds::default(),
             orientation: Orientation::Auto,
@@ -2425,6 +2429,18 @@ mod tests {
         // A profile's per-module list replaces that module only.
         let over = b.overlay(&Brightness::Modules(ModuleBrightness { fader: Some(OneOrMany::Many(vec![0, 0])), ..Default::default() }));
         assert_eq!([over.level("knob", 1), over.level("fader", 1), over.level("fader", 2)], [Some(0), Some(0), None]);
+    }
+
+    #[test]
+    fn hyprland_dpms_is_opt_in() {
+        let parse = |t: &str| Config::parse(t, Path::new("/x"));
+        let default = parse("").unwrap();
+        assert!(!default.hyprland_dpms);
+        assert!(!default.to_toml().unwrap().contains("hyprland_dpms"));
+        let enabled = parse("hyprland_dpms = true").unwrap();
+        assert!(enabled.hyprland_dpms);
+        assert_eq!(parse(&enabled.to_toml().unwrap()).unwrap(), enabled);
+        assert!(parse("hyprland_dpms = 1").is_err());
     }
 
     #[test]

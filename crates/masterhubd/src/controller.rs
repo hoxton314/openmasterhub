@@ -35,11 +35,15 @@ use crate::stats::Stats;
 use crate::surface::{Claim, Claims, Control, LedState};
 use crate::worker::DeviceCmd;
 
+mod power;
+
 pub enum Msg {
+    #[cfg(target_os = "linux")]
+    DisplaySleep(Option<std::sync::mpsc::SyncSender<()>>),
     /// `needs_replug`: it ignored the switch to software mode (firmware quirk).
     Connected { info: ModuleInfo, firmware: Option<String>, commands: Sender<DeviceCmd>, needs_replug: bool },
     Disconnected { serial: String },
-    Input { serial: String, report: InputReport },
+    Input { serial: String, report: InputReport, at: Instant },
     ActiveApp(String),
     /// The focused window's title; sent just before its `ActiveApp` (and when it changes).
     /// Only the Hyprland and Sway backends send it so far.
@@ -240,6 +244,7 @@ pub struct Controller {
     swallow_dial_up: bool,
     /// `pause`: controls run no actions.
     paused: bool,
+    power: power::Power,
     /// The Base LED blinking on a setup change: colour, step, next step.
     setup_blink: Option<(Rgb, u8, Instant)>,
     identify: Option<Identify>,
@@ -340,6 +345,7 @@ impl Controller {
             dial_hold: None,
             swallow_dial_up: false,
             paused: false,
+            power: power::Power::default(),
             setup_blink: None,
             identify: None,
             preview: None,
@@ -389,6 +395,8 @@ impl Controller {
 
     fn handle(&mut self, msg: Msg) {
         match msg {
+            #[cfg(target_os = "linux")]
+            Msg::DisplaySleep(wake) => self.display_sleep(wake),
             Msg::Connected { info, firmware, commands, needs_replug } => {
                 let serial = info.serial.clone();
                 self.modules.insert(
@@ -411,6 +419,7 @@ impl Controller {
                 self.publish_modules();
             }
             Msg::Disconnected { serial } => {
+                self.power.disconnect(&serial);
                 if let Some(m) = self.modules.remove(&serial) {
                     log::info!("{serial} disconnected");
                     if m.info.kind == ModuleKind::Base {
@@ -425,7 +434,7 @@ impl Controller {
                     self.publish_modules();
                 }
             }
-            Msg::Input { serial, report } => self.input(&serial, report),
+            Msg::Input { serial, report, at } => self.input(&serial, report, at),
             Msg::ActiveTitle(title) => {
                 let changed = self.active_title.as_deref() != Some(&title);
                 self.active_title = Some(title);
@@ -584,6 +593,7 @@ impl Controller {
 
     /// A client's backlight level (for every screen), else the config's for this screen.
     fn backlight_of(&self, kind: ModuleKind) -> u8 {
+        if self.power.asleep() { return 0; }
         let screen = if kind == ModuleKind::Dial { "dial" } else { "keypad" };
         self.backlight.map_or(self.config.backlight.of(screen), |(_, l)| l)
     }
@@ -707,7 +717,7 @@ impl Controller {
             return;
         }
         for m in self.modules.values().filter(|m| m.info.kind == kind) {
-            let _ = m.tx.send(DeviceCmd::Output(reports.clone()));
+            self.output_leds(m, reports.clone());
         }
     }
 
@@ -1264,7 +1274,7 @@ impl Controller {
                     reports.extend(led_color(kind, t, if lit { Rgb::new(0xff, 0xff, 0xff) } else { Rgb::default() }));
                     reports.extend(led_brightness(kind, t, 100));
                 }
-                let _ = m.tx.send(DeviceCmd::Output(reports));
+                self.output_leds(m, reports);
             }
         }
     }
@@ -1276,7 +1286,7 @@ impl Controller {
             let mut reports: Vec<Vec<u8>> = led_mode(ModuleKind::Base, t, LedMode::Static).into_iter().collect();
             reports.extend(led_color(ModuleKind::Base, t, c));
             reports.extend(led_brightness(ModuleKind::Base, t, 100));
-            let _ = m.tx.send(DeviceCmd::Output(reports));
+            self.output_leds(m, reports);
         }
     }
 
@@ -1392,6 +1402,10 @@ impl Controller {
             let level = self.backlight_of(kind);
             let _ = self.modules[serial].tx.send(DeviceCmd::Backlight(level));
         }
+        if self.power.asleep() {
+            Self::lights_off(&self.modules[serial]);
+            return;
+        }
         self.send_leds(serial);
         self.refresh_module(serial);
     }
@@ -1406,6 +1420,10 @@ impl Controller {
     }
 
     fn send_leds(&self, serial: &str) {
+        self.apply_leds(serial, false);
+    }
+
+    fn apply_leds(&self, serial: &str, restoring: bool) {
         let Some(m) = self.modules.get(serial) else { return };
         let kind = m.info.kind;
         // A setup blink or identify flash is running; it restores the LEDs when done.
@@ -1433,7 +1451,10 @@ impl Controller {
                 ModuleKind::Knob => LedZone::Knob(i),
                 _ => LedZone::Fader(i),
             };
-            if let Some(st) = self.claimed_led(zone) {
+            let claimed = self.claimed_led(zone);
+            // Sleep forced Off. A brightness-only claim needs the configured
+            // mode and colour underneath it again before applying its level.
+            if let Some(st) = claimed.filter(|s| !restoring || s.mode.is_some() || s.color.is_some()) {
                 // Only what the claim set; a colour alone means a static colour.
                 let mode = st.mode.or(st.color.map(|_| LedMode::Static));
                 reports.extend(mode.and_then(|m| led_mode(kind, t, m)));
@@ -1443,11 +1464,13 @@ impl Controller {
             }
             let mut brightness = leds.brightness.as_ref().and_then(|b| b.level(name, i));
             let mut color = colors.as_ref().and_then(|c| c.get(i as usize));
+            let claimed_level = claimed.and_then(|s| s.brightness);
+            brightness = claimed_level.or(brightness);
             // A tool status (Claude Code) on the Base wins over rules.
             let status = kind == ModuleKind::Base && self.status_color().is_some();
             if let Some(r) = self.active_rule(&rules, zone).filter(|_| !status) {
                 color = r.color.or(color);
-                brightness = r.brightness.or(brightness);
+                brightness = claimed_level.or(r.brightness).or(brightness);
                 if let Some(effect) = r.effect.filter(|e| *e != LedEffect::Static) {
                     match (effect, brightness) {
                         (LedEffect::Off, _) | (_, Some(0)) => reports.extend(led_mode(kind, t, LedMode::Off)),
@@ -1479,7 +1502,7 @@ impl Controller {
         if reports.is_empty() {
             return;
         }
-        let _ = m.tx.send(DeviceCmd::Output(reports));
+        self.output_leds(m, reports);
     }
 
     // ───────────────────────────── tool status ─────────────────────────────
@@ -1535,7 +1558,7 @@ impl Controller {
                 let t = LedTarget::Index(0);
                 let mut reports: Vec<Vec<u8>> = led_mode(ModuleKind::Base, t, LedMode::POWER_ON).into_iter().collect();
                 reports.extend(led_brightness(ModuleKind::Base, t, 100));
-                let _ = m.tx.send(DeviceCmd::Output(reports));
+                self.output_leds(m, reports);
             }
         } else {
             self.send_leds(serial);
@@ -1557,7 +1580,7 @@ impl Controller {
         {
             for m in self.bases().filter(|m| !self.base_busy(&m.info.serial)) {
                 let reports = led_color(ModuleKind::Base, LedTarget::Index(0), c.0).into_iter().collect();
-                let _ = m.tx.send(DeviceCmd::Output(reports));
+                self.output_leds(m, reports);
             }
         }
         self.refresh_sessions();
@@ -1926,6 +1949,7 @@ impl Controller {
 
     /// Render one display target and send it if it changed.
     fn refresh_target(&mut self, serial: &str, target: u8) {
+        if self.power.asleep() { return; }
         let size = if target == TARGET_DIAL { DIAL_SIZE } else { KEY_SIZE };
         if self.identify.as_ref().is_some_and(|i| i.serial == serial && i.step % 2 == 1) {
             let lit = Face { background: Color::parse("#ffffff"), ..Default::default() };
@@ -2132,9 +2156,10 @@ impl Controller {
 
     // ───────────────────────────── input ─────────────────────────────
 
-    fn input(&mut self, serial: &str, report: InputReport) {
+    fn input(&mut self, serial: &str, report: InputReport, at: Instant) {
         let mut events: Vec<(&'static str, u8, &'static str, Option<u8>)> = Vec::new();
         let Some(m) = self.modules.get_mut(serial) else { return };
+        let initial = matches!(report, InputReport::Faders(_)) && m.faders.is_none();
         match report {
             InputReport::Keys(state) => {
                 let turn = m.key_turn;
@@ -2191,7 +2216,11 @@ impl Controller {
 
         for (control, index, event, value) in events {
             log::debug!("{control} {index} {event} {value:?}");
-            let claim = Control::of_input(control, index).and_then(|c| self.claims.owner(c));
+            let Some(target) = Control::of_input(control, index) else { continue };
+            if self.power.consume(serial, target, event, at, initial) {
+                continue;
+            }
+            let claim = self.claims.owner(target);
             let msg = InputMsg {
                 serial: serial.to_owned(),
                 control: control.into(),
@@ -2774,7 +2803,7 @@ press = { page = "One" }
         assert_eq!((c.base_rotation(Some("A")), c.base_rotation(Some("B"))), (90, 0));
         let tilt = |c: &mut Controller, serial: &str, horizontal: bool| {
             for _ in 0..TILT_REPEATS {
-                c.handle(Msg::Input { serial: serial.into(), report: InputReport::BaseOrientation { horizontal } });
+                c.handle(Msg::Input { serial: serial.into(), report: InputReport::BaseOrientation { horizontal }, at: Instant::now() });
             }
         };
         // Each Base's sensor turns only that Base, and not a pinned one.
@@ -2917,7 +2946,7 @@ press = { page = "One" }
 
     // ───────── setups (no modules connected: nothing reaches hardware) ─────────
 
-    fn controller(toml: &str) -> Controller {
+    pub(super) fn controller(toml: &str) -> Controller {
         let config = Config::parse(toml, std::path::Path::new(".")).unwrap();
         let (actions, _) = std::sync::mpsc::channel();
         let path = PathBuf::from("/nonexistent/openmasterhub/config.toml");

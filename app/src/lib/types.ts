@@ -323,6 +323,7 @@ export interface Config {
   app?: AppSettings;
   font?: string;
   backlight: Backlight;
+  hyprland_dpms?: boolean;
   leds?: Leds;
   status?: StatusLeds;
   orientation?: Orientation;
@@ -424,7 +425,8 @@ export type Capability =
   | 'knob_mute_red'
   | 'module_controls'
   | 'module_leds'
-  | 'base_orientation';
+  | 'base_orientation'
+  | 'hyprland_dpms';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {
