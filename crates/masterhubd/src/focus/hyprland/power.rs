@@ -107,6 +107,8 @@ mod tests {
         use std::io::{Read, Write};
         use std::os::unix::net::UnixListener;
         let dir = std::env::temp_dir().join(format!("hub-monitor-{}", std::process::id()));
+        // A run that failed may have left it behind under the same pid.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let listener = UnixListener::bind(dir.join(".socket.sock")).unwrap();
         let mock_dir = dir.clone();
@@ -164,6 +166,8 @@ mod tests {
         use std::io::{Read, Write};
         use std::os::unix::net::UnixListener;
         let dir = std::env::temp_dir().join(format!("hub-dpms-{}", std::process::id()));
+        // A run that failed may have left it behind under the same pid.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let listener = UnixListener::bind(dir.join(".socket.sock")).unwrap();
         let mock = std::thread::spawn(move || {

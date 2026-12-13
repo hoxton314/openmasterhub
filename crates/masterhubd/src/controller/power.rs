@@ -55,7 +55,11 @@ impl Controller {
         self.power.wake = wake;
         if sleeping {
             log::info!("monitor power off: blanking hub");
-            self.dial_hold = None;
+            // A dial press cut off by sleep runs nothing: swallow its release too, or the
+            // `release` binding would run alone.
+            if self.dial_hold.take().is_some() {
+                self.swallow_dial_up = true;
+            }
             self.anims.clear();
             self.send_backlight();
             for m in self.modules.values() {
@@ -186,6 +190,35 @@ name="Other"
         hub.input("keys", InputReport::Keys([false; KEY_COUNT]), later);
         assert_eq!(hub.page, 0);
         hub.input("keys", pressed, later);
+        assert_eq!(hub.page, 1);
+    }
+
+    #[test]
+    fn dial_press_cut_off_by_sleep_runs_nothing_on_release() {
+        let mut hub = controller(
+            r#"
+[[profile]]
+name="Desk"
+dial={release={page="next"},long_press={profile="Desk"}}
+[[profile.page]]
+name="Main"
+[[profile.page]]
+name="Other"
+"#,
+        );
+        let _dial = connect(&mut hub, "dial", ModuleKind::Dial);
+        let at = Instant::now();
+        hub.input("dial", InputReport::DialButton { pressed: true }, at);
+        assert!(hub.dial_hold.is_some());
+        let (wake, _rx) = sync_channel(1);
+        hub.handle(Msg::DisplaySleep(Some(wake)));
+        hub.input("dial", InputReport::DialButton { pressed: false }, at + Duration::from_millis(300));
+        assert_eq!(hub.page, 0);
+        // The next press after waking works as usual.
+        hub.handle(Msg::DisplaySleep(None));
+        let later = at + Duration::from_secs(4);
+        hub.input("dial", InputReport::DialButton { pressed: true }, later);
+        hub.input("dial", InputReport::DialButton { pressed: false }, later);
         assert_eq!(hub.page, 1);
     }
 
