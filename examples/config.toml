@@ -151,19 +151,19 @@ name = "Main"
 
 [[profile.page.key]]
 index = 0
-label = "Play"
+label = "⏯"
 background = "#1e5ac8"
 press = { keys = "playpause" }
 
 [[profile.page.key]]
 index = 1
-label = "Prev"
+label = "⏮"
 background = "#283c64"
 press = { keys = "previoussong" }
 
 [[profile.page.key]]
 index = 2
-label = "Next"
+label = "⏭"
 background = "#283c64"
 press = { keys = "nextsong" }
 

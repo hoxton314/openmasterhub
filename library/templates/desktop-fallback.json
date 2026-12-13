@@ -12,7 +12,8 @@
     "name": "OpenMasterHUB",
     "github": "hoxton314"
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
+  "min_app": "2.5.1",
   "profile": {
     "name": "Desktop",
     "color": "#5B6170",
@@ -23,7 +24,7 @@
         "key": [
           {
             "index": 0,
-            "label": "Play",
+            "label": "⏯",
             "press": {
               "keys": "playpause"
             },
@@ -31,7 +32,7 @@
           },
           {
             "index": 1,
-            "label": "Prev",
+            "label": "⏮",
             "press": {
               "keys": "previoussong"
             },
@@ -39,7 +40,7 @@
           },
           {
             "index": 2,
-            "label": "Next",
+            "label": "⏭",
             "press": {
               "keys": "nextsong"
             },

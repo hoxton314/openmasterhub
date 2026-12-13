@@ -43,6 +43,10 @@
 
 <img src="docs/screenshots/03-key.png" alt="Key editor: design, image or live widget, refresh rate and the press and release actions" width="100%">
 
+The default playback keys use ⏮ (previous), ⏯ (play/pause) and ⏭ (next). Use any of these
+symbols as the entire label on a key without an image to draw it in the key’s text colour,
+even if your font lacks the symbol.
+
 Click a key to set its label, colours, icon (PNG, JPEG or animated GIF) or live widget, and what
 it does on press, release and hold:
 
