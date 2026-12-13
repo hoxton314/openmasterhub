@@ -8,6 +8,8 @@
 #[cfg(target_os = "linux")]
 mod hyprland;
 #[cfg(target_os = "linux")]
+pub(crate) use hyprland::power::spawn as spawn_power;
+#[cfg(target_os = "linux")]
 mod kde;
 #[cfg(target_os = "linux")]
 mod sway;

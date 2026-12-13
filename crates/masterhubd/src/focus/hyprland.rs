@@ -11,6 +11,8 @@ use anyhow::{Context, Result, bail};
 
 use crate::controller::Msg;
 
+pub(crate) mod power;
+
 pub fn spawn(controller: Sender<Msg>) {
     thread::Builder::new()
         .name("hyprland".into())

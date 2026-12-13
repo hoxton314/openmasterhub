@@ -35,6 +35,12 @@
       oninput={(e) => edit((c) => (c.backlight = Number((e.currentTarget as HTMLInputElement).value)), { label: 'backlight', coalesce: 'backlight' })} />
     <output class="t-mono">{keypad}</output>
   </Row>
+  {#if hasCapability('hyprland_dpms')}
+    <Row label="Sleep with monitors" help="Turn off the hub displays and LEDs when all Hyprland monitors sleep. The first hub input wakes them without running an action.">
+      <Toggle title="Sleep with monitors" checked={hub.config.hyprland_dpms ?? false}
+        onchange={(v) => edit((c) => (c.hyprland_dpms = v || undefined), { label: 'sleep with monitors' })} />
+    </Row>
+  {/if}
   <Row label="Orientation" help={several ? "Every Base without its own (set one on the canvas or in its inspector). Auto follows each Base's tilt sensor" : "Auto follows the hub's tilt sensor where it has one"}>
     <Segmented
       label="Orientation"

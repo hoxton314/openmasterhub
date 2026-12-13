@@ -97,7 +97,7 @@ impl Worker {
                     if let Some(report) = decode_input(kind, &buf[..n])
                         && !matches!(report, InputReport::Unknown { .. })
                     {
-                        let _ = self.controller.send(Msg::Input { serial: self.dev.info.serial.clone(), report });
+                        let _ = self.controller.send(Msg::Input { serial: self.dev.info.serial.clone(), report, at: std::time::Instant::now() });
                     }
                 }
                 Ok(None) => {}

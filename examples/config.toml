@@ -88,6 +88,8 @@
 
 backlight = 80
 # Or one per screen: backlight = { keypad = 80, dial = 40 }
+# On Hyprland, sleep with the monitors and use the first hub input to wake them.
+# hyprland_dpms = true
 
 # How the Base lies: auto (its tilt sensor; landscape until it reports), landscape, portrait,
 # landscape_flipped, portrait_flipped. With several Bases this is the default, and one Base can
