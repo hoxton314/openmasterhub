@@ -150,13 +150,24 @@ impl Renderer {
                 }
             }
             Some(LiveData::Media { title, artist, art }) => {
+                // On the dial a long title wraps upward, so the cover is shaded from its top.
+                let block = if size == DIAL_SIZE { self.title_layout(&img, title, s * 0.61) } else { None };
                 if let Some(art) = art {
                     let cover = image::imageops::resize(art, size, size, FilterType::Triangle);
                     blend_over(&mut img, &cover, 0, 0, 1.0);
-                    darken_bottom(&mut img);
+                    darken_bottom(&mut img, block.as_ref().map(|(_, px, top, _)| (top - px, px * 0.5)));
                 }
-                self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
-                self.text(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg));
+                if size == DIAL_SIZE {
+                    if let Some((lines, px, top, step)) = &block {
+                        for (i, line) in lines.iter().enumerate() {
+                            self.text(&mut img, line, top + step * i as f32, *px, s * 0.9, fg);
+                        }
+                    }
+                    self.text(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg));
+                } else {
+                    self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
+                    self.text(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg));
+                }
             }
             Some(LiveData::Session { name, status, color, frame, checked, above, below }) => {
                 let tint = match status {
@@ -193,7 +204,7 @@ impl Renderer {
                     let (x, y) = ((size.saturating_sub(pic.width())) / 2, (size.saturating_sub(pic.height())) / 2);
                     if over {
                         blend_over(&mut img, pic, x, y, 1.0);
-                        darken_bottom(&mut img);
+                        darken_bottom(&mut img, None);
                     } else if face.label.is_some() {
                         // Shrink the picture to leave room for the label underneath.
                         let small = image::imageops::resize(pic, size * 2 / 3, size * 2 / 3, FilterType::Triangle);
@@ -203,9 +214,13 @@ impl Renderer {
                     }
                 }
                 if let Some(label) = &face.label {
-                    let y = if picture.is_some() { s * 0.86 } else { s * 0.5 };
-                    let px = if picture.is_some() { s * 0.2 } else { s * 0.28 };
-                    self.text(&mut img, label, y, px, s * 0.9, fg);
+                    if picture.is_some() {
+                        self.text(&mut img, label, s * 0.86, s * 0.2, s * 0.9, fg);
+                    } else if size == KEY_SIZE {
+                        self.key_label(&mut img, label, fg);
+                    } else {
+                        self.text(&mut img, label, s * 0.5, s * 0.28, s * 0.9, fg);
+                    }
                 }
             }
         }
@@ -227,6 +242,78 @@ impl Renderer {
         Ok(out)
     }
 
+    /// Draw a label alone on a key, kept readable: the largest of a few sizes at which it fits
+    /// in one to three lines without splitting a word; a word too wide even at the smallest
+    /// size is split, and a label too long for three lines ends in `…`.
+    fn key_label(&self, img: &mut RgbImage, label: &str, fg: Color) {
+        let label = label.trim();
+        if self.font.is_none() || label.is_empty() {
+            return;
+        }
+        let size = KEY_SIZE as f32;
+        let width = size * 0.9;
+        // Below 0.19 only to keep a long word whole; a long label is cut at 0.19 instead.
+        let scales = [0.28, 0.24, 0.21, 0.19, 0.17, 0.15];
+        for (index, &scale) in scales.iter().enumerate() {
+            let px = size * scale;
+            let smallest = index + 1 == scales.len();
+            if !smallest && label.split_inclusive([' ', '/', '-']).any(|word| self.measure(word.trim(), px) > width) {
+                continue;
+            }
+            let (lines, truncated) = wrap_with(label, 3, true, |_, line| self.measure(line, px) <= width);
+            if truncated && index < 3 {
+                continue;
+            }
+            let step = px * 1.05;
+            let top = (size - step * (lines.len() as f32 - 1.0)) / 2.0;
+            for (index, line) in lines.iter().enumerate() {
+                self.text(img, line, top + index as f32 * step, px, width, fg);
+            }
+            break;
+        }
+    }
+
+    /// Lay out the now-playing title on the round dial, kept readable: the largest of a few
+    /// sizes at which it fits in one to three lines inside the circle; at the smallest size,
+    /// three lines with the last cut by `…`. Never smaller than that. Returns the lines, their
+    /// `px`, the centre of the first line and the line step.
+    fn title_layout(&self, img: &RgbImage, text: &str, center_y: f32) -> Option<(Vec<String>, f32, f32, f32)> {
+        let text = text.trim();
+        if self.font.is_none() || text.is_empty() {
+            return None;
+        }
+        let s = img.width() as f32;
+        let sizes = [s * 0.12, s * 0.108, s * 0.096];
+        let place = |px: f32, n: usize| {
+            let step = px * 1.05;
+            // Centred on `center_y`, but a long block grows upward, clear of the artist line.
+            let top = (center_y - step * (n as f32 - 1.0) / 2.0).min(s * 0.67 - step * (n as f32 - 1.0));
+            (top, step)
+        };
+        let layout = |px, count| {
+            let (top, step) = place(px, count);
+            let (lines, truncated) = wrap(text, count, |index, line| {
+                self.fits(img, line, top + step * index as f32, px, s * 0.9)
+            });
+            (lines, truncated, top, step)
+        };
+        let mut chosen = None;
+        'search: for &px in &sizes {
+            for n in 1..=3 {
+                let (lines, truncated, top, step) = layout(px, n);
+                if !truncated {
+                    chosen = Some((lines, px, top, step));
+                    break 'search;
+                }
+            }
+        }
+        Some(chosen.unwrap_or_else(|| {
+            let px = sizes[sizes.len() - 1];
+            let (lines, _, top, step) = layout(px, 3);
+            (lines, px, top, step)
+        }))
+    }
+
     /// Width of `text` at `px`.
     fn measure(&self, text: &str, px: f32) -> f32 {
         let Some(font) = &self.font else { return 0.0 };
@@ -241,35 +328,64 @@ impl Renderer {
         if self.font.is_none() || text.is_empty() {
             return;
         }
-        if self.measure(text, px * 0.8) <= max_width {
-            self.text(img, text, center_y - px * 0.1, px, max_width, fg);
+        // One line if it fits at 80% of `px` (on the dial: inside the circle at that height),
+        // else two: wrapping beats shrinking a long title until it can't be read.
+        let single = center_y - px * 0.1;
+        if self.fits(img, text, single, px * 0.8, max_width) {
+            self.text(img, text, single, px, max_width, fg);
             return;
         }
-        let lines = wrap(text, 2, |t| self.measure(t, px) <= max_width);
         let step = px * 1.05;
-        let top = center_y - step * (lines.len() as f32 - 1.0) / 2.0;
+        let top = center_y - step / 2.0;
+        let (lines, _) = wrap(text, 2, |index, line| self.fits(img, line, top + step * index as f32, px, max_width));
         for (i, line) in lines.iter().enumerate() {
             self.text(img, line, top + step * i as f32, px, max_width, fg);
         }
     }
 
-    /// Draw `text` centred at `center_y`, starting at `px` and shrinking to fit `max_width`.
-    fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, px: f32, max_width: f32, fg: Color) {
-        let Some(font) = &self.font else { return };
-        let width = img.width() as f32;
-        let measure = |px: f32| self.measure(text, px);
-        let mut px = px;
-        while measure(px) > max_width && px > 7.0 {
-            px -= 1.0;
-        }
+    fn glyphs(&self, text: &str, center_y: f32, px: f32, width: f32) -> impl Iterator<Item = ab_glyph::OutlinedGlyph> {
+        let font = self.font.as_ref().expect("font checked before layout");
         let scaled = font.as_scaled(PxScale::from(px));
         let baseline = center_y + (scaled.ascent() + scaled.descent()) / 2.0;
-        let mut x = (width - measure(px)) / 2.0;
-        for c in text.chars() {
-            let id = scaled.glyph_id(c);
+        let mut x = (width - self.measure(text, px)) / 2.0;
+        text.chars().filter_map(move |character| {
+            let id = scaled.glyph_id(character);
             let glyph = id.with_scale_and_position(px, ab_glyph::point(x, baseline));
             x += scaled.h_advance(id);
-            let Some(outline) = font.outline_glyph(glyph) else { continue };
+            font.outline_glyph(glyph)
+        })
+    }
+
+    fn fits(&self, img: &RgbImage, text: &str, center_y: f32, px: f32, max_width: f32) -> bool {
+        if self.measure(text, px) > max_width {
+            return false;
+        }
+        if !is_round(img) {
+            return true;
+        }
+        let radius = DIAL_SIZE as f32 / 2.0;
+        self.glyphs(text, center_y, px, img.width() as f32).all(|glyph| {
+            let bounds = glyph.px_bounds();
+            let dx = (radius - bounds.min.x).max(bounds.max.x - radius);
+            let dy = (radius - bounds.min.y).max(bounds.max.y - radius);
+            dx * dx + dy * dy <= (radius - 2.0).powi(2)
+        })
+    }
+
+    fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, mut px: f32, max_width: f32, fg: Color) {
+        if self.font.is_none() || text.is_empty() {
+            return;
+        }
+        while !self.fits(img, text, center_y, px, max_width) {
+            if !is_round(img) && px <= 7.0 {
+                break;
+            }
+            if px <= 1.0 {
+                return;
+            }
+            px -= 1.0;
+        }
+        for outline in self.glyphs(text, center_y, px, img.width() as f32) {
             let b = outline.px_bounds();
             outline.draw(|gx, gy, cov| {
                 let (ix, iy) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
@@ -286,33 +402,64 @@ impl Renderer {
     }
 }
 
+/// The dial's screen is round; keys are square.
+fn is_round(img: &RgbImage) -> bool {
+    img.width() == DIAL_SIZE && img.height() == DIAL_SIZE
+}
+
+
 /// Split `text` into at most `max_lines` lines that `fits`, breaking at spaces (or inside a
 /// word too long for a line); the last line ends in `…` when text is left over.
-fn wrap(text: &str, max_lines: usize, fits: impl Fn(&str) -> bool) -> Vec<String> {
+fn wrap(text: &str, max_lines: usize, fits: impl Fn(usize, &str) -> bool) -> (Vec<String>, bool) {
+    wrap_with(text, max_lines, false, fits)
+}
+
+/// [`wrap`]; with `key`, also break after `/` and `-`, and always at the last break before the
+/// line is full (key labels are short, so a short line beats splitting a word).
+fn wrap_with(text: &str, max_lines: usize, key: bool, fits: impl Fn(usize, &str) -> bool) -> (Vec<String>, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut rest: Vec<char> = text.chars().collect();
     while !rest.is_empty() && lines.len() < max_lines {
         let last = lines.len() + 1 == max_lines;
         let all: String = rest.iter().collect();
-        if fits(&all) {
+        if fits(lines.len(), &all) {
             lines.push(all);
             rest.clear();
             break;
         }
         // Longest prefix that fits, with room for the ellipsis on the last line.
         let mut n = rest.len();
-        while n > 1 {
+        while n > 0 {
             let mut cand: String = rest[..n].iter().collect();
             if last {
                 cand = format!("{}…", cand.trim_end());
             }
-            if fits(&cand) {
+            if fits(lines.len(), &cand) {
                 break;
             }
             n -= 1;
         }
-        // Prefer breaking after a space unless that wastes most of the line.
-        if !last && let Some(sp) = rest[..n].iter().rposition(|c| *c == ' ').filter(|&sp| sp * 2 >= n && n < rest.len()) {
+        if n == 0 {
+            // Nothing fits on this line: end the previous one with `…` instead.
+            if let Some(previous) = lines.pop() {
+                let mut chars: Vec<char> = previous.chars().collect();
+                while !chars.is_empty() {
+                    let cand = format!("{}…", chars.iter().collect::<String>().trim_end());
+                    if fits(lines.len(), &cand) {
+                        lines.push(cand);
+                        break;
+                    }
+                    chars.pop();
+                }
+            }
+            break;
+        }
+        // Prefer a break after a space (or a separator on keys) unless, on the dial, that
+        // wastes most of the line; never leave a leading `-` or `/` alone on a line.
+        if !last && n < rest.len() && !(key && rest[n] == ' ')
+            && let Some(sp) = rest[..n].iter().rposition(|c| *c == ' ' || key && matches!(c, '/' | '-'))
+            && if key { sp > 0 } else { sp * 2 >= n }
+        {
             n = sp + 1;
         }
         let line: String = rest[..n].iter().collect::<String>().trim().to_owned();
@@ -322,7 +469,7 @@ fn wrap(text: &str, max_lines: usize, fits: impl Fn(&str) -> bool) -> Vec<String
         }
         lines.push(if last && !rest.is_empty() { format!("{line}…") } else { line });
     }
-    lines
+    (lines, !rest.is_empty())
 }
 
 /// Claude Code mascot poses, 14×11 cells: `#` body, `o` eye.
@@ -515,10 +662,15 @@ fn draw_ring(img: &mut RgbImage, fraction: f32, accent: Color) {
     }
 }
 
-fn darken_bottom(img: &mut RgbImage) {
+/// Darken the bottom of cover art so text over it stays readable. With `shade = (start, ramp)`,
+/// also darken from row `start` down, fading in over `ramp` px, for text that reaches higher.
+fn darken_bottom(img: &mut RgbImage, shade: Option<(f32, f32)>) {
     let h = img.height() as f32;
     for (_, y, p) in img.enumerate_pixels_mut() {
-        let t = ((y as f32 / h - 0.45) / 0.55).clamp(0.0, 1.0) * 0.8;
+        let mut t = ((y as f32 / h - 0.45) / 0.55).clamp(0.0, 1.0) * 0.8;
+        if let Some((start, ramp)) = shade {
+            t = t.max(((y as f32 - start) / ramp).clamp(0.0, 1.0) * 0.6);
+        }
         for c in p.0.iter_mut() {
             *c = (*c as f32 * (1.0 - t)) as u8;
         }
@@ -614,14 +766,191 @@ mod tests {
         assert_eq!(size(ImageFit::Center), (72, 72));
     }
 
+
+    fn dial_renderer() -> Renderer {
+        let font = std::env::var_os("PREVIEW_FONT").map(PathBuf::from);
+        let renderer = Renderer::new(font.as_deref());
+        assert!(renderer.font.is_some(), "a system font is required to test dial layout");
+        renderer
+    }
+
+    fn assert_inside(img: &RgbImage, range: std::ops::Range<u32>) {
+        let radius = DIAL_SIZE as f32 / 2.0;
+        let mut pixels = 0;
+        for (x, y, pixel) in img.enumerate_pixels() {
+            if range.contains(&y) && pixel[0] > 40 {
+                let distance = (x as f32 + 0.5 - radius).hypot(y as f32 + 0.5 - radius);
+                assert!(distance <= radius - 2.0, "text pixel at ({x}, {y}) is outside the round screen");
+                pixels += 1;
+            }
+        }
+        assert!(pixels > 0, "no text in {range:?}");
+    }
+
+    #[test]
+    fn dial_text_stays_inside_the_circle() {
+        let renderer = dial_renderer();
+        for art in [None, Some(RgbaImage::from_pixel(16, 16, image::Rgba([0, 90, 120, 255])))] {
+            let live = LiveData::Media {
+                title: "An extremely long song title that cannot possibly fit".into(),
+                artist: "Some Artist With A Very Long Name Indeed".into(),
+                art,
+            };
+            let img = renderer.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&live));
+            assert_inside(&img, 0..180);
+            assert_inside(&img, 180..DIAL_SIZE);
+        }
+    }
+
+    #[test]
+    fn long_titles_stay_readable_on_bright_covers() {
+        let renderer = dial_renderer();
+        let live = LiveData::Media {
+            title: "An extremely long song title that cannot possibly fit".into(),
+            artist: "Somebody".into(),
+            art: Some(RgbaImage::from_pixel(16, 16, image::Rgba([200, 200, 200, 255]))),
+        };
+        let img = renderer.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&live));
+        // The cover is grey (200); only the white title reaches 250.
+        let top = img.rows().position(|row| row.into_iter().any(|p| p[0] >= 250)).expect("a title") as u32;
+        let darkest = (0..DIAL_SIZE).map(|x| img.get_pixel(x, top)[0]).min().unwrap();
+        assert!(darkest < 120, "cover behind the title's first row is not darkened ({darkest})");
+    }
+
+    #[test]
+    fn picture_labels_and_card_captions_shrink_without_truncation() {
+        let renderer = dial_renderer();
+        let size = DIAL_SIZE as f32;
+        let picture = RgbaImage::from_pixel(16, 16, image::Rgba([0, 90, 120, 255]));
+        let white = Color::new(255, 255, 255);
+        let full_line = |img: &RgbImage, text: &str, center, px: f32, color, rows: std::ops::Range<u32>| {
+            assert_inside(img, rows.clone());
+            let matches = (0..px as usize).any(|step| {
+                let mut reference = RgbImage::new(DIAL_SIZE, DIAL_SIZE + 1);
+                renderer.text(&mut reference, text, center, px - step as f32, size, color);
+                let section = |image: &RgbImage| image::imageops::crop_imm(image, 0, rows.start, DIAL_SIZE, rows.len() as u32).to_image();
+                section(img) == section(&reference)
+            });
+            assert!(matches, "expected the full line: {text}");
+        };
+        for label in ["Volume", "Spotify", "Discord Mute"] {
+            let face = Face { label: Some(label.into()), ..Default::default() };
+            let img = renderer.render_rgb(&face, DIAL_SIZE, Some(&picture), None);
+            full_line(&img, label, size * 0.86, size * 0.2, white, 181..DIAL_SIZE);
+        }
+        let sub = "A fairly long sub caption line here";
+        let card = LiveData::Card {
+            caption: "Setup".into(), name: "Wire the CLI sandbox into the build pipeline".into(),
+            sub: sub.into(), ring: Color::new(0, 0, 0),
+        };
+        let img = renderer.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&card));
+        assert_inside(&img, 0..88);
+        assert_inside(&img, 88..120);
+        assert_inside(&img, 120..155);
+        full_line(&img, sub, size * 0.69, size * 0.065, dim(white), 155..DIAL_SIZE);
+    }
+
+    #[test]
+    fn lower_wrapped_line_fits_and_nothing_is_drawn_past_the_rim() {
+        let renderer = dial_renderer();
+        let mut img = RgbImage::new(DIAL_SIZE, DIAL_SIZE);
+        let white = Color::new(255, 255, 255);
+        renderer.text(&mut img, "X", 240.0, 30.0, 216.0, white);
+        assert!(img.as_raw().iter().all(|channel| *channel == 0));
+        renderer.two_lines(&mut img, "Wire the CLI sandbox into the build pipeline", 199.2, 36.0, 220.8, white);
+        assert_inside(&img, 0..199);
+        assert_inside(&img, 199..DIAL_SIZE);
+    }
+
+    /// Writes dial now-playing previews: `PREVIEW_DIR=/some/dir PREVIEW_FONT=/path.ttf
+    /// cargo test -p masterhub-core preview_dial -- --ignored`
+    #[test]
+    #[ignore]
+    fn preview_dial_media() {
+        let dir = std::env::var("PREVIEW_DIR").expect("PREVIEW_DIR");
+        let font = std::env::var("PREVIEW_FONT").ok().map(PathBuf::from);
+        let r = Renderer::new(font.as_deref());
+        let samples = [
+            ("Weak In Your Light", "Nation of Language"),
+            ("Heart It Races - Cover Version", "Dr. Dog"),
+            ("Like I Say (I runaway)", "Nilüfer Yanya"),
+            ("757", "100 gecs"),
+            ("Everything In Its Right Place", "Radiohead"),
+            ("A Very Long Song Title That Goes On And On Forever", "The Artist Formerly Known As Long"),
+            ("Supercalifragilisticexpialidocious (Extended Remix Version) [Live at the Hollywood Bowl]", "Somebody"),
+        ];
+        for (i, (title, artist)) in samples.iter().enumerate() {
+            let live = LiveData::Media { title: (*title).into(), artist: (*artist).into(), art: None };
+            let face = Face::default();
+            r.render_rgb(&face, DIAL_SIZE, None, Some(&live)).save(format!("{dir}/dial-{i}.png")).unwrap();
+        }
+    }
+
+    #[test]
+    fn key_labels_prefer_word_and_separator_breaks() {
+        let lines = |label| wrap_with(label, 3, true, |_, line| line.chars().count() <= 6);
+        assert_eq!(lines("Play/Pause").0, ["Play/", "Pause"]);
+        assert_eq!(lines("Go-back").0, ["Go-", "back"]);
+        assert_eq!(lines("A long word").0, ["A long", "word"]);
+        assert_eq!(lines("Switch to app").0, ["Switch", "to app"]);
+        assert_eq!(lines("Screenshot").0, ["Screen", "shot"]);
+        assert!(lines("Open the team standup notes").1);
+        assert_eq!(lines("-abcdefgh").0, ["-abcde", "fgh"]);
+    }
+
+    /// Runs of rows with ink, i.e. lines of text.
+    fn text_lines(img: &RgbImage) -> usize {
+        let inked: Vec<bool> = img.rows().map(|mut row| row.any(|p| p[0] > 100)).collect();
+        inked.windows(2).filter(|w| w[1] && !w[0]).count() + usize::from(inked[0])
+    }
+
+    #[test]
+    fn key_labels_keep_single_words_whole() {
+        let renderer = dial_renderer();
+        let key = |label: &str| {
+            let face = Face { label: Some(label.into()), ..Default::default() };
+            text_lines(&renderer.render_rgb(&face, KEY_SIZE, None, None))
+        };
+        assert_eq!(key("Screenshot"), 1);
+        assert_eq!(key("Microphone"), 1);
+        assert_eq!(key("Take screenshot"), 2);
+        assert_eq!(key("Toggle do not disturb"), 3);
+        assert_eq!(key("Supercalifragilisticexpialidocious"), 3);
+    }
+
+    /// Writes key label previews: `PREVIEW_DIR=/some/dir
+    /// PREVIEW_FONT=/path.ttf cargo test -p masterhub-core preview_key -- --ignored`
+    #[test]
+    #[ignore]
+    fn preview_key_labels() {
+        let dir = std::env::var("PREVIEW_DIR").expect("PREVIEW_DIR");
+        let font = std::env::var("PREVIEW_FONT").ok().map(PathBuf::from);
+        let r = Renderer::new(font.as_deref());
+        let labels = ["Vol +", "Terminal", "Screenshot", "Take screenshot", "Microphone", "Play/Pause", "More sessions", "Next page", "Toggle do not disturb", "Open the team standup notes", "Supercalifragilistic"];
+        for (i, label) in labels.iter().enumerate() {
+            let face = Face { label: Some((*label).into()), ..Default::default() };
+            r.render_rgb(&face, KEY_SIZE, None, None).save(format!("{dir}/new-{i}.png")).unwrap();
+            let s = KEY_SIZE as f32;
+            let mut old = RgbImage::new(KEY_SIZE, KEY_SIZE);
+            r.text(&mut old, label, s * 0.5, s * 0.28, s * 0.9, Color::new(255, 255, 255));
+            old.save(format!("{dir}/old-{i}.png")).unwrap();
+        }
+    }
+
     #[test]
     fn wraps_long_names() {
-        let fits = |t: &str| t.chars().count() <= 10;
-        assert_eq!(wrap("openmasterhub", 2, fits), ["openmaster", "hub"]);
-        assert_eq!(wrap("openmasterhub-protocol", 2, fits), ["openmaster", "hub-proto…"]);
-        assert_eq!(wrap("short", 2, fits), ["short"]);
-        assert_eq!(wrap("Wire the CLI sandbox into", 2, fits), ["Wire the", "CLI sandb…"]);
-        assert_eq!(wrap("Take a look at", 2, fits), ["Take a", "look at"]);
+        let fits = |_: usize, text: &str| text.chars().count() <= 10;
+        assert_eq!(wrap("openmasterhub", 2, fits).0, ["openmaster", "hub"]);
+        assert_eq!(wrap("openmasterhub-protocol", 2, fits).0, ["openmaster", "hub-proto…"]);
+        assert_eq!(wrap("short", 2, fits).0, ["short"]);
+        assert_eq!(wrap("Wire the CLI sandbox into", 2, fits).0, ["Wire the", "CLI sandb…"]);
+        assert_eq!(wrap("Take a look at", 2, fits).0, ["Take a", "look at"]);
+        assert!(!wrap("To Be Continued…", 2, fits).1);
+        assert!(wrap("Continued… extra", 1, fits).1);
+        assert_eq!(wrap("wide", 1, |_, _| false), (Vec::new(), true));
+        // No room on the second line: the first one carries the `…`.
+        let first_only = |index: usize, text: &str| index == 0 && text.chars().count() <= 10;
+        assert_eq!(wrap("openmasterhub-protocol", 2, first_only), (vec!["openmaste…".to_owned()], true));
     }
 
     #[test]
