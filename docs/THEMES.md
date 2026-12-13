@@ -11,7 +11,12 @@ the app around it.
 | Your themes | `~/.config/openmasterhub/themes/*.json` | `%APPDATA%\openmasterhub\themes\*.json` | `~/Library/Application Support/openmasterhub/themes/*.json` |
 | Bundled themes | `app/src/themes/{dark,light,signal}.json` in this repository | | |
 
-Your themes show up in **Settings › Appearance**. A file that can't be used is listed there with
+Your themes show up in **Settings › Appearance**. The app and switch overlay check for
+changes every second. Save a theme to see it applied live. For generated themes, write a
+temporary file and rename it into place so the app sees a complete file. Use **Reload themes**
+if a tool preserved both the file size and modification time.
+
+A file that can't be used is listed there with
 the reason, and is never applied. A theme with the same `id` as a bundled one replaces it.
 
 ## A minimal theme

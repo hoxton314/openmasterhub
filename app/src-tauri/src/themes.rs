@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{AppState, err};
 use crate::files::{config_dir, open_folder};
@@ -24,6 +24,11 @@ pub fn dir(config_dir: &Path) -> PathBuf {
     config_dir.join("themes")
 }
 
+fn is_theme(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".json") && !lower.ends_with(".schema.json")
+}
+
 /// The `*.json` files in `dir` by name, without JSON schemas (`*.schema.json`). A missing
 /// folder has none; unreadable or oversized files are left out and logged.
 pub fn list(dir: &Path) -> Vec<ThemeFile> {
@@ -32,8 +37,7 @@ pub fn list(dir: &Path) -> Vec<ThemeFile> {
         .flatten()
         .filter_map(|e| {
             let file = e.file_name().into_string().ok()?;
-            let lower = file.to_ascii_lowercase();
-            if !lower.ends_with(".json") || lower.ends_with(".schema.json") {
+            if !is_theme(&file) {
                 return None;
             }
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
@@ -57,7 +61,38 @@ pub fn list(dir: &Path) -> Vec<ThemeFile> {
 /// The user's theme files with their text.
 #[tauri::command]
 pub fn themes_list(state: State<AppState>) -> Vec<ThemeFile> {
-    list(&dir(&config_dir(&state.client)))
+    let path = dir(&config_dir(&state.client));
+    *state.theme_dir.lock().unwrap() = Some(path.clone());
+    list(&path)
+}
+
+// Check metadata once for both windows, including when a generator replaces a file
+// atomically or creates the directory after launch. Read JSON only on a change.
+fn stamp(path: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+    let mut files: Vec<_> = std::fs::read_dir(path).into_iter().flatten().flatten().filter_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        if !is_theme(&name) { return None; }
+        let meta = entry.metadata().ok()?;
+        meta.is_file().then(|| (name, meta.len(), meta.modified().ok()))
+    }).collect();
+    files.sort_unstable();
+    files
+}
+
+pub fn watch(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut previous = Vec::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let path = app.state::<AppState>().theme_dir.lock().unwrap().clone();
+            let Some(path) = path else { continue };
+            let next = stamp(&path);
+            if next != previous {
+                previous = next;
+                let _ = app.emit("hub:themes-changed", ());
+            }
+        }
+    });
 }
 
 /// The user themes folder, created if missing.
@@ -79,6 +114,25 @@ pub fn open_themes_dir(state: State<AppState>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracks_creation_replacement_and_removal() {
+        let d = std::env::temp_dir().join(format!("omh-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("live.JSON");
+        std::fs::write(&file, "{}").unwrap();
+        let initial = stamp(&d);
+        assert_eq!(initial.len(), 1);
+        std::fs::write(d.join("live.schema.json"), "{}").unwrap();
+        std::fs::write(d.join("temp"), "{ }").unwrap();
+        assert_eq!(stamp(&d), initial);
+        std::fs::rename(d.join("temp"), &file).unwrap();
+        assert_ne!(stamp(&d), initial);
+        std::fs::remove_file(file).unwrap();
+        assert!(stamp(&d).is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(stamp(&d).is_empty());
+    }
 
     #[test]
     fn lists_json_files_by_name() {

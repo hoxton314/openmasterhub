@@ -5,7 +5,7 @@
 // the offline fallback; the last applied variables are cached so `main.ts` can paint the right
 // colours before the app mounts.
 
-import { invoke } from '../backend';
+import { invoke, listen } from '../backend';
 import type { AppSettings } from '../types';
 import { flatten, inlineStyle, resolveTheme, ThemeError, validateFile, withDensity, type Appearance, type Density, type ResolvedTheme, type ThemeFile, type ThemeOutput } from './engine';
 
@@ -243,10 +243,19 @@ export function setUserThemes(files: UserThemeFile[]) {
   applyTheme();
 }
 
+/** Listen before the initial read so a save during startup cannot be missed. */
+export async function followUserThemes() {
+  await listen('hub:themes-changed', () => void loadUserThemes()).catch(() => {});
+  await loadUserThemes();
+}
+
+let loadId = 0;
+
 /** Load the user's themes from `<config dir>/themes/` (a no-op without the backend command). */
 export async function loadUserThemes() {
+  const id = ++loadId;
   const files = await invoke<UserThemeFile[]>('themes_list').catch(() => undefined);
-  setUserThemes(Array.isArray(files) ? files : []);
+  if (id === loadId && Array.isArray(files)) setUserThemes(files);
 }
 
 /** Inline `style` that scopes a theme to one element (theme cards, the component gallery). */
