@@ -915,7 +915,8 @@ mod tests {
         assert_eq!(key("Microphone"), 1);
         assert_eq!(key("Take screenshot"), 2);
         assert_eq!(key("Toggle do not disturb"), 3);
-        assert_eq!(key("Supercalifragilisticexpialidocious"), 3);
+        // Force a third line even in fonts where narrow letters fit in two.
+        assert_eq!(key(&"W".repeat(40)), 3);
     }
 
     /// Writes key label previews: `PREVIEW_DIR=/some/dir
