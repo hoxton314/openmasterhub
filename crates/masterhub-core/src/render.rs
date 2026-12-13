@@ -242,6 +242,9 @@ impl Renderer {
         Ok(out)
     }
 
+    /// Draw a label alone on a key, kept readable: the largest of a few sizes at which it fits
+    /// in one to three lines without splitting a word; a word too wide even at the smallest
+    /// size is split, and a label too long for three lines ends in `…`.
     fn key_label(&self, img: &mut RgbImage, label: &str, fg: Color) {
         let label = label.trim();
         if self.font.is_none() || label.is_empty() {
@@ -249,13 +252,16 @@ impl Renderer {
         }
         let size = KEY_SIZE as f32;
         let width = size * 0.9;
-        for scale in [0.28, 0.24, 0.21, 0.19] {
+        // Below 0.19 only to keep a long word whole; a long label is cut at 0.19 instead.
+        let scales = [0.28, 0.24, 0.21, 0.19, 0.17, 0.15];
+        for (index, &scale) in scales.iter().enumerate() {
             let px = size * scale;
-            if scale > 0.19 && label.split_inclusive([' ', '/', '-']).any(|word| self.measure(word.trim(), px) > width) {
+            let smallest = index + 1 == scales.len();
+            if !smallest && label.split_inclusive([' ', '/', '-']).any(|word| self.measure(word.trim(), px) > width) {
                 continue;
             }
             let (lines, truncated) = wrap_with(label, 3, true, |_, line| self.measure(line, px) <= width);
-            if truncated && scale > 0.19 {
+            if truncated && index < 3 {
                 continue;
             }
             let step = px * 1.05;
@@ -408,6 +414,8 @@ fn wrap(text: &str, max_lines: usize, fits: impl Fn(usize, &str) -> bool) -> (Ve
     wrap_with(text, max_lines, false, fits)
 }
 
+/// [`wrap`]; with `key`, also break after `/` and `-`, and always at the last break before the
+/// line is full (key labels are short, so a short line beats splitting a word).
 fn wrap_with(text: &str, max_lines: usize, key: bool, fits: impl Fn(usize, &str) -> bool) -> (Vec<String>, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut rest: Vec<char> = text.chars().collect();
@@ -446,9 +454,11 @@ fn wrap_with(text: &str, max_lines: usize, key: bool, fits: impl Fn(usize, &str)
             }
             break;
         }
+        // Prefer a break after a space (or a separator on keys) unless, on the dial, that
+        // wastes most of the line; never leave a leading `-` or `/` alone on a line.
         if !last && n < rest.len() && !(key && rest[n] == ' ')
             && let Some(sp) = rest[..n].iter().rposition(|c| *c == ' ' || key && matches!(c, '/' | '-'))
-            && (key || sp * 2 >= n)
+            && if key { sp > 0 } else { sp * 2 >= n }
         {
             n = sp + 1;
         }
@@ -885,6 +895,27 @@ mod tests {
         assert_eq!(lines("Switch to app").0, ["Switch", "to app"]);
         assert_eq!(lines("Screenshot").0, ["Screen", "shot"]);
         assert!(lines("Open the team standup notes").1);
+        assert_eq!(lines("-abcdefgh").0, ["-abcde", "fgh"]);
+    }
+
+    /// Runs of rows with ink, i.e. lines of text.
+    fn text_lines(img: &RgbImage) -> usize {
+        let inked: Vec<bool> = img.rows().map(|mut row| row.any(|p| p[0] > 100)).collect();
+        inked.windows(2).filter(|w| w[1] && !w[0]).count() + usize::from(inked[0])
+    }
+
+    #[test]
+    fn key_labels_keep_single_words_whole() {
+        let renderer = dial_renderer();
+        let key = |label: &str| {
+            let face = Face { label: Some(label.into()), ..Default::default() };
+            text_lines(&renderer.render_rgb(&face, KEY_SIZE, None, None))
+        };
+        assert_eq!(key("Screenshot"), 1);
+        assert_eq!(key("Microphone"), 1);
+        assert_eq!(key("Take screenshot"), 2);
+        assert_eq!(key("Toggle do not disturb"), 3);
+        assert_eq!(key("Supercalifragilisticexpialidocious"), 3);
     }
 
     /// Writes key label previews: `PREVIEW_DIR=/some/dir
@@ -895,7 +926,7 @@ mod tests {
         let dir = std::env::var("PREVIEW_DIR").expect("PREVIEW_DIR");
         let font = std::env::var("PREVIEW_FONT").ok().map(PathBuf::from);
         let r = Renderer::new(font.as_deref());
-        let labels = ["Vol +", "Terminal", "Screenshot", "Play/Pause", "More sessions", "Next page", "Toggle do not disturb", "Open the team standup notes", "Supercalifragilistic"];
+        let labels = ["Vol +", "Terminal", "Screenshot", "Take screenshot", "Microphone", "Play/Pause", "More sessions", "Next page", "Toggle do not disturb", "Open the team standup notes", "Supercalifragilistic"];
         for (i, label) in labels.iter().enumerate() {
             let face = Face { label: Some((*label).into()), ..Default::default() };
             r.render_rgb(&face, KEY_SIZE, None, None).save(format!("{dir}/new-{i}.png")).unwrap();
