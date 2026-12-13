@@ -62,13 +62,20 @@ pub fn list(dir: &Path) -> Vec<ThemeFile> {
 #[tauri::command]
 pub fn themes_list(state: State<AppState>) -> Vec<ThemeFile> {
     let path = dir(&config_dir(&state.client));
-    *state.theme_dir.lock().unwrap() = Some(path.clone());
+    // Take the baseline before reading so even a save before the first poll is seen.
+    {
+        let mut watched = state.theme_dir.lock().unwrap();
+        if watched.as_ref().is_none_or(|(dir, _)| dir != &path) {
+            *watched = Some((path.clone(), stamp(&path)));
+        }
+    }
     list(&path)
 }
 
-// Check metadata once for both windows, including when a generator replaces a file
-// atomically or creates the directory after launch. Read JSON only on a change.
-fn stamp(path: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+pub type Stamp = Vec<(String, u64, Option<std::time::SystemTime>)>;
+
+/// Track names, sizes and modification times without reading the JSON files.
+fn stamp(path: &Path) -> Stamp {
     let mut files: Vec<_> = std::fs::read_dir(path).into_iter().flatten().flatten().filter_map(|entry| {
         let name = entry.file_name().into_string().ok()?;
         if !is_theme(&name) { return None; }
@@ -79,18 +86,23 @@ fn stamp(path: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
     files
 }
 
+/// Report each change once, including directory creation and atomic replacements.
+fn changed((path, previous): &mut (PathBuf, Stamp)) -> bool {
+    let next = stamp(path);
+    if next == *previous {
+        return false;
+    }
+    *previous = next;
+    true
+}
+
+/// Poll once for both windows and notify them when the theme files change.
 pub fn watch(app: AppHandle) {
-    std::thread::spawn(move || {
-        let mut previous = Vec::new();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let path = app.state::<AppState>().theme_dir.lock().unwrap().clone();
-            let Some(path) = path else { continue };
-            let next = stamp(&path);
-            if next != previous {
-                previous = next;
-                let _ = app.emit("hub:themes-changed", ());
-            }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let reload = app.state::<AppState>().theme_dir.lock().unwrap().as_mut().is_some_and(changed);
+        if reload {
+            let _ = app.emit("hub:themes-changed", ());
         }
     });
 }
@@ -123,12 +135,16 @@ mod tests {
         std::fs::write(&file, "{}").unwrap();
         let initial = stamp(&d);
         assert_eq!(initial.len(), 1);
+        let mut watched = (d.clone(), initial.clone());
+        assert!(!changed(&mut watched), "no redundant reload at startup");
         std::fs::write(d.join("live.schema.json"), "{}").unwrap();
         std::fs::write(d.join("temp"), "{ }").unwrap();
         assert_eq!(stamp(&d), initial);
         std::fs::rename(d.join("temp"), &file).unwrap();
-        assert_ne!(stamp(&d), initial);
+        assert!(changed(&mut watched));
+        assert!(!changed(&mut watched));
         std::fs::remove_file(file).unwrap();
+        assert!(changed(&mut watched));
         assert!(stamp(&d).is_empty());
         std::fs::remove_dir_all(&d).unwrap();
         assert!(stamp(&d).is_empty());

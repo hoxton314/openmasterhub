@@ -255,7 +255,9 @@ let loadId = 0;
 export async function loadUserThemes() {
   const id = ++loadId;
   const files = await invoke<UserThemeFile[]>('themes_list').catch(() => undefined);
-  if (id === loadId && Array.isArray(files)) setUserThemes(files);
+  if (id !== loadId) return;
+  if (Array.isArray(files)) setUserThemes(files);
+  else if (!userLoaded) setUserThemes([]);
 }
 
 /** Inline `style` that scopes a theme to one element (theme cards, the component gallery). */

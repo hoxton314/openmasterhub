@@ -14,6 +14,7 @@ mod themes;
 mod tray;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
@@ -27,7 +28,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
     client: Client,
-    theme_dir: Mutex<Option<std::path::PathBuf>>,
+    /// The themes folder and its last observed contents, shared by both windows.
+    theme_dir: Mutex<Option<(PathBuf, themes::Stamp)>>,
     renderer: Renderer,
     /// TOML last sent to the service, to recognise our own ConfigChanged echoes.
     last_sent: Mutex<Option<String>>,

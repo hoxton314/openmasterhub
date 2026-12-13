@@ -30,6 +30,25 @@ describe('setUserThemes', () => {
 });
 
 describe('live theme updates', () => {
+  it('falls back to Dark on an initial failure and recovers on the next read', async () => {
+    vi.resetModules();
+    const fresh = await import('./theme.svelte');
+    const api = await import('../backend');
+    const read = vi.spyOn(api, 'invoke').mockRejectedValueOnce(new Error('offline'));
+    try {
+      fresh.setThemeSettings({ theme: 'orchid' });
+      await fresh.loadUserThemes();
+      expect(fresh.theme.active).toBe('dark');
+      expect(fresh.theme.problems.map((p) => p.file)).toContain('orchid.json');
+      read.mockResolvedValueOnce([file('orchid', {})]);
+      await fresh.loadUserThemes();
+      expect(fresh.theme.active).toBe('orchid');
+      expect(fresh.theme.problems).toEqual([]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('follows edits and deletion, ignores stale reads and keeps themes on IPC failure', async () => {
     let changed!: () => void;
     const listen = vi.spyOn(backend, 'listen').mockImplementation(async (_, handler) => {

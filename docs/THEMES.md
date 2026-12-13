@@ -16,8 +16,8 @@ changes every second. Save a theme to see it applied live. For generated themes,
 temporary file and rename it into place so the app sees a complete file. Use **Reload themes**
 if a tool preserved both the file size and modification time.
 
-A file that can't be used is listed there with
-the reason, and is never applied. A theme with the same `id` as a bundled one replaces it.
+A file that can't be used is listed there with the reason, and is never applied.
+A theme with the same `id` as a bundled one replaces it.
 
 ## A minimal theme
 
