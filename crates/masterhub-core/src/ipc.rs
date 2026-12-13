@@ -204,6 +204,8 @@ pub mod capability {
     pub const BASE_ORIENTATION: &str = "base_orientation";
     /// `media` actions.
     pub const MEDIA: &str = "media";
+    /// The running compositor supports the hyprland_dpms config setting.
+    pub const HYPRLAND_DPMS: &str = "hyprland_dpms";
 }
 
 /// One open window, for `get_open_windows`.

@@ -327,6 +327,7 @@ export interface Config {
   app?: AppSettings;
   font?: string;
   backlight: Backlight;
+  hyprland_dpms?: boolean;
   leds?: Leds;
   status?: StatusLeds;
   orientation?: Orientation;
@@ -429,7 +430,8 @@ export type Capability =
   | 'module_controls'
   | 'module_leds'
   | 'base_orientation'
-  | 'media';
+  | 'media'
+  | 'hyprland_dpms';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

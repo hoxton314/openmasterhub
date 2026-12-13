@@ -290,6 +290,23 @@ bind `masterhubd ctl setup NAME|next|prev`, `masterhubd ctl profile NAME|next|pr
 (`[app.feedback] toast = true`, or Settings › Feedback); on Wayland it needs `gtk-layer-shell` and
 a compositor with `wlr-layer-shell` (Hyprland, Sway, KDE; not GNOME).
 
+### Follow monitor power on Hyprland (optional)
+
+Turn on **Sleep with monitors** under **Backlight and orientation**, or
+set `hyprland_dpms = true` at the top of `config.toml`, before the first
+table. The setting defaults to off and takes effect without a restart.
+
+The service checks Hyprland every 400 ms. When all enabled monitors enter
+DPMS off, the hub turns off the keypad and dial backlights and module LEDs.
+The desktop's idle policy determines the timeout. A lock screen or screensaver
+on a powered monitor leaves the hub on.
+
+Waking any monitor restores the current page, brightness, lights and live
+claims. Keyboard and mouse wake follow your Hyprland settings. Press a hub
+button or move a dial, knob, roller or fader to request monitor wake.
+The wake gesture and its release are consumed. Wait for the displays to
+return before using the control again. Waking does not unlock the desktop.
+
 ## Developing the app
 
 ```sh
