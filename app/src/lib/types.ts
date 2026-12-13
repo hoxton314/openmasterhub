@@ -18,7 +18,11 @@ export type Action =
   | { mute: Mute | ({ state: Mute } & AudioTarget) }
   | { session: number } // slot of a Claude Code session
   | { sessions: 'next' | 'prev' } // scroll the Claude Code session keys a page
-  | { obs: ObsAction }; // OBS Studio over obs-websocket (capability `obs`)
+  | { obs: ObsAction } // OBS Studio over obs-websocket (capability `obs`)
+  /** The media player; without `player`, the one playing (capability `media`). */
+  | { media: MediaCommand | { command: MediaCommand; player?: string } };
+
+export type MediaCommand = 'playpause' | 'play' | 'pause' | 'stop' | 'next' | 'prev';
 
 export type Mute = 'toggle' | 'on' | 'off';
 
@@ -426,6 +430,7 @@ export type Capability =
   | 'module_controls'
   | 'module_leds'
   | 'base_orientation'
+  | 'media'
   | 'hyprland_dpms';
 
 /** Controls a live-surface client or integration claims. */

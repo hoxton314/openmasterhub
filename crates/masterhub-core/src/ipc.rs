@@ -202,6 +202,8 @@ pub mod capability {
     pub const MODULE_LEDS: &str = "module_leds";
     /// `[[base]]` with `orientation`: one Base's own orientation.
     pub const BASE_ORIENTATION: &str = "base_orientation";
+    /// `media` actions.
+    pub const MEDIA: &str = "media";
     /// The running compositor supports the hyprland_dpms config setting.
     pub const HYPRLAND_DPMS: &str = "hyprland_dpms";
 }

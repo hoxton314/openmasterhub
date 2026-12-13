@@ -50,6 +50,9 @@ it does on press, release and hold:
 - **Volume** and **Mute** change the default output, another output, a microphone, one app
   (Discord, Spotify) or a group of apps (all your games), on Linux and Windows alike. macOS changes
   output and input devices only; it has no per-app volume.
+- **Media** plays, pauses and skips tracks. On Linux it talks to the player directly over MPRIS,
+  so it needs no `playerctl` or compositor binding, and can target one player (`spotify`).
+  Windows and macOS send the media key.
 - **Command** runs anything: scripts, `playerctl`, `hyprctl`, `cmd` on Windows.
 - **Page**, **Folder**, **Back**, **Profile**, **Setup** and **Pin** move around your own layouts,
   so 15 keys hold as many actions as you need.
