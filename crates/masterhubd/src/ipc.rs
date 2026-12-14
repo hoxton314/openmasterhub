@@ -135,6 +135,9 @@ pub const CAPABILITIES: &[&str] = &[
     // `keys = { combo, hold }` runs as `combo@hold`.
     capability::HOLD,
     capability::LONG_PRESS,
+    capability::KEY_LONG_PRESS,
+    capability::TIMER,
+    capability::ICONS,
     capability::SETUP_ACTION,
     capability::PROFILE_CYCLE,
     capability::PIN,
@@ -155,6 +158,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::OBS,
     capability::CONDITIONS,
     capability::KNOB_MUTE_RED,
+    capability::KNOB_MUTE_COLOR,
     capability::MODULE_CONTROLS,
     capability::MODULE_LEDS,
     capability::BASE_ORIENTATION,
@@ -452,12 +456,13 @@ mod tests {
         // Only names the app knows (`Capability` in app/src/lib/types.ts; `window_titles` and `pause`
         // are used by the Tauri side only).
         let known = [
-            capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::SETUP_ACTION,
+            capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::KEY_LONG_PRESS, capability::TIMER, capability::ICONS, capability::SETUP_ACTION,
             capability::PROFILE_CYCLE, capability::PIN, capability::EXCEPT_SETUPS, capability::BLINK_ON_SETUP,
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
             capability::FIRMWARE_UPDATE, capability::OBS, capability::CONDITIONS, capability::KNOB_MUTE_RED,
+            capability::KNOB_MUTE_COLOR,
             capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));

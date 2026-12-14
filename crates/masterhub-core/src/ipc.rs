@@ -194,8 +194,16 @@ pub mod capability {
     pub const OBS: &str = "obs";
     /// `when` and `active` on keys and the dial, and `[[leds.rule]]`.
     pub const CONDITIONS: &str = "conditions";
+    /// `icon` on faces.
+    pub const ICONS: &str = "icons";
+    /// The `timer` widget and action.
+    pub const TIMER: &str = "timer";
+    /// `long_press` on keys and `long_press_ms`.
+    pub const KEY_LONG_PRESS: &str = "key_long_press";
     /// `[leds] knob_mute_red`.
     pub const KNOB_MUTE_RED: &str = "knob_mute_red";
+    /// `[leds] knob_mute_color`.
+    pub const KNOB_MUTE_COLOR: &str = "knob_mute_color";
     /// `[[profile.module]]`: controls of one module's own, and `ModuleState::base`.
     pub const MODULE_CONTROLS: &str = "module_controls";
     /// `leds` in `[[profile.module]]`: lights of one module's own.

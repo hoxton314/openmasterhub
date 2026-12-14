@@ -77,9 +77,12 @@
 # Also for setups: profile `base = "<profile>"` (controls it does not set come from there),
 # `color`, `about`; pinned `except_setups = ["<setup>"]`; actions { setup = "<name>" | "next"
 # | "prev" }, { profile = "next" | "prev" }, { pin = "toggle" | "release" },
-# { keys = { combo = "o", hold = 700 } }; dial `long_press`; faces `fit = "fit" | "fill" |
-# "center"`, `label_over_image`, widget `refresh = <seconds>`; [status] `blink_on_setup`;
-# [leds] `knob_volume`, `knob_mute_red`; and [app] for the app's own settings (theme, …).
+# { keys = { combo = "o", hold = 700 } }; dial and key `long_press`, `long_press_ms`;
+# widget { kind = "timer", name = "tea", duration = 180 } (seconds; without duration a stopwatch)
+# with actions { timer = "toggle" | "reset" } or { timer = { command = "reset", name = "tea" } };
+# faces `icon = "mic"` (a built-in Lucide icon, https://lucide.dev/icons, drawn in text_color),
+# `fit = "fit" | "fill" | "center"`, `label_over_image`, widget `refresh = <seconds>`; [status] `blink_on_setup`;
+# [leds] `knob_volume`, `knob_mute_red`, `knob_mute_color`; and [app] for the app's own settings (theme, …).
 
 # OBS Studio's WebSocket server (Tools → WebSocket Server Settings in OBS), for obs actions
 # and widgets. Both optional: url defaults to ws://127.0.0.1:4455.
@@ -90,6 +93,9 @@ backlight = 80
 # Or one per screen: backlight = { keypad = 80, dial = 40 }
 # On Hyprland, sleep with the monitors and use the first hub input to wake them.
 # hyprland_dpms = true
+# How long a key or the dial is held before its long_press action runs, 200..5000 ms.
+# A key with long_press runs press and release only when it comes up sooner.
+# long_press_ms = 600
 
 # How the Base lies: auto (its tilt sensor; landscape until it reports), landscape, portrait,
 # landscape_flipped, portrait_flipped. With several Bases this is the default, and one Base can

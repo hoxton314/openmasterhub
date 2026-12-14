@@ -1,6 +1,7 @@
 // Checks a library template: the rules a pull request must pass (run over `library/templates/` by
 // the tests) and the ones a synced template must pass before the app shows it.
 
+import { hasIcon } from '../icons';
 import type { Template } from './index';
 
 const KINDS = ['profile', 'setup', 'control'];
@@ -58,6 +59,7 @@ export function validateTemplate(t: unknown): string[] {
     if (!object(v)) return;
     for (const [k, x] of Object.entries(v)) {
       if (k === 'image') e.push(`${path}.image: images are not allowed in templates`);
+      if (k === 'icon' && !(typeof x === 'string' && hasIcon(x))) e.push(`${path}.icon: not a built-in icon`);
       if (k === 'key' && Array.isArray(x)) {
         for (const key of x) if (!object(key) || !Number.isInteger(key.index) || (key.index as number) < 0 || (key.index as number) > 14) e.push(`${path}.key: index must be 0 to 14`);
       }

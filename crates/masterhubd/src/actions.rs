@@ -99,7 +99,8 @@ fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, 
         | Action::Setup(_)
         | Action::Pin(_)
         | Action::Session(_)
-        | Action::Sessions(_) => {}
+        | Action::Sessions(_)
+        | Action::Timer(_) => {}
         Action::Cmd(cmd) => {
             let cmd = match req.value {
                 Some(v) => cmd.replace("{value}", &v.to_string()),
@@ -185,6 +186,7 @@ pub fn binding_errors(config: &Config) -> Vec<String> {
 pub fn validate_config(config: &Config) -> Result<()> {
     config.validate()?;
     config.validate_holds()?;
+    config.validate_icons()?;
     let errors = binding_errors(config);
     if !errors.is_empty() {
         anyhow::bail!("{}", errors.join("; "));

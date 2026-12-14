@@ -68,13 +68,13 @@
         for (const t of [o?.volume, o?.mute]) if (t && typeof t === 'object' && t.group === from) t.group = to;
       };
       for (const p of c.profile ?? []) {
-        for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) (fix(k.press), fix(k.release));
+        for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) [k.press, k.release, k.long_press].forEach(fix);
         for (const k of p.knob ?? []) [k.cw, k.ccw, k.press, k.release].forEach(fix);
         if (p.dial) [p.dial.cw, p.dial.ccw, p.dial.press, p.dial.release, p.dial.long_press].forEach(fix);
         for (const r of p.roller ?? []) (fix(r.away), fix(r.toward));
         for (const f of p.fader ?? []) fix(f.change);
       }
-      for (const k of c.pinned ?? []) (fix(k.press), fix(k.release));
+      for (const k of c.pinned ?? []) [k.press, k.release, k.long_press].forEach(fix);
     }, { label: 'rename audio group' });
     selected = to;
   }

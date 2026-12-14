@@ -26,6 +26,7 @@ function seedLeds(kind: LedModule): Leds {
       const zs = zonesOf(r).filter(mine);
       return { ...r, led: zs.length === 1 ? zs[0] : zs };
     });
+  // Leave the mute colour inherited so the global inspector can still change it.
   if (kind === 'knob') leds.knob_mute_red = profile?.leds?.knob_mute_red ?? hub.config.leds?.knob_mute_red;
   return leds;
 }

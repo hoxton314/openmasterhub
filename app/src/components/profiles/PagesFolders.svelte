@@ -27,7 +27,7 @@
   const folders = $derived(controls?.folder ?? []);
 
   type Where = { page: string; key: number };
-  const press = (k: KeyConfig): Action[] => [k.press, k.release].filter((a): a is Action => !!a);
+  const press = (k: KeyConfig): Action[] => [k.press, k.release, k.long_press].filter((a): a is Action => !!a);
   /** Keys that open `folder` (`{ folder }`) or page (`{ page }`), as "key 14 on Views". */
   function openers(p: ControlSet, kind: 'folder' | 'page', name: string): Where[] {
     const out: Where[] = [];
@@ -35,7 +35,7 @@
     return out;
   }
   const backKey = (f: Page) => (f.key ?? []).find((k) => press(k).some((a) => 'back' in a))?.index;
-  const keysIn = (pg: Page) => (pg.key ?? []).filter((k) => k.label || k.image || k.widget || k.press).length;
+  const keysIn = (pg: Page) => (pg.key ?? []).filter((k) => k.label || k.icon || k.image || k.widget || k.press || k.long_press).length;
 
   // ── mutations ──
   const names = $derived([...pages, ...folders].map((p) => p.name));
