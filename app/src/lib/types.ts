@@ -135,7 +135,12 @@ export interface KeyConfig extends Face, FaceState {
   index: number;
   press?: Action;
   release?: Action;
+  /** Capability `key_long_press`. With it, `press` and `release` run when the key comes up early. */
+  long_press?: Action;
 }
+
+/** `long_press_ms` when unset (as `LONG_PRESS_MS` in masterhub-core). */
+export const LONG_PRESS_MS = 600;
 
 export interface Page {
   name: string;
@@ -330,6 +335,8 @@ export interface Config {
   font?: string;
   backlight: Backlight;
   hyprland_dpms?: boolean;
+  /** How long `long_press` waits, ms (capability `key_long_press`). */
+  long_press_ms?: number;
   leds?: Leds;
   status?: StatusLeds;
   orientation?: Orientation;
@@ -410,6 +417,7 @@ export type Capability =
   | 'base'
   | 'hold'
   | 'long_press'
+  | 'key_long_press'
   | 'setup_action'
   | 'profile_cycle'
   | 'pin'

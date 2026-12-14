@@ -11,7 +11,7 @@ export function profileActions(p: Profile): (Action | undefined)[] {
 /** The actions of a profile's own controls, or of one module section. */
 export function controlActions(p: ControlSet): (Action | undefined)[] {
   const out: (Action | undefined)[] = [];
-  for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) out.push(k.press, k.release);
+  for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) out.push(k.press, k.release, k.long_press);
   for (const k of p.knob ?? []) out.push(k.cw, k.ccw, k.press, k.release);
   if (p.dial) out.push(p.dial.cw, p.dial.ccw, p.dial.press, p.dial.release, p.dial.long_press);
   for (const r of p.roller ?? []) out.push(r.away, r.toward);
@@ -21,7 +21,7 @@ export function controlActions(p: ControlSet): (Action | undefined)[] {
 
 /** Every action in the config: profiles and pinned keys. */
 export function allActions(c: Config): Action[] {
-  const pinned = (c.pinned ?? []).flatMap((k) => [k.press, k.release]);
+  const pinned = (c.pinned ?? []).flatMap((k) => [k.press, k.release, k.long_press]);
   return [...(c.profile ?? []).flatMap(profileActions), ...pinned].filter((a): a is Action => !!a);
 }
 

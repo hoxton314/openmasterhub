@@ -22,6 +22,10 @@ pub struct Config {
     /// Follow Hyprland monitor power and let hub input wake the monitors.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hyprland_dpms: bool,
+    /// How long a key or the dial is held before its `long_press` action runs, in ms
+    /// ([`LONG_PRESS_MS`] when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_press_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Leds::is_empty")]
     pub leds: Leds,
     /// Base LED colours for tool status, such as Claude Code sessions (`masterhubd claude-hook`).
@@ -65,6 +69,7 @@ impl Default for Config {
             font: None,
             backlight: Backlight::default(),
             hyprland_dpms: false,
+            long_press_ms: None,
             leds: Leds::default(),
             status: StatusLeds::default(),
             orientation: Orientation::Auto,
@@ -422,7 +427,7 @@ impl<'a> Controls<'a> {
 
     pub fn actions(&self) -> impl Iterator<Item = &'a Action> + use<'a> {
         self.keys()
-            .flat_map(|k| [&k.press, &k.release])
+            .flat_map(|k| [&k.press, &k.release, &k.long_press])
             .chain(self.dial.into_iter().flat_map(|d| [&d.cw, &d.ccw, &d.press, &d.release, &d.long_press]))
             .chain(self.faders.iter().map(|f| &f.change))
             .chain(self.knobs.iter().flat_map(|k| [&k.cw, &k.ccw, &k.press, &k.release]))
@@ -959,6 +964,10 @@ pub struct KeyConfig {
     pub press: Option<Action>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<Action>,
+    /// Runs when the key is held for `long_press_ms`. With it set, `press` and `release` wait
+    /// for the key to come up and run only if it was let go sooner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_press: Option<Action>,
     /// While this holds, the fields `active` sets replace the face's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<Condition>,
@@ -968,7 +977,7 @@ pub struct KeyConfig {
 
 impl KeyConfig {
     pub fn new(index: u8) -> Self {
-        Self { index, face: Face::default(), press: None, release: None, when: None, active: None }
+        Self { index, face: Face::default(), press: None, release: None, long_press: None, when: None, active: None }
     }
 }
 
@@ -1050,7 +1059,7 @@ impl Face {
 impl KeyConfig {
     /// Sets anything beyond its index; an entry that does not falls through to the base.
     pub fn is_set(&self) -> bool {
-        self.press.is_some() || self.release.is_some() || self.face.is_set() || self.when.is_some()
+        self.press.is_some() || self.release.is_some() || self.long_press.is_some() || self.face.is_set() || self.when.is_some()
     }
 
     /// The face to draw: `active` over the face while `when` holds (`on` tells).
@@ -1498,6 +1507,11 @@ impl ObsSettings {
         self.url.as_deref().filter(|u| !u.trim().is_empty()).unwrap_or(Self::DEFAULT_URL)
     }
 }
+
+/// How long `long_press` waits when `long_press_ms` is unset.
+pub const LONG_PRESS_MS: u64 = 600;
+/// What `long_press_ms` accepts.
+pub const LONG_PRESS_RANGE_MS: std::ops::RangeInclusive<u64> = 200..=5000;
 
 /// The longest `keys` hold accepted (ms): the service waits it out on its actions thread.
 pub const MAX_HOLD_MS: u64 = 3000;
@@ -2020,13 +2034,13 @@ impl Config {
             if let Some(e) = p.except.iter().find(|e| !self.profiles.iter().any(|x| &x.name == *e)) {
                 bail!("pinned key {}: profile {e:?} does not exist", p.key.index);
             }
-            for action in [&p.key.press, &p.key.release].into_iter().flatten() {
+            for action in [&p.key.press, &p.key.release, &p.key.long_press].into_iter().flatten() {
                 if matches!(action, Action::Folder(_) | Action::Page(_)) {
                     bail!("pinned key {}: folder and page actions differ per profile; use profile, back or session", p.key.index);
                 }
             }
         }
-        let pinned_actions = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release]).flatten();
+        let pinned_actions = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release, &p.key.long_press]).flatten();
         let setups = self.effective_setups();
         for action in self.profiles.iter().flat_map(Profile::actions).chain(pinned_actions) {
             if let Action::Profile(name) = action
@@ -2061,6 +2075,11 @@ impl Config {
                 bail!("audio group {g:?} does not exist");
             }
         }
+        if let Some(ms) = self.long_press_ms
+            && !LONG_PRESS_RANGE_MS.contains(&ms)
+        {
+            bail!("long_press_ms {ms} out of range {}..={}", LONG_PRESS_RANGE_MS.start(), LONG_PRESS_RANGE_MS.end());
+        }
         self.validate_setups()?;
         for p in &self.pinned {
             if let Some(s) = p.except_setups.iter().find(|s| !setups.iter().any(|x| &x.name == *s)) {
@@ -2091,7 +2110,7 @@ impl Config {
             }
         }
         for p in &self.pinned {
-            for action in [&p.key.press, &p.key.release].into_iter().flatten() {
+            for action in [&p.key.press, &p.key.release, &p.key.long_press].into_iter().flatten() {
                 if let Action::Keys(k) = action {
                     split_hold(&k.combo()).with_context(|| format!("pinned key {}: keys action", p.key.index))?;
                 }
@@ -2204,7 +2223,7 @@ impl Config {
     pub fn uses_obs(&self) -> bool {
         let pinned = self.pinned.iter().map(|p| &p.key);
         let faces = self.profiles.iter().flat_map(Profile::control_sets).flat_map(|c| c.faces()).chain(pinned.clone().map(|k| &k.face));
-        let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release]).flatten());
+        let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release, &k.long_press]).flatten());
         !self.obs.is_empty()
             || self.conditions().any(|c| matches!(c, Condition::Obs { .. }))
             || actions.into_iter().any(|a| matches!(a, Action::Obs(_)))
@@ -2595,7 +2614,7 @@ mod tests {
         for text in [include_str!("../../../examples/config.toml"), include_str!("../../../examples/starter.toml")] {
             let cfg = Config::parse(text, Path::new("/x")).unwrap();
             let toml = cfg.to_toml().unwrap();
-            for key in ["[app", "[[setup]]", "about =", "except_setups", "blink_on_setup", "knob_volume", "knob_mute_red", "long_press", "fit =", "label_over_image", "refresh ="] {
+            for key in ["[app", "[[setup]]", "about =", "except_setups", "blink_on_setup", "knob_volume", "knob_mute_red", "knob_mute_color", "long_press", "fit =", "label_over_image", "refresh ="] {
                 assert!(!toml.contains(key), "{key} in\n{toml}");
             }
             assert_eq!(Config::parse(&toml, Path::new("/x")).unwrap(), cfg);
@@ -2766,6 +2785,21 @@ mod tests {
     }
 
     /// Without `[[setup]]` the implicit setup picks exactly what `profile_for_app` picks.
+    #[test]
+    fn long_press_on_keys() {
+        let toml = |ms: &str, pinned: &str| {
+            format!("{ms}\n[[profile]]\nname='A'\n[[profile.page]]\nname='Main'\n[[profile.page.key]]\nindex=0\nlong_press={{keys='a'}}\n{pinned}")
+        };
+        let cfg = Config::parse(&toml("long_press_ms = 900", ""), Path::new(".")).unwrap();
+        assert_eq!(cfg.long_press_ms, Some(900));
+        // A key with only a long press is set, and the action is counted like the others.
+        assert!(cfg.profiles[0].pages[0].keys[0].is_set());
+        assert_eq!(cfg.profiles[0].actions().count(), 1);
+        assert!(Config::parse(&toml("long_press_ms = 50", ""), Path::new(".")).is_err());
+        assert!(Config::parse(&toml("long_press_ms = 60000", ""), Path::new(".")).is_err());
+        assert!(Config::parse(&toml("", "[[pinned]]\nindex=1\nlong_press={profile='Gone'}\n"), Path::new(".")).is_err());
+    }
+
     #[test]
     fn holds_are_limited() {
         assert_eq!(split_hold("o").unwrap(), ("o", 0));
