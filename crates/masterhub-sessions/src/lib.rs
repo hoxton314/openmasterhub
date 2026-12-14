@@ -1,7 +1,7 @@
 //! Experimental session sources. The transport supplies a fresh connection identity
 //! and calls disconnect on EOF. Providers retain credentials and navigation handles.
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub const VERSION: u8 = 1;
@@ -59,13 +59,6 @@ pub struct Session {
     pub id: String,
     pub title: String,
     pub state: State,
-    pub project_id: Option<String>,
-    /// Delegated child only. An independent fork has no parent here.
-    pub parent_id: Option<String>,
-    pub activity: Option<String>,
-    pub progress: Option<f64>,
-    pub run_id: Option<String>,
-    pub attention_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
@@ -140,35 +133,12 @@ fn validate(sessions: Vec<Session>) -> Result<BTreeMap<String, Session>> {
     }
     let mut rows = BTreeMap::new();
     for s in sessions {
-        if !valid(&s.id, 128)
-            || !valid(&s.title, 256)
-            || [&s.parent_id, &s.project_id, &s.run_id, &s.attention_id]
-                .into_iter()
-                .flatten()
-                .any(|id| !valid(id, 128))
-            || s.activity.as_ref().is_some_and(|x| !valid(x, 256))
-            || s.progress.is_some_and(|p| !(0.0..=1.0).contains(&p))
-        {
+        if !valid(&s.id, 128) || !valid(&s.title, 256) {
             return Err("invalid session");
         }
         if rows.insert(s.id.clone(), s).is_some() {
             return Err("duplicate session");
         }
-    }
-    let mut checked = BTreeSet::new();
-    for key in rows.keys() {
-        let mut chain = BTreeSet::new();
-        let mut cursor = Some(key);
-        while let Some(id) = cursor {
-            if checked.contains(id) {
-                break;
-            }
-            if !chain.insert(id) {
-                return Err("parent cycle");
-            }
-            cursor = rows.get(id).ok_or("missing parent")?.parent_id.as_ref();
-        }
-        checked.extend(chain);
     }
     Ok(rows)
 }

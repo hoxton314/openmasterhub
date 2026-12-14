@@ -59,28 +59,25 @@ Once a source request is made the socket stops receiving general broadcasts.
 ```json
 {"id":1,"method":"register_session_source","params":{"version":1,"provider":"opencode","instance":"local","label":"OpenCode"}}
 {"type":"response","id":1,"result":{"version":1,"lease":1}}
-{"id":2,"method":"replace_sessions","params":{"lease":1,"revision":1,"sessions":[{"id":"s1","title":"Build","state":"waiting","project_id":"hub","attention_id":"form1"}],"visits":[{"session_id":"s1","at_ms":100}]}}
+{"id":2,"method":"replace_sessions","params":{"lease":1,"revision":1,"sessions":[{"id":"s1","title":"Build","state":"waiting"}],"visits":[{"session_id":"s1","at_ms":100}]}}
 {"type":"response","id":2,"result":{"revision":1}}
 {"type":"event","event":"activate_session","data":{"lease":1,"revision":1,"session_id":"s1","activation_id":2}}
 ```
 
 * Start revisions at 1 and increase on changes. Each snapshot replaces all sessions and
   visits for its lease. Omitted visits mean none. Send an empty snapshot to clear the source.
-  Reject stale revisions, foreign leases, duplicate IDs, missing parents, cycles and duplicate
+  Reject stale revisions, foreign leases, duplicate IDs, and duplicate
   or dangling visits without modifying accepted state. Semantic errors return the request ID
   and an error string. The example stops on malformed or oversized input.
 * Require only `id`, `title` and `state` per row. States are `idle`, `running`, `blocked`,
   `waiting`, `failed` and `completed`. Waiting means human input is needed. Blocked work
   alone never requests attention. A provider can send just roots with child attention
-  aggregated. If it publishes children, use `parent_id` for delegation within the snapshot.
-  Treat independent forks as roots.
-* Optional `project_id`, `activity`, fractional `progress` (0 to 1), `run_id` and
-  `attention_id` let richer clients distinguish work from requests. Send no credentials,
-  URLs, transcripts, prompt bodies or answer choices. Version 1 rejects unknown row fields.
+  aggregated. Keep hierarchy, project and run metadata local until multiple clients need them.
+* Send no credentials, URLs, transcripts, prompt bodies or answer choices. Version 1 rejects unknown row fields.
 * Report one latest actual visit per session, in Unix milliseconds. A press, update, background
   run or failed navigation never changes recency. Sessions without visits are still browsable.
 * Version 1 bounds lines at 1 MiB, sessions at 1,024 per snapshot, IDs at 128 UTF-8 bytes
-  (provider 64), label at 128 and title/activity at 256. Use single-line display strings.
+  (provider 64), label at 128 and titles at 256. Use single-line display strings.
 
 ## Input and attention
 

@@ -72,12 +72,9 @@ fn invalid_snapshots_never_replace_the_last_good_state() {
         assert!(send(&mut r, OTHER, &req)["error"].is_string());
         for (path, value) in [
             ("/sessions/1/id", json!("s1")),
-            ("/sessions/1/parent_id", json!("absent")),
-            ("/sessions/0/parent_id", json!("s1")),
             ("/sessions/1/title", json!(" ")),
-            ("/sessions/1/activity", json!("x\ny")),
-            ("/sessions/0/progress", json!(1.01)),
-            ("/sessions/0/progress", json!(-0.1)),
+            ("/sessions/1/title", json!("x\ny")),
+            ("/sessions/1/id", json!("a".repeat(129))),
             ("/visits/0/session_id", json!("absent")),
         ] {
             let mut bad = req.clone();
@@ -86,10 +83,6 @@ fn invalid_snapshots_never_replace_the_last_good_state() {
             assert!(send(&mut r, FIRST, &bad)["error"].is_string(), "{bad}");
             assert_eq!(r.rows().count(), 2);
         }
-        let mut cycle = req.clone();
-        cycle["params"]["sessions"][0]["parent_id"] = json!("s2");
-        cycle["params"]["sessions"][1]["parent_id"] = json!("s1");
-        assert!(send(&mut r, FIRST, &cycle)["error"].is_string());
         req["params"]["sessions"] = json!([]);
         req["params"]["visits"] = json!([]);
         assert_eq!(send(&mut r, FIRST, &req)["result"]["revision"], 2);
@@ -183,20 +176,20 @@ fn repeated_reconnections_cannot_revive_old_bindings() {
 }
 
 #[test]
-fn bounded_deep_tree_accepts_the_limit_and_rejects_a_cycle() {
+fn accept_the_limit_and_reject_one_extra_row() {
     let mut r = Registry::default();
     let mut req = load(&mut r, FIRST, T3);
     let rows: Vec<_> = (0..MAX_SESSIONS)
-        .map(|i| {
-            let parent = (i + 1 < MAX_SESSIONS).then(|| format!("s{}", i + 1));
-            json!({"id":format!("s{i}"),"state":"idle","title":"task","parent_id":parent})
-        })
+        .map(|i| json!({"id":format!("s{i}"),"state":"idle","title":"task"}))
         .collect();
     req["params"]["sessions"] = json!(rows);
     req["params"]["revision"] = json!(2);
     assert_eq!(send(&mut r, FIRST, &req)["result"]["revision"], 2);
     req["params"]["revision"] = json!(3);
-    req["params"]["sessions"][MAX_SESSIONS - 1]["parent_id"] = json!("s0");
-    assert_eq!(send(&mut r, FIRST, &req)["error"], "parent cycle");
+    req["params"]["sessions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"extra","title":"Another","state":"idle"}));
+    assert_eq!(send(&mut r, FIRST, &req)["error"], "too many sessions");
     assert_eq!(r.rows().count(), MAX_SESSIONS);
 }
