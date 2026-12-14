@@ -52,6 +52,7 @@ describe('Agent session', () => {
   it.each(['press', 'release', 'long_press'] as const)('blocks navigation while %s is bound', (binding) => {
     const control = { [binding]: { keys: 'A' } };
     expect(hasPressBinding(control)).toBe(true);
+    expect(editor(control)).toMatch(/<button[^>]*role="switch"[^>]*disabled/);
     expect(editor(control, true)).toMatch(/<button[^>]*role="switch"[^>]*disabled/);
     expect(editor(control, true, navigating)).not.toMatch(/<button[^>]*role="switch"[^>]*disabled/);
   });

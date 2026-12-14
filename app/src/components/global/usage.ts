@@ -16,7 +16,7 @@ function inProfile(p: Profile, group: string): Usage[] {
   const add = (control: string, ...actions: (Action | undefined)[]) => {
     if (actions.some((a) => targets(a, group))) out.push({ where: p.name, control });
   };
-  for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) add(`Key ${k.index + 1} · ${pg.name}`, k.press, k.release);
+  for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) add(`Key ${k.index + 1} · ${pg.name}`, k.press, k.release, k.long_press);
   for (const k of p.knob ?? []) add(`Knob ${k.index + 1}`, k.cw, k.ccw, k.press, k.release);
   if (p.dial) add('Dial', p.dial.cw, p.dial.ccw, p.dial.press, p.dial.release, p.dial.long_press);
   for (const r of p.roller ?? []) add(`${r.side === 'left' ? 'Left' : 'Right'} roller`, r.away, r.toward);
@@ -26,6 +26,6 @@ function inProfile(p: Profile, group: string): Usage[] {
 
 /** Every control whose volume or mute action targets the group, across all profiles and pinned keys. */
 export function usedBy(c: Config, group: string): Usage[] {
-  const pins = (c.pinned ?? []).filter((k) => targets(k.press, group) || targets(k.release, group)).map((k) => ({ where: 'Pinned keys', control: `Key ${k.index + 1}` }));
+  const pins = (c.pinned ?? []).filter((k) => [k.press, k.release, k.long_press].some((a) => targets(a, group))).map((k) => ({ where: 'Pinned keys', control: `Key ${k.index + 1}` }));
   return [...(c.profile ?? []).flatMap((p) => inProfile(p, group)), ...pins];
 }

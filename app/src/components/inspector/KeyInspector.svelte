@@ -2,10 +2,10 @@
      them first and are read-only until overridden or unlocked. -->
 <script lang="ts">
   import { reservesPress } from '../../lib/agentSession';
-  import { ArrowDown, ArrowUp } from 'lucide-svelte';
-  import { currentPage, currentProfile, displayKey, edit, editor, hub, isEditingLive, keyMut } from '../../lib/hub.svelte';
+  import { ArrowDown, ArrowUp, Clock } from 'lucide-svelte';
+  import { currentPage, currentProfile, displayKey, edit, editor, hasCapability, hub, isEditingLive, keyMut } from '../../lib/hub.svelte';
   import type { ControlRef } from '../../lib/model/precedence';
-  import type { KeyConfig } from '../../lib/types';
+  import { LONG_PRESS_MS, type KeyConfig } from '../../lib/types';
   import InspectorSection from '../ui/InspectorSection.svelte';
   import { describe } from '../../lib/hub.svelte';
   import ControlFooter from './ControlFooter.svelte';
@@ -36,6 +36,7 @@
   const live = $derived(isEditingLive() ? hub.displays[displayKey(serial, keypad?.key_turn === 180 ? 14 - index : index)] : undefined);
   const underneath = $derived(owner.kind === 'claim' && !unlocked);
   let open = $state<string | null>(null);
+  const longPress = $derived(hasCapability('key_long_press'));
   const noun = $derived(`Key ${index + 1}`);
 </script>
 
@@ -80,8 +81,16 @@
       {:else}
         <Trigger id="press" label="Press" icon={ArrowDown} value={shown?.press} bind:open {readonly} set={(c, a) => (mut(c).press = a)} />
         <Trigger id="release" label="Release" icon={ArrowUp} value={shown?.release} bind:open {readonly} set={(c, a) => (mut(c).release = a)} />
+        {#if longPress || shown?.long_press}
+          <Trigger id="long" label="Long-press" icon={Clock} value={shown?.long_press} bind:open {readonly} set={(c, a) => (mut(c).long_press = a)} />
+        {/if}
       {/if}
     </div>
+    {#if !longPress}
+      <Hint warn>Long-press needs a newer service.</Hint>
+    {:else if shown?.long_press}
+      <Hint>Held for {hub.config.long_press_ms ?? LONG_PRESS_MS} ms (set in Global). Press and Release run when the key comes up sooner.</Hint>
+    {/if}
   </InspectorSection>
   {#if !readonly}<ControlFooter {ctl} label={noun} disabled={owner.kind === 'pinned'} />{/if}
 {/if}

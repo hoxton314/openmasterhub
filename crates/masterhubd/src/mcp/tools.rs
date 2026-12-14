@@ -170,7 +170,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "set_key",
         title: "Set a key",
-        description: "Set or clear a keypad key on a page or folder of a profile: its face (label, image, colours, widget) and its press/release actions. `key: null` clears it (a base profile's key then shows through).",
+        description: "Set or clear a keypad key on a page or folder of a profile: its face (label, image, colours, widget) and its press, release and long_press actions. `key: null` clears it (a base profile's key then shows through).",
         kind: Kind::Edit,
         params: || {
             (
@@ -179,7 +179,7 @@ const TOOLS: &[Tool] = &[
                     "page": { "type": "string", "description": "Page (or folder) name; default the first page" },
                     "folder": folder(),
                     "index": { "type": "integer", "minimum": 0, "maximum": 14, "description": "0..=14, row-major from the top-left (5 columns × 3 rows)" },
-                    "key": nullable(object(face_and(&[("press", action()), ("release", action())]))),
+                    "key": nullable(object(face_and(&[("press", action()), ("release", action()), ("long_press", action())]))),
                     "merge": merge(),
                 }),
                 &["profile", "index", "key"],
@@ -254,7 +254,7 @@ const TOOLS: &[Tool] = &[
         description: "Set or clear a key shown on every page of every profile (except those in `except` or the profiles of `except_setups`). Pinned keys cannot use page or folder actions. `key: null` clears it.",
         kind: Kind::Edit,
         params: || {
-            let mut key = face_and(&[("press", action()), ("release", action())]);
+            let mut key = face_and(&[("press", action()), ("release", action()), ("long_press", action())]);
             key.insert("except".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Profiles that show their own key here" }));
             key.insert("except_setups".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Setups whose profiles show their own key here" }));
             (
@@ -933,7 +933,7 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
             "type": "object",
             "description": "Live data drawn on the face",
             "properties": {
-                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "agent_session", "obs"] },
+                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "agent_session", "obs", "timer"] },
                 "format": { "type": "string", "description": "clock: strftime format, default %H:%M" },
                 "slot": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Session slot, 0 = first" },
                 "provider": { "type": "string" },
@@ -941,7 +941,8 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
                 "view": { "enum": ["all", "recent", "attention"] },
                 "navigate": { "type": "boolean", "description": "agent_session: press to navigate with the publishing client" },
                 "show": { "type": "string", "enum": ["scene", "record", "stream", "replay", "virtualcam", "mute"], "description": "obs: what to show; lit while on. scene: the program scene, or with name lit while that scene is live" },
-                "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute)" },
+                "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute); timer: which timer" },
+                "duration": { "type": "integer", "minimum": 1, "maximum": 359999, "description": "timer: countdown seconds; without it a stopwatch" },
                 "refresh": { "type": "integer", "minimum": 1, "description": "Seconds between updates" },
             },
             "required": ["kind"],
@@ -1044,6 +1045,18 @@ fn action() -> Value {
             "session": { "type": "integer", "minimum": 0, "description": "Bring up the Claude Code session in this slot" },
             "sessions": { "type": "string", "enum": ["next", "prev"], "description": "Scroll the Claude Code session keys" },
             "obs": obs_action(),
+            "timer": {
+                "description": "Stopwatch or countdown (see the timer widget): toggle starts or pauses, reset goes back",
+                "anyOf": [
+                    { "type": "string", "enum": ["toggle", "reset"] },
+                    {
+                        "type": "object",
+                        "properties": { "command": { "type": "string", "enum": ["toggle", "reset"] }, "name": { "type": "string" } },
+                        "required": ["command"],
+                        "additionalProperties": false,
+                    },
+                ],
+            },
             "media": {
                 "anyOf": [
                     { "type": "string", "enum": MEDIA_COMMANDS, "description": "Sent to the player that is playing, else a paused one. play and pause work on Linux only, stop on Linux and Windows. Not on faders" },

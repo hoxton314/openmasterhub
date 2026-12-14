@@ -35,7 +35,7 @@
 <ToggleRow label="Press to open the displayed session" checked={widget.navigate ?? false}
   disabled={bound && !widget.navigate} onchange={(navigate) => set({ navigate })} />
 {#if bound}
-  <Hint warn>Clear {round ? 'Press, Release and Long-press' : 'Press and Release'} before enabling session navigation.</Hint>
+  <Hint warn>Clear Press, Release and Long-press before enabling session navigation.</Hint>
 {:else if widget.navigate}
   <Hint>Press opens only the session shown. If the slot is empty, nothing opens.</Hint>
 {/if}

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use masterhub_core::config::{
-    Action, AudioTarget, Color, Condition, Config, DialConfig, Face, ImageFit, LedEffect, LedRule, Leds, ModuleConfig, OneOrMany,
+    Action, AudioTarget, LONG_PRESS_MS, Color, Condition, Config, DialConfig, Face, ImageFit, LedEffect, LedRule, Leds, ModuleConfig, OneOrMany,
     Page, PageView, PinAction, SessionSort, Setup, SetupMode, Side, Widget,
 };
 use masterhub_core::ipc::{
@@ -37,6 +37,7 @@ use crate::worker::DeviceCmd;
 
 mod power;
 mod sources;
+mod timers;
 
 pub enum Msg {
     Source {
@@ -139,6 +140,19 @@ struct DialHold {
     serial: String,
     since: Instant,
     fired: bool,
+}
+
+/// A key held down while it has a `long_press` action, with what was bound when it went down:
+/// the page or profile may change before it comes up.
+struct KeyHold {
+    serial: String,
+    index: u8,
+    since: Instant,
+    /// The long press ran, or the hold was called off: the release does nothing.
+    fired: bool,
+    press: Option<Action>,
+    release: Option<Action>,
+    long: Action,
 }
 
 /// A module flashing for `identify`.
@@ -250,6 +264,11 @@ pub struct Controller {
     card: Option<(LiveData, Instant)>,
     picker: Option<Picker>,
     dial_hold: Option<DialHold>,
+    key_holds: Vec<KeyHold>,
+    /// Stopwatches and countdowns by name (`""`: the unnamed one).
+    timers: HashMap<String, timers::Timer>,
+    /// When a visible running timer next shows another second.
+    timer_due: Option<Instant>,
     /// The picker took the dial press; its release does nothing either.
     swallow_dial_up: bool,
     /// `pause`: controls run no actions.
@@ -266,8 +285,6 @@ pub struct Controller {
     conditions: HashMap<Condition, bool>,
 }
 
-/// Held this long, the dial runs its `long_press` action.
-const LONG_PRESS: Duration = Duration::from_millis(600);
 /// Dial cards on a profile and on a setup change.
 const PROFILE_CARD: Duration = Duration::from_millis(1500);
 const SETUP_CARD: Duration = Duration::from_secs(2);
@@ -354,6 +371,9 @@ impl Controller {
             card: None,
             picker: None,
             dial_hold: None,
+            key_holds: Vec::new(),
+            timers: HashMap::new(),
+            timer_due: None,
             swallow_dial_up: false,
             paused: false,
             power: power::Power::default(),
@@ -447,6 +467,7 @@ impl Controller {
                 self.publish_modules();
             }
             Msg::Disconnected { serial } => {
+                self.key_holds.retain(|h| h.serial != serial);
                 self.power.disconnect(&serial);
                 if let Some(m) = self.modules.remove(&serial) {
                     log::info!("{serial} disconnected");
@@ -492,6 +513,7 @@ impl Controller {
                     log::info!("control actions {}", if paused { "paused" } else { "resumed" });
                     self.paused = paused;
                     self.dial_hold = None;
+                    self.call_off_key_holds();
                     self.publish_state();
                 }
             }
@@ -814,6 +836,7 @@ impl Controller {
         self.anims.clear();
         self.picker = None;
         self.preview = None;
+        self.call_off_key_holds();
         // Keep the user where they were if that still exists (and the setup does); else what
         // the setup picks with nothing focused (the first profile of a legacy config).
         let setup_gone = self.engine.active(&self.config).name != old_setup;
@@ -1240,8 +1263,10 @@ impl Controller {
         [
             self.card.as_ref().map(|c| c.1),
             self.picker.as_ref().map(|p| p.until),
-            self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + LONG_PRESS),
+            self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + self.long_press()),
+            self.key_holds.iter().filter(|h| !h.fired).map(|h| h.since + self.long_press()).min(),
             self.setup_blink.map(|b| b.2),
+            self.timer_due,
             self.identify.as_ref().map(|i| i.due),
         ]
         .into_iter()
@@ -1261,7 +1286,12 @@ impl Controller {
         if self.claims.owner(Control::Dial).is_some() {
             self.dial_hold = None;
         }
-        if let Some(h) = self.dial_hold.as_mut().filter(|h| !h.fired && now >= h.since + LONG_PRESS) {
+        let long = self.long_press();
+        self.advance_key_holds(now, long);
+        if self.timer_due.is_some_and(|d| now >= d) {
+            self.refresh_timers(now);
+        }
+        if let Some(h) = self.dial_hold.as_mut().filter(|h| !h.fired && now >= h.since + long) {
             h.fired = true;
             let serial = h.serial.clone();
             if let Some(a) = self.dial_for(&serial).and_then(|d| d.long_press.clone()) {
@@ -1414,7 +1444,8 @@ impl Controller {
             | Action::Session(_)
             | Action::Sessions(_)
             | Action::Obs(_)
-            | Action::Media(_) => return false,
+            | Action::Media(_)
+            | Action::Timer(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();
@@ -2153,6 +2184,10 @@ impl Controller {
         self.sampled.retain(|w, _| needed.contains(w));
         self.live = live;
         let slots = self.session_slots();
+        for w in &needed {
+            self.set_timer_live(w, now);
+        }
+        self.schedule_timers(&needed, now);
         for w in needed {
             self.set_session_live(w, slots);
         }
@@ -2286,13 +2321,71 @@ impl Controller {
             if control == "dial" && self.dial_input(serial, event) {
                 continue;
             }
-            if let Some(action) = self.binding(serial, control, index, event) {
-                if self.navigate_lane(serial, &action) {
-                    continue;
-                }
-                let coalesce = (control == "fader").then(|| format!("{serial}/fader{index}"));
-                self.run_action(action, value, coalesce);
+            if control == "key" && self.key_input(serial, index, event) {
+                continue;
             }
+            if let Some(action) = self.binding(serial, control, index, event) {
+                let coalesce = (control == "fader").then(|| format!("{serial}/fader{index}"));
+                self.run_bound(serial, action, value, coalesce);
+            }
+        }
+    }
+
+    /// How long a key or the dial is held before `long_press` runs.
+    fn long_press(&self) -> Duration {
+        Duration::from_millis(self.config.long_press_ms.unwrap_or(LONG_PRESS_MS))
+    }
+
+    /// Keys with a `long_press`; whether this took the event.
+    fn key_input(&mut self, serial: &str, index: u8, event: &str) -> bool {
+        let held = self.key_holds.iter().position(|h| h.serial == serial && h.index == index);
+        let held = held.map(|i| self.key_holds.remove(i));
+        match event {
+            "down" => {
+                let Some(k) = self.key_ref(serial, index) else { return false };
+                let Some(long) = k.long_press.clone() else { return false };
+                let (press, release) = (k.press.clone(), k.release.clone());
+                let serial = serial.to_owned();
+                self.key_holds.push(KeyHold { serial, index, since: Instant::now(), fired: false, press, release, long });
+                true
+            }
+            "up" => {
+                let Some(h) = held else { return false };
+                if !h.fired {
+                    for action in [h.press, h.release].into_iter().flatten() {
+                        self.run_bound(serial, action, None, None);
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Run the long press of every key held long enough.
+    fn advance_key_holds(&mut self, now: Instant, long: Duration) {
+        let claims = &self.claims;
+        self.key_holds.retain(|h| claims.owner(Control::Key(h.index)).is_none());
+        let mut due = Vec::new();
+        for h in self.key_holds.iter_mut().filter(|h| !h.fired && now >= h.since + long) {
+            h.fired = true;
+            due.push((h.serial.clone(), h.long.clone()));
+        }
+        for (serial, action) in due {
+            self.run_bound(&serial, action, None, None);
+        }
+    }
+
+    /// Keys still down run nothing more: their bindings are stale.
+    fn call_off_key_holds(&mut self) {
+        self.key_holds.iter_mut().for_each(|h| h.fired = true);
+    }
+
+    /// Run the action bound to a control of module `serial`: paging stays on a keypad with pages
+    /// of its own.
+    fn run_bound(&mut self, serial: &str, action: Action, value: Option<u8>, coalesce: Option<String>) {
+        if !self.navigate_lane(serial, &action) {
+            self.run_action(action, value, coalesce);
         }
     }
 
@@ -2376,6 +2469,7 @@ impl Controller {
         match &action {
             Action::Session(slot) => self.bring_up(*slot),
             Action::Sessions(dir) => self.scroll_sessions(dir),
+            Action::Timer(t) => self.run_timer(t, Instant::now()),
             _ if self.navigate(&action) => {}
             _ => {
                 let audio = match &action {
@@ -3138,6 +3232,64 @@ apps = ["*ghostty"]
     }
 
     #[test]
+    fn key_long_press() {
+        let toml = r#"
+long_press_ms = 900
+[[profile]]
+name = "One"
+[[profile.page]]
+name = "Main"
+[[profile.page.key]]
+index = 0
+press = { profile = "Two" }
+long_press = { profile = "Three" }
+[[profile.page.key]]
+index = 1
+long_press = { profile = "Three" }
+[[profile.page.key]]
+index = 2
+press = { profile = "Two" }
+[[profile]]
+name = "Two"
+[[profile]]
+name = "Three"
+"#;
+        let mut c = controller(toml);
+        // Tapped: nothing on the way down, the press on release.
+        assert!(c.key_input("", 0, "down"));
+        assert_eq!(c.profile_name(), Some("One"));
+        assert!(c.key_input("", 0, "up"));
+        assert_eq!(c.profile_name(), Some("Two"));
+
+        // Held, with a second key down at the same time: each long press runs once, after
+        // `long_press_ms`, and the releases do nothing.
+        c.run_action(Action::Profile("One".into()), None, None);
+        assert!(c.key_input("", 0, "down"));
+        assert!(c.key_input("", 1, "down"));
+        let since = c.key_holds[1].since;
+        c.advance_timers(since + Duration::from_millis(LONG_PRESS_MS));
+        assert_eq!(c.profile_name(), Some("One"));
+        c.advance_timers(since + Duration::from_millis(900));
+        assert_eq!(c.profile_name(), Some("Three"));
+        assert!(c.key_holds.iter().all(|h| h.fired));
+        assert!(c.key_input("", 0, "up"));
+        assert!(c.key_input("", 1, "up"));
+        assert_eq!(c.profile_name(), Some("Three"));
+        assert!(c.key_holds.is_empty());
+
+        // Paused while held: called off.
+        c.run_action(Action::Profile("One".into()), None, None);
+        assert!(c.key_input("", 0, "down"));
+        c.call_off_key_holds();
+        assert!(c.key_input("", 0, "up"));
+        assert_eq!(c.profile_name(), Some("One"));
+
+        // Without a long press a key is left to the usual bindings.
+        assert!(!c.key_input("", 2, "down"));
+        assert!(!c.key_input("", 2, "up"));
+    }
+
+    #[test]
     fn dial_long_press() {
         let toml = r#"
 [[setup]]
@@ -3161,7 +3313,7 @@ dial = { press = { page = "next" } }
         let since = c.dial_hold.as_ref().unwrap().since;
         c.advance_timers(since + Duration::from_millis(599));
         assert_eq!(c.active_setup().name, "A");
-        c.advance_timers(since + LONG_PRESS);
+        c.advance_timers(since + Duration::from_millis(LONG_PRESS_MS));
         assert_eq!((c.active_setup().name.as_str(), c.profile_name()), ("B", Some("Two")));
         assert!(c.dial_input("", "up"));
         assert_eq!(c.profile_name(), Some("Two"));

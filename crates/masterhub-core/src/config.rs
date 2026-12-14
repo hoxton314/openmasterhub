@@ -22,6 +22,10 @@ pub struct Config {
     /// Follow Hyprland monitor power and let hub input wake the monitors.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hyprland_dpms: bool,
+    /// How long a key or the dial is held before its `long_press` action runs, in ms
+    /// ([`LONG_PRESS_MS`] when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_press_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Leds::is_empty")]
     pub leds: Leds,
     /// Base LED colours for tool status, such as Claude Code sessions (`masterhubd claude-hook`).
@@ -65,6 +69,7 @@ impl Default for Config {
             font: None,
             backlight: Backlight::default(),
             hyprland_dpms: false,
+            long_press_ms: None,
             leds: Leds::default(),
             status: StatusLeds::default(),
             orientation: Orientation::Auto,
@@ -422,7 +427,7 @@ impl<'a> Controls<'a> {
 
     pub fn actions(&self) -> impl Iterator<Item = &'a Action> + use<'a> {
         self.keys()
-            .flat_map(|k| [&k.press, &k.release])
+            .flat_map(|k| [&k.press, &k.release, &k.long_press])
             .chain(self.dial.into_iter().flat_map(|d| [&d.cw, &d.ccw, &d.press, &d.release, &d.long_press]))
             .chain(self.faders.iter().map(|f| &f.change))
             .chain(self.knobs.iter().flat_map(|k| [&k.cw, &k.ccw, &k.press, &k.release]))
@@ -904,7 +909,7 @@ fn check_session_press(face: &Face, active: Option<&Face>, bound: bool) -> Resul
     if bound && std::iter::once(face).chain(active).any(|f| {
         matches!(f.widget.as_ref().map(|w| &w.widget), Some(Widget::AgentSession { navigate: true, .. }))
     }) {
-        bail!("agent_session navigation requires an unbound press and release");
+        bail!("agent_session navigation requires unbound press, release and long press");
     }
     Ok(())
 }
@@ -952,10 +957,18 @@ pub enum Widget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// A stopwatch, or with `duration` (seconds) a countdown, run by `timer` actions. Widgets
+    /// and actions with the same `name` share one timer.
+    Timer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration: Option<u32>,
+    },
 }
 
 impl Widget {
-    pub const ALL: [Widget; 11] = [
+    pub const ALL: [Widget; 12] = [
         Widget::Clock { format: None },
         Widget::CpuUsage,
         Widget::CpuTemp,
@@ -967,6 +980,7 @@ impl Widget {
         Widget::ClaudeSession { slot: 0 },
         Widget::AgentSession { provider: None, instance: None, view: SessionView::All, slot: 0, navigate: false },
         Widget::Obs { show: ObsShow::Scene, name: None },
+        Widget::Timer { name: None, duration: None },
     ];
 
     pub fn title(&self) -> &'static str {
@@ -982,6 +996,7 @@ impl Widget {
             Self::ClaudeSession { .. } => "Claude Code session",
             Self::AgentSession { .. } => "Agent session",
             Self::Obs { .. } => "OBS",
+            Self::Timer { .. } => "Timer",
         }
     }
 }
@@ -997,6 +1012,10 @@ pub struct KeyConfig {
     pub press: Option<Action>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<Action>,
+    /// Runs when the key is held for `long_press_ms`. With it set, `press` and `release` wait
+    /// for the key to come up and run only if it was let go sooner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_press: Option<Action>,
     /// While this holds, the fields `active` sets replace the face's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<Condition>,
@@ -1006,8 +1025,13 @@ pub struct KeyConfig {
 
 impl KeyConfig {
     pub fn new(index: u8) -> Self {
-        Self { index, face: Face::default(), press: None, release: None, when: None, active: None }
+        Self { index, face: Face::default(), press: None, release: None, long_press: None, when: None, active: None }
     }
+}
+
+/// A timer widget with a duration outside what is accepted.
+fn bad_countdown(face: &Face) -> bool {
+    matches!(face.widget.as_ref().map(|w| &w.widget), Some(Widget::Timer { duration: Some(d), .. }) if *d == 0 || *d > MAX_TIMER_SECS)
 }
 
 /// A key on every page (`Config::pinned`).
@@ -1088,7 +1112,7 @@ impl Face {
 impl KeyConfig {
     /// Sets anything beyond its index; an entry that does not falls through to the base.
     pub fn is_set(&self) -> bool {
-        self.press.is_some() || self.release.is_some() || self.face.is_set() || self.when.is_some()
+        self.press.is_some() || self.release.is_some() || self.long_press.is_some() || self.face.is_set() || self.when.is_some()
     }
 
     /// The face to draw: `active` over the face while `when` holds (`on` tells).
@@ -1363,6 +1387,9 @@ pub enum Action {
     /// Media player: `"playpause"`, `"play"`, `"pause"`, `"stop"`, `"next"` or `"prev"`, or
     /// `{ command, player }` to pick the player (see [`MediaAction`]).
     Media(MediaAction),
+    /// Stopwatch or countdown: `"toggle"` (start or pause) or `"reset"`, or
+    /// `{ command, name }` for a named timer (see `Widget::Timer`).
+    Timer(TimerAction),
 }
 
 /// A `keys` action: a combination tapped (`"ctrl+c"`, `"o@700"`) or held (`{ combo, hold }`).
@@ -1537,6 +1564,11 @@ impl ObsSettings {
     }
 }
 
+/// How long `long_press` waits when `long_press_ms` is unset.
+pub const LONG_PRESS_MS: u64 = 600;
+/// What `long_press_ms` accepts.
+pub const LONG_PRESS_RANGE_MS: std::ops::RangeInclusive<u64> = 200..=5000;
+
 /// The longest `keys` hold accepted (ms): the service waits it out on its actions thread.
 pub const MAX_HOLD_MS: u64 = 3000;
 
@@ -1573,6 +1605,66 @@ impl From<String> for KeysAction {
         Self::Tap(combo)
     }
 }
+
+/// What a `timer` action does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimerCommand {
+    /// Start, or pause a running timer. A finished countdown goes back to its full time.
+    Toggle,
+    /// Stop and go back to the start.
+    Reset,
+}
+
+/// A `timer` action: a command for the timer called `name` (none: the unnamed one).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "TimerRepr", into = "TimerRepr")]
+pub struct TimerAction {
+    pub command: TimerCommand,
+    pub name: Option<String>,
+}
+
+impl From<TimerCommand> for TimerAction {
+    fn from(command: TimerCommand) -> Self {
+        Self { command, name: None }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum TimerRepr {
+    Short(TimerCommand),
+    Long(TimerTable),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimerTable {
+    command: TimerCommand,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+impl From<TimerRepr> for TimerAction {
+    fn from(r: TimerRepr) -> Self {
+        match r {
+            TimerRepr::Short(command) => command.into(),
+            TimerRepr::Long(t) => Self { command: t.command, name: t.name },
+        }
+    }
+}
+
+impl From<TimerAction> for TimerRepr {
+    fn from(a: TimerAction) -> Self {
+        match a.name {
+            None => Self::Short(a.command),
+            name => Self::Long(TimerTable { command: a.command, name }),
+        }
+    }
+}
+
+/// The longest countdown, seconds (99:59:59).
+pub const MAX_TIMER_SECS: u32 = 359_999;
 
 /// A `pin` action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2007,7 +2099,7 @@ impl Config {
                 for page in set.pages.iter().chain(set.folders) {
                     let mut seen = [false; 15];
                     for k in &page.keys {
-                        check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some())?;
+                        check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some() || k.long_press.is_some())?;
                         if k.index > 14 {
                             bail!("{who}/{}: key index {} out of range 0..=14", page.name, k.index);
                         }
@@ -2054,7 +2146,7 @@ impl Config {
         let mut pinned = std::collections::HashSet::new();
         for p in &self.pinned {
             let k = &p.key;
-            check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some())?;
+            check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some() || k.long_press.is_some())?;
             if p.key.index > 14 {
                 bail!("pinned key index {} out of range 0..=14", p.key.index);
             }
@@ -2064,13 +2156,13 @@ impl Config {
             if let Some(e) = p.except.iter().find(|e| !self.profiles.iter().any(|x| &x.name == *e)) {
                 bail!("pinned key {}: profile {e:?} does not exist", p.key.index);
             }
-            for action in [&p.key.press, &p.key.release].into_iter().flatten() {
+            for action in [&p.key.press, &p.key.release, &p.key.long_press].into_iter().flatten() {
                 if matches!(action, Action::Folder(_) | Action::Page(_)) {
                     bail!("pinned key {}: folder and page actions differ per profile; use profile, back or session", p.key.index);
                 }
             }
         }
-        let pinned_actions = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release]).flatten();
+        let pinned_actions = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release, &p.key.long_press]).flatten();
         let setups = self.effective_setups();
         for action in self.profiles.iter().flat_map(Profile::actions).chain(pinned_actions) {
             if let Action::Profile(name) = action
@@ -2105,6 +2197,11 @@ impl Config {
                 bail!("audio group {g:?} does not exist");
             }
         }
+        if let Some(ms) = self.long_press_ms
+            && !LONG_PRESS_RANGE_MS.contains(&ms)
+        {
+            bail!("long_press_ms {ms} out of range {}..={}", LONG_PRESS_RANGE_MS.start(), LONG_PRESS_RANGE_MS.end());
+        }
         self.validate_setups()?;
         for p in &self.pinned {
             if let Some(s) = p.except_setups.iter().find(|s| !setups.iter().any(|x| &x.name == *s)) {
@@ -2116,9 +2213,15 @@ impl Config {
             if faces.any(|f| f.widget.as_ref().is_some_and(|w| w.refresh == Some(0))) {
                 bail!("{}: widget refresh must be at least 1 second", p.name);
             }
+            if p.control_sets().flat_map(|c| c.faces()).any(bad_countdown) {
+                bail!("{}: timer duration must be 1..={MAX_TIMER_SECS} seconds", p.name);
+            }
         }
         if self.pinned.iter().filter_map(|p| p.key.face.widget.as_ref()).any(|w| w.refresh == Some(0)) {
             bail!("pinned key: widget refresh must be at least 1 second");
+        }
+        if self.pinned.iter().map(|p| &p.key.face).any(bad_countdown) {
+            bail!("pinned key: timer duration must be 1..={MAX_TIMER_SECS} seconds");
         }
         Ok(())
     }
@@ -2135,7 +2238,7 @@ impl Config {
             }
         }
         for p in &self.pinned {
-            for action in [&p.key.press, &p.key.release].into_iter().flatten() {
+            for action in [&p.key.press, &p.key.release, &p.key.long_press].into_iter().flatten() {
                 if let Action::Keys(k) = action {
                     split_hold(&k.combo()).with_context(|| format!("pinned key {}: keys action", p.key.index))?;
                 }
@@ -2248,7 +2351,7 @@ impl Config {
     pub fn uses_obs(&self) -> bool {
         let pinned = self.pinned.iter().map(|p| &p.key);
         let faces = self.profiles.iter().flat_map(Profile::control_sets).flat_map(|c| c.faces()).chain(pinned.clone().map(|k| &k.face));
-        let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release]).flatten());
+        let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release, &k.long_press]).flatten());
         !self.obs.is_empty()
             || self.conditions().any(|c| matches!(c, Condition::Obs { .. }))
             || actions.into_iter().any(|a| matches!(a, Action::Obs(_)))
@@ -2639,7 +2742,7 @@ mod tests {
         for text in [include_str!("../../../examples/config.toml"), include_str!("../../../examples/starter.toml")] {
             let cfg = Config::parse(text, Path::new("/x")).unwrap();
             let toml = cfg.to_toml().unwrap();
-            for key in ["[app", "[[setup]]", "about =", "except_setups", "blink_on_setup", "knob_volume", "knob_mute_red", "long_press", "fit =", "label_over_image", "refresh ="] {
+            for key in ["[app", "[[setup]]", "about =", "except_setups", "blink_on_setup", "knob_volume", "knob_mute_red", "knob_mute_color", "long_press", "fit =", "label_over_image", "refresh ="] {
                 assert!(!toml.contains(key), "{key} in\n{toml}");
             }
             assert_eq!(Config::parse(&toml, Path::new("/x")).unwrap(), cfg);
@@ -2810,6 +2913,38 @@ mod tests {
     }
 
     /// Without `[[setup]]` the implicit setup picks exactly what `profile_for_app` picks.
+    #[test]
+    fn timers() {
+        let toml = |duration: u32| {
+            format!("[[profile]]\nname='A'\n[[profile.page]]\nname='P'\n[[profile.page.key]]\nindex=0\nwidget={{kind='timer', name='tea', duration={duration}}}\npress={{timer={{command='toggle', name='tea'}}}}\nlong_press={{timer='reset'}}\n")
+        };
+        let cfg = Config::parse(&toml(180), Path::new(".")).unwrap();
+        let key = &cfg.profiles[0].pages[0].keys[0];
+        assert_eq!(key.press, Some(Action::Timer(TimerAction { command: TimerCommand::Toggle, name: Some("tea".into()) })));
+        assert_eq!(key.long_press, Some(Action::Timer(TimerCommand::Reset.into())));
+        // Saved in the form it was written, and read back the same.
+        let saved = cfg.to_toml().unwrap();
+        assert!(saved.contains("timer = \"reset\""), "{saved}");
+        assert_eq!(Config::parse(&saved, Path::new(".")).unwrap(), cfg);
+        assert!(Config::parse(&toml(0), Path::new(".")).is_err());
+        assert!(Config::parse(&toml(MAX_TIMER_SECS + 1), Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn long_press_on_keys() {
+        let toml = |ms: &str, pinned: &str| {
+            format!("{ms}\n[[profile]]\nname='A'\n[[profile.page]]\nname='Main'\n[[profile.page.key]]\nindex=0\nlong_press={{keys='a'}}\n{pinned}")
+        };
+        let cfg = Config::parse(&toml("long_press_ms = 900", ""), Path::new(".")).unwrap();
+        assert_eq!(cfg.long_press_ms, Some(900));
+        // A key with only a long press is set, and the action is counted like the others.
+        assert!(cfg.profiles[0].pages[0].keys[0].is_set());
+        assert_eq!(cfg.profiles[0].actions().count(), 1);
+        assert!(Config::parse(&toml("long_press_ms = 50", ""), Path::new(".")).is_err());
+        assert!(Config::parse(&toml("long_press_ms = 60000", ""), Path::new(".")).is_err());
+        assert!(Config::parse(&toml("", "[[pinned]]\nindex=1\nlong_press={profile='Gone'}\n"), Path::new(".")).is_err());
+    }
+
     #[test]
     fn holds_are_limited() {
         assert_eq!(split_hold("o").unwrap(), ("o", 0));

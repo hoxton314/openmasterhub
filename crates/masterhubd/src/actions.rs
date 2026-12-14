@@ -99,7 +99,8 @@ fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, 
         | Action::Setup(_)
         | Action::Pin(_)
         | Action::Session(_)
-        | Action::Sessions(_) => {}
+        | Action::Sessions(_)
+        | Action::Timer(_) => {}
         Action::Cmd(cmd) => {
             let cmd = match req.value {
                 Some(v) => cmd.replace("{value}", &v.to_string()),

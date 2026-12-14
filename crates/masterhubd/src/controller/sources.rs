@@ -213,6 +213,8 @@ widget = { kind = "agent_session", provider = "opencode", navigate = true }
     #[test]
     fn navigation_cannot_shadow_configured_actions() {
         for extra in ["press", "release", "long_press"] {
+            let key = CONFIG.replace("index = 0", &format!("index = 0\n{extra} = {{ page = \"next\" }}"));
+            assert!(Config::parse(&key, std::path::Path::new(".")).unwrap_err().to_string().contains("agent_session"));
             let text = format!("{CONFIG}\n{extra} = {{ page = \"next\" }}");
             assert!(Config::parse(&text, std::path::Path::new(".")).unwrap_err().to_string().contains("agent_session"));
         }

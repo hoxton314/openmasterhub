@@ -16,7 +16,7 @@ widget = { kind = "agent_session", provider = "opencode", view = "attention", sl
   visits only, newest first. `attention` shows waiting rows only. Empty slots use the configured face.
 * Slot numbers start at zero. Turn an unbound dial to scroll all widgets with the same filters
   and view. Configure either turn action to keep normal dial bindings instead.
-* Navigation reserves press and release, including a dial's long press. Claims still win.
+* Navigation reserves press, release and long press on keys and the dial. Claims still win.
   Session titles appear in ordinary display previews. Only publish text suitable for display.
 
 ## Try both sides

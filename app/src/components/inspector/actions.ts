@@ -1,11 +1,11 @@
 // Action kinds for the editor: icons, availability by capability, and the forms of audio actions.
 
-import { ArrowDownToLine, Bot, CornerUpLeft, Folder, Keyboard, LayoutGrid, Layers, Music, Radio, Terminal, UserRound, Volume2, VolumeX } from 'lucide-svelte';
+import { ArrowDownToLine, Bot, CornerUpLeft, Folder, Keyboard, LayoutGrid, Layers, Music, Radio, Terminal, Timer, UserRound, Volume2, VolumeX } from 'lucide-svelte';
 import { hasCapability } from '../../lib/hub.svelte';
-import type { Action, AudioTarget, MediaCommand, Mute } from '../../lib/types';
+import type { Action, AudioTarget, MediaCommand, Mute, TimerCommand } from '../../lib/types';
 import type { Icon } from '../ui/icon';
 
-export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'media' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs';
+export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'media' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs' | 'timer';
 
 export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'keys', label: 'Keys', icon: Keyboard },
@@ -20,15 +20,17 @@ export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'setup', label: 'Setup', icon: Layers },
   { k: 'session', label: 'Claude', icon: Bot },
   { k: 'obs', label: 'OBS', icon: Radio },
+  { k: 'timer', label: 'Timer', icon: Timer },
 ];
 
 export const kindIcon = (k: Kind): Icon => KINDS.find((x) => x.k === k)?.icon ?? ArrowDownToLine;
 export const kindLabel = (k: Kind) => KINDS.find((x) => x.k === k)?.label ?? '';
 
-/** Setup, pin, OBS and media actions need a service that knows them. */
+/** Setup, pin, OBS, media and timer actions need a service that knows them. */
 export function kindAvailable(k: Kind): boolean {
   if (k === 'obs') return hasCapability('obs');
   if (k === 'media') return hasCapability('media');
+  if (k === 'timer') return hasCapability('timer');
   return k !== 'setup' || hasCapability('setup_action') || hasCapability('pin');
 }
 
@@ -45,6 +47,7 @@ export function kindOf(a: Action | undefined): Kind | undefined {
   if ('session' in a || 'sessions' in a) return 'session';
   if ('obs' in a) return 'obs';
   if ('media' in a) return 'media';
+  if ('timer' in a) return 'timer';
   return 'profile';
 }
 
@@ -106,3 +109,12 @@ export function mediaParts(a: Action | undefined): { command: MediaCommand; play
 
 /** The short form without a player, as the service writes it. */
 export const buildMedia = (command: MediaCommand, player?: string): Action => ({ media: player?.trim() ? { command, player: player.trim() } : command });
+
+/** A `timer` action's command and timer name (`undefined`: the unnamed one). */
+export function timerParts(a: Action | undefined): { command: TimerCommand; name?: string } {
+  if (!a || !('timer' in a)) return { command: 'toggle' };
+  return typeof a.timer === 'string' ? { command: a.timer } : a.timer;
+}
+
+/** The short form without a name, as the service writes it. */
+export const buildTimer = (command: TimerCommand, name?: string): Action => ({ timer: name?.trim() ? { command, name: name.trim() } : command });
