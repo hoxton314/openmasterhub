@@ -200,6 +200,19 @@ impl Renderer {
             }
             None => {
                 let over = face.label_over_image == Some(true) && face.label.is_some();
+                // A face's picture hides its icon.
+                if let (None, Some(name)) = (picture, face.icon.as_deref()) {
+                    let labelled = face.label.as_deref().is_some_and(|l| !l.is_empty());
+                    let side = size * if labelled { 48 } else { 58 } / 100;
+                    if let Some(icon) = crate::icons::render(name, fg, side) {
+                        let y = if labelled { size * 14 / 100 } else { (size - side) / 2 };
+                        blend_over(&mut img, &icon, (size - side) / 2, y, 1.0);
+                        if let Some(label) = face.label.as_deref() {
+                            self.text(&mut img, label, s * 0.80, s * 0.17, s * 0.9, fg);
+                        }
+                        return img;
+                    }
+                }
                 if let Some(pic) = picture {
                     let (x, y) = ((size.saturating_sub(pic.width())) / 2, (size.saturating_sub(pic.height())) / 2);
                     if over {

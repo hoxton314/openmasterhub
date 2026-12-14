@@ -64,6 +64,8 @@ templates by `id`.
 
 ## Rules
 
+- **Icons are fine:** `"icon": "mic"` names one of the built-in Lucide icons. Set `min_app`
+  to a release that has them.
 - **No images and no artwork.** Nothing from a game, and no font or icon set under a paid
   licence. Use labels and colours; game modes read artwork from the user's own install.
 - **Commands are reviewed one by one.** A `cmd` action runs on the computer of everyone who adds

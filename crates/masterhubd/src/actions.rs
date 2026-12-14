@@ -186,6 +186,7 @@ pub fn binding_errors(config: &Config) -> Vec<String> {
 pub fn validate_config(config: &Config) -> Result<()> {
     config.validate()?;
     config.validate_holds()?;
+    config.validate_icons()?;
     let errors = binding_errors(config);
     if !errors.is_empty() {
         anyhow::bail!("{}", errors.join("; "));
