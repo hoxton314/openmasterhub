@@ -1,13 +1,14 @@
 <!-- Global area (S26): everything above every setup and profile. `#global/audio-groups` opens the groups page (S27). -->
 <script lang="ts">
   import { ChevronRight, Volume2 } from 'lucide-svelte';
-  import { hub } from '../../lib/hub.svelte';
+  import { hasCapability, hub } from '../../lib/hub.svelte';
   import { ui } from '../../lib/ui.svelte';
   import Button from '../ui/Button.svelte';
   import SectionLabel from '../ui/SectionLabel.svelte';
   import AudioGroups from './AudioGroups.svelte';
   import Backlight from './Backlight.svelte';
   import LedsStatus from './LedsStatus.svelte';
+  import LongPress from './LongPress.svelte';
   import PinnedKeys from './PinnedKeys.svelte';
 
   const groups = $derived(hub.config.audio_group ?? []);
@@ -28,6 +29,7 @@
     <PinnedKeys />
     <LedsStatus />
     <Backlight />
+    {#if hasCapability('key_long_press')}<LongPress />{/if}
     <section>
       <div class="head">
         <SectionLabel as="h2">Audio groups</SectionLabel>
