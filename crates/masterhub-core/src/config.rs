@@ -733,6 +733,10 @@ impl<T: Clone> OneOrMany<T> {
 pub struct Face {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// A built-in icon by its Lucide name (see [`crate::icons`]), drawn in `text_color` when
+    /// there is no image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// PNG/JPEG, or a GIF which is animated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<PathBuf>,
@@ -755,7 +759,9 @@ impl Face {
     pub fn over(&self, base: &Face) -> Face {
         Face {
             label: self.label.clone().or_else(|| base.label.clone()),
-            image: self.image.clone().or_else(|| base.image.clone()),
+            icon: self.icon.clone().or_else(|| base.icon.clone()),
+            // An icon of its own replaces the picture underneath, which would hide it.
+            image: self.image.clone().or_else(|| base.image.clone().filter(|_| self.icon.is_none())),
             background: self.background.or(base.background),
             text_color: self.text_color.or(base.text_color),
             widget: self.widget.clone().or_else(|| base.widget.clone()),
@@ -1100,6 +1106,7 @@ impl Face {
     /// Any field set (an empty label counts as unset).
     pub fn is_set(&self) -> bool {
         self.label.as_deref().is_some_and(|l| !l.is_empty())
+            || self.icon.is_some()
             || self.image.is_some()
             || self.background.is_some()
             || self.text_color.is_some()
@@ -2226,6 +2233,25 @@ impl Config {
         Ok(())
     }
 
+    /// Every `icon` names a built-in one. Kept apart from [`Config::validate`], as
+    /// [`Config::validate_holds`] is: a name a newer set dropped must not stop the service.
+    pub fn validate_icons(&self) -> Result<()> {
+        let profiles = self.profiles.iter().flat_map(|p| {
+            let dials = p.control_sets().filter_map(|c| c.dial).flat_map(|d| [Some(&d.face), d.active.as_ref()]);
+            let keys = p.control_sets().flat_map(|c| c.keys()).flat_map(|k| [Some(&k.face), k.active.as_ref()]);
+            keys.chain(dials).flatten().map(move |f| (p.name.as_str(), f))
+        });
+        let pinned = self.pinned.iter().flat_map(|p| [Some(&p.key.face), p.key.active.as_ref()]).flatten().map(|f| ("pinned key", f));
+        for (place, face) in profiles.chain(pinned) {
+            if let Some(name) = face.icon.as_deref()
+                && !crate::icons::exists(name)
+            {
+                bail!("{place}: no icon called {name:?} (Lucide names, e.g. \"mic\", \"volume-2\")");
+            }
+        }
+        Ok(())
+    }
+
     /// The hold of every `keys` action and setup shortcut is within [`MAX_HOLD_MS`]. Kept apart
     /// from [`Config::validate`] so the service can still start on a file that breaks it (the
     /// binding is then skipped); everything that saves a config runs both.
@@ -2913,6 +2939,22 @@ mod tests {
     }
 
     /// Without `[[setup]]` the implicit setup picks exactly what `profile_for_app` picks.
+    #[test]
+    fn icons() {
+        let toml = |face: &str, active: &str| format!("[[profile]]\nname='A'\n[[profile.page]]\nname='P'\n[[profile.page.key]]\nindex=0\n{face}\nwhen={{command='true'}}\nactive={{{active}}}\n");
+        let cfg = Config::parse(&toml("icon='mic'\nimage='a.png'", "icon='mic-off'"), Path::new(".")).unwrap();
+        assert!(cfg.validate_icons().is_ok());
+        let key = &cfg.profiles[0].pages[0].keys[0];
+        // The second look's icon takes the place of the picture underneath.
+        let on = key.face_now(|_| true);
+        assert_eq!((on.icon.as_deref(), on.image), (Some("mic-off"), None));
+        assert!(key.face_now(|_| false).image.is_some());
+        for (face, active) in [("icon='nope'", "label='x'"), ("icon='mic'", "icon='nope'")] {
+            let cfg = Config::parse(&toml(face, active), Path::new(".")).unwrap();
+            assert!(cfg.validate_icons().is_err(), "{face} {active}");
+        }
+    }
+
     #[test]
     fn timers() {
         let toml = |duration: u32| {

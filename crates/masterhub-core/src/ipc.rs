@@ -194,6 +194,8 @@ pub mod capability {
     pub const OBS: &str = "obs";
     /// `when` and `active` on keys and the dial, and `[[leds.rule]]`.
     pub const CONDITIONS: &str = "conditions";
+    /// `icon` on faces.
+    pub const ICONS: &str = "icons";
     /// The `timer` widget and action.
     pub const TIMER: &str = "timer";
     /// `long_press` on keys and `long_press_ms`.

@@ -36,7 +36,8 @@
   const supported = $derived(hasCapability('conditions'));
   const suggestion = $derived(suggestCondition(action));
   // What the face looks like while on: the active fields over the normal ones.
-  const merged = $derived<SessionControl>({ ...face, ...Object.fromEntries(Object.entries(state.active ?? {}).filter(([, v]) => v !== undefined)) });
+  // As the service does: an icon of its own takes the place of the picture underneath.
+  const merged = $derived<SessionControl>({ ...face, ...(state.active?.icon ? { image: undefined } : {}), ...Object.fromEntries(Object.entries(state.active ?? {}).filter(([, v]) => v !== undefined)) });
 
   function setWhen(c: Condition | undefined) {
     onchange((s) => {
