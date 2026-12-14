@@ -2487,6 +2487,14 @@ name = "masterhub-proto"
 version = "2.6.0"
 
 [[package]]
+name = "masterhub-sessions"
+version = "2.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "masterhubd"
 version = "2.6.0"
 dependencies = [

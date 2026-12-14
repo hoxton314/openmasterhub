@@ -1,0 +1,2 @@
+{"id":1,"method":"register_session_source","params":{"version":1,"provider":"t3","instance":"local","label":"T3"}}
+{"id":2,"method":"replace_sessions","params":{"lease":1,"revision":1,"sessions":[{"id":"s1","title":"Build","project_id":"hub","state":"running","activity":"Testing","progress":0.6,"run_id":"run1"},{"id":"s2","title":"Lint","parent_id":"s1","state":"blocked"}],"visits":[{"session_id":"s1","at_ms":200}]}}
