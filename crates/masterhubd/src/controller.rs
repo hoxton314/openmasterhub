@@ -1879,7 +1879,7 @@ impl Controller {
                     rules.push(LedRule {
                         when: Condition::Muted(t),
                         led: OneOrMany::One(LedZone::Knob(i)),
-                        color: Color::parse("#ff0000"),
+                        color: leds.knob_mute_color.or_else(|| Color::parse("#ff0000")),
                         effect: None,
                         brightness: None,
                     });
@@ -3246,6 +3246,13 @@ cw = { volume = { level = "+2", app = "discord" } }
         c.handle(Msg::Conditions(HashMap::from([(discord, true)])));
         assert_eq!(c.active_rule(&rules, LedZone::Knob(0)).unwrap().color, Color::parse("#ff0000"));
         assert!(c.active_rule(&rules, LedZone::Knob(1)).is_none());
+
+        let mut leds = c.leds_for("");
+        leds.knob_mute_color = Color::parse("#ff8080");
+        let custom = c.led_rules(&leds, "");
+        assert_eq!(c.active_rule(&custom, LedZone::Knob(0)).unwrap().color, leds.knob_mute_color);
+        leds.knob_mute_red = Some(false);
+        assert!(c.active_rule(&c.led_rules(&leds, ""), LedZone::Knob(0)).is_none());
     }
 
     #[test]

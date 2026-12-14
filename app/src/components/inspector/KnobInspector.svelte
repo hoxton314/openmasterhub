@@ -8,6 +8,8 @@
   import { baseConfig, ownerFor } from './control.svelte';
   import Hint from './Hint.svelte';
   import LedBrightness from './LedBrightness.svelte';
+  import ColorField from '../ui/ColorField.svelte';
+  import { LED_COLORS } from '../../lib/palette';
   import LedColor from './LedColor.svelte';
   import LedRules from './LedRules.svelte';
   import OwnerNotice from './OwnerNotice.svelte';
@@ -45,8 +47,12 @@
   <LedBrightness kind="knob" {index} label="Ring brightness" />
   <LedRules zone={{ knob: index }} />
   <ToggleRow label="Show volume level on the ring" checked={!!hub.config.leds?.knob_volume} disabled={!ring} title={ring ? undefined : 'Not available yet'} onchange={(v) => setFlag('knob_volume', v)} />
-  <ToggleRow label="Turn red while muted" checked={!!hub.config.leds?.knob_mute_red} disabled={!muteRed} title={muteRed ? undefined : 'Needs a newer service'} onchange={(v) => setFlag('knob_mute_red', v)} />
-  {#if muteRed}<Hint>Applies to every knob ring whose turn action changes a volume: red while that output, app or group is muted.</Hint>{/if}
+  <ToggleRow label="Change colour while muted" checked={!!hub.config.leds?.knob_mute_red} disabled={!muteRed} title={muteRed ? undefined : 'Needs a newer service'} onchange={(v) => setFlag('knob_mute_red', v)} />
+  {#if hub.config.leds?.knob_mute_red && hasCapability('knob_mute_color')}
+    <ColorField label="Mute colour" value={hub.config.leds.knob_mute_color} fallback="#ff0000" swatches={LED_COLORS}
+      onchange={(v) => edit((c) => ((c.leds ??= {}).knob_mute_color = v), { label: 'change mute colour' })} />
+  {/if}
+  {#if muteRed}<Hint>Applies to all volume knobs while their output, app or group is muted. Defaults to red.</Hint>{/if}
   {#if !ring}<Hint>The volume level on the ring is not available yet. It will come in a later version.</Hint>{/if}
 </InspectorSection>
 {#if !readonly}<ControlFooter {ctl} {label} />{/if}
