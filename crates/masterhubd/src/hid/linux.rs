@@ -11,6 +11,8 @@ use masterhub_core::layout::ports_from_sysfs;
 use masterhub_proto::{FEATURE_COMMAND, FEATURE_LEN, FeatureCommand, ModuleKind, VENDOR_ID};
 
 use super::ModuleInfo;
+mod recovery;
+pub use recovery::enable_startup_recovery;
 
 /// List all MasterHUB modules currently exposed as hidraw devices.
 pub fn enumerate() -> Vec<ModuleInfo> {
@@ -115,8 +117,11 @@ impl HidDevice {
         // SAFETY: as in get_feature.
         let n = unsafe { libc::ioctl(self.file.as_raw_fd(), hid_ioc(0x06, buf.len()), buf.as_mut_ptr()) };
         if n < 0 {
-            return Err(io::Error::last_os_error()).with_context(|| format!("SET feature {:02x?}", &cmd.0[..4]));
+            let error = io::Error::last_os_error();
+            recovery::observe(&self.info, cmd, error.raw_os_error());
+            return Err(error).with_context(|| format!("SET feature {:02x?}", &cmd.0[..4]));
         }
+        recovery::observe(&self.info, cmd, None);
         self.get_feature(FEATURE_COMMAND)
     }
 
