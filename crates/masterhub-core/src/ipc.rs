@@ -197,6 +197,8 @@ pub mod capability {
     pub const CONDITIONS: &str = "conditions";
     /// `[leds] knob_mute_red`.
     pub const KNOB_MUTE_RED: &str = "knob_mute_red";
+    /// `[leds] knob_mute_color`.
+    pub const KNOB_MUTE_COLOR: &str = "knob_mute_color";
     /// `[[profile.module]]`: controls of one module's own, and `ModuleState::base`.
     pub const MODULE_CONTROLS: &str = "module_controls";
     /// `set_note`, `SessionInfo::note`, and `claude_session` on the dial.

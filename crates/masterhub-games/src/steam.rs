@@ -33,7 +33,7 @@ pub fn roots() -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn registry_steam_path() -> Option<PathBuf> {
-    let out = std::process::Command::new("reg").args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"]).output().ok()?;
+    let out = crate::process::command("reg").args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"]).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().find(|l| l.contains("SteamPath"))?;
     Some(PathBuf::from(line.split("REG_SZ").nth(1)?.trim()))
