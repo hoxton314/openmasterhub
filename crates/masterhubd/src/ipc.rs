@@ -100,6 +100,9 @@ fn client(stream: Stream, controller: Sender<Msg>, snapshot: Arc<Mutex<Snapshot>
     log::debug!("app connected");
     // Live-surface claims made on this connection; they end with it.
     let mut claims: Vec<u64> = Vec::new();
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let owner = masterhub_sessions::Connection(NEXT.fetch_add(1, Ordering::Relaxed));
+    let mut events = None;
     for line in BufReader::new(recv).lines() {
         let Ok(line) = line else { break };
         let response = match serde_json::from_str::<RequestMsg>(&line) {
@@ -107,11 +110,42 @@ fn client(stream: Stream, controller: Sender<Msg>, snapshot: Arc<Mutex<Snapshot>
                 Ok(result) => Response { id, result: Some(result), error: None },
                 Err(e) => Response { id, result: None, error: Some(format!("{e:#}")) },
             },
+            Err(_) if line.len() <= masterhub_sessions::MAX_LINE
+                && let Ok(masterhub_sessions::Request { id, method }) = serde_json::from_str(&line) =>
+            {
+                // Source connections receive only their own activations. A slow client must
+                // never block the controller or accumulate an unbounded navigation queue.
+                let events = events.get_or_insert_with(|| {
+                    broadcaster.remove(&send);
+                    let writer = send.clone();
+                    let (tx, rx) = std::sync::mpsc::sync_channel::<masterhub_sessions::Activation>(16);
+                    thread::spawn(move || {
+                        for activation in rx {
+                            if write_line(&mut *writer.lock().unwrap(), &activation.event()).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    tx
+                });
+                let (reply, rx) = std::sync::mpsc::sync_channel(1);
+                if controller.send(Msg::Source { owner, method, events: events.clone(), reply }).is_err() {
+                    break;
+                }
+                match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                    Ok(Ok(result)) => Response { id, result: Some(serde_json::json!(result)), error: None },
+                    Ok(Err(e)) => Response { id, result: None, error: Some(e.into()) },
+                    Err(_) => break,
+                }
+            }
             Err(e) => Response { id: 0, result: None, error: Some(format!("bad request: {e}")) },
         };
         if write_line(&mut *send.lock().unwrap(), &ServerMsg::Response(response)).is_err() {
             break;
         }
+    }
+    if events.is_some() {
+        let _ = controller.send(Msg::SourceGone(owner));
     }
     // Release the socket even when no subsequent event is broadcast.
     broadcaster.remove(&send);
@@ -154,6 +188,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::MODULE_BRIGHTNESS,
     capability::OBS,
     capability::CONDITIONS,
+    capability::SESSION_SOURCES,
     capability::KNOB_MUTE_RED,
     capability::MODULE_CONTROLS,
     capability::MODULE_LEDS,
@@ -456,7 +491,7 @@ mod tests {
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
-            capability::FIRMWARE_UPDATE, capability::OBS, capability::CONDITIONS, capability::KNOB_MUTE_RED,
+            capability::FIRMWARE_UPDATE, capability::OBS, capability::CONDITIONS, capability::KNOB_MUTE_RED, capability::SESSION_SOURCES,
             capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));

@@ -1,6 +1,6 @@
 [package]
 name = "masterhub-sessions"
-description = "Draft session-source protocol and in-memory registry"
+description = "Session-source protocol and in-memory registry"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

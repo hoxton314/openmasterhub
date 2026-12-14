@@ -53,7 +53,7 @@ pub enum State {
     Completed,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
     pub id: String,
@@ -68,7 +68,7 @@ pub struct Session {
     pub attention_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Visit {
     pub session_id: String,
@@ -289,7 +289,8 @@ impl Registry {
 
     /// Deliver only on this connection. Drop on send failure, never replay.
     pub fn press(&mut self, display: &Display, at: Instant) -> Option<(Connection, Activation)> {
-        let (key, written) = display.shown.as_ref()?;
+        let key = display.key.as_ref()?;
+        let written = display.done.get()?;
         if at.checked_duration_since(*written)? < Duration::from_millis(180) {
             return None;
         }
@@ -312,27 +313,24 @@ impl Registry {
 /// One per physical control. Submit the ticket alongside the image to the worker.
 #[derive(Default)]
 pub struct Display {
-    pending: Option<std::sync::Arc<Binding>>,
-    shown: Option<(Binding, Instant)>,
+    key: Option<Binding>,
+    done: std::sync::Arc<std::sync::OnceLock<Instant>>,
 }
 
 impl Display {
-    pub fn begin(&mut self, key: Binding) -> std::sync::Arc<Binding> {
-        self.shown = None;
-        let ticket = std::sync::Arc::new(key);
-        self.pending = Some(ticket.clone());
-        ticket
+    pub fn binding(&self) -> Option<&Binding> {
+        self.key.as_ref()
     }
+
+    pub fn begin(&mut self, key: Binding) -> std::sync::Arc<std::sync::OnceLock<Instant>> {
+        self.key = Some(key);
+        self.done = Default::default();
+        self.done.clone()
+    }
+
     /// Only call after the last packet was successfully written.
-    pub fn written(&mut self, ticket: &std::sync::Arc<Binding>, at: Instant) {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| std::sync::Arc::ptr_eq(p, ticket))
-        {
-            self.pending = None;
-            self.shown = Some(((**ticket).clone(), at));
-        }
+    pub fn written(&mut self, ticket: &std::sync::OnceLock<Instant>, at: Instant) {
+        let _ = ticket.set(at);
     }
 }
 

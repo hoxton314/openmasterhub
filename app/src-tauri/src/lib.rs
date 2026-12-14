@@ -168,6 +168,10 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
     let live = face.widget.as_ref().map(|w| match &w.widget {
         Widget::Clock { .. } => LiveData::Text { text: "12:34".into(), caption: Some("Mon 12".into()) },
         Widget::NowPlaying => LiveData::Media { title: "Song title".into(), artist: "Artist".into(), art: None },
+        Widget::AgentSession { slot, provider, .. } => LiveData::Text {
+            text: format!("Session {}", u16::from(*slot) + 1),
+            caption: provider.clone(),
+        },
         Widget::ClaudeSession { slot } => LiveData::Session {
             name: format!("Session {}", slot + 1),
             status: Status::Ready,

@@ -36,8 +36,16 @@ use crate::surface::{Claim, Claims, Control, LedState};
 use crate::worker::DeviceCmd;
 
 mod power;
+mod sources;
 
 pub enum Msg {
+    Source {
+        owner: masterhub_sessions::Connection,
+        method: masterhub_sessions::Method,
+        events: std::sync::mpsc::SyncSender<masterhub_sessions::Activation>,
+        reply: std::sync::mpsc::SyncSender<Result<masterhub_sessions::Accepted, &'static str>>,
+    },
+    SourceGone(masterhub_sessions::Connection),
     #[cfg(target_os = "linux")]
     DisplaySleep(Option<std::sync::mpsc::SyncSender<()>>),
     /// `needs_replug`: it ignored the switch to software mode (firmware quirk).
@@ -108,6 +116,7 @@ struct Module {
     faders: Option<[u8; 5]>,
     /// What each display target currently shows.
     shown: HashMap<u8, Arc<Vec<u8>>>,
+    source_displays: HashMap<u8, masterhub_sessions::Display>,
     /// Where the module sits on its Base, once the Base is known.
     placement: Option<layout::Placement>,
     /// Serial of the Base the module sits on (a Base's own serial for a Base).
@@ -182,6 +191,7 @@ struct Reporter {
 }
 
 pub struct Controller {
+    sources: sources::Sources,
     config: Config,
     config_path: PathBuf,
     config_mtime: Option<SystemTime>,
@@ -304,6 +314,7 @@ impl Controller {
         }
         let engine = Engine::from_state(&state_path.as_deref().map(State::load).unwrap_or_default());
         let mut c = Self {
+            sources: sources::Sources::default(),
             renderer: Renderer::new(config.font.as_deref()),
             config_mtime: mtime(&config_path),
             config,
@@ -395,6 +406,22 @@ impl Controller {
 
     fn handle(&mut self, msg: Msg) {
         match msg {
+            Msg::Source { owner, method, events, reply } => {
+                let result = self.sources.registry.apply(owner, method);
+                if result.is_ok() {
+                    self.sources.events.insert(owner, events);
+                }
+                let changed = matches!(result, Ok(masterhub_sessions::Accepted::Replaced { .. }));
+                let _ = reply.send(result);
+                if changed {
+                    self.refresh_sources();
+                }
+            }
+            Msg::SourceGone(owner) => {
+                self.sources.events.remove(&owner);
+                self.sources.registry.disconnect(owner);
+                self.refresh_sources();
+            }
             #[cfg(target_os = "linux")]
             Msg::DisplaySleep(wake) => self.display_sleep(wake),
             Msg::Connected { info, firmware, commands, needs_replug } => {
@@ -409,6 +436,7 @@ impl Controller {
                         knob_buttons: KeyTracker::default(),
                         faders: None,
                         shown: HashMap::new(),
+                        source_displays: HashMap::new(),
                         placement: None,
                         base: None,
                         key_turn: 0,
@@ -761,6 +789,7 @@ impl Controller {
         let old_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         crate::obs::configure(&config.obs, config.uses_obs());
         self.config = config;
+        self.sources.offsets.clear();
         // The active setup renamed (same place, a name that is new): keep it active.
         let new_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         if !new_setups.contains(&old_setup)
@@ -1398,6 +1427,7 @@ impl Controller {
     fn init_module(&mut self, serial: &str) {
         let Some(m) = self.modules.get_mut(serial) else { return };
         m.shown.clear();
+        m.source_displays.clear();
         let kind = m.info.kind;
         if matches!(kind, ModuleKind::Keypad | ModuleKind::Dial) {
             let level = self.backlight_of(kind);
@@ -1523,13 +1553,20 @@ impl Controller {
     /// Show the most urgent status of all sources on the Base, and flash while any source
     /// needs attention (the Base and session keys flash together).
     fn update_status(&mut self) {
-        let attention = self.statuses.values().any(|r| r.status == Status::Attention);
+        let external = self.sources.registry.needs_attention(self.config.status.enabled && self.config.status.source_attention);
+        let attention = external || self.statuses.values().any(|r| r.status == Status::Attention);
         // A finished session you have checked needs nothing from you.
         if attention != self.blink_due.is_some() {
             self.blink_on = true;
             self.blink_due = attention.then(|| Instant::now() + BLINK);
         }
-        let top = if self.config.status.enabled { self.statuses.values().filter(|r| !r.checked()).map(|r| r.status).max() } else { None };
+        let top = if external {
+            Some(Status::Attention)
+        } else if self.config.status.enabled {
+            self.statuses.values().filter(|r| !r.checked()).map(|r| r.status).max()
+        } else {
+            None
+        };
         if top == self.shown_status {
             return;
         }
@@ -2005,7 +2042,8 @@ impl Controller {
             }
             None => None,
         };
-        let live = face.widget.as_ref().and_then(|w| self.live.get(&w.widget));
+        let source = face.widget.as_ref().and_then(|w| self.sources.card(&w.widget, &self.config.status));
+        let live = source.as_ref().map(|(card, _)| card).or_else(|| face.widget.as_ref().and_then(|w| self.live.get(&w.widget)));
         let turn = self.turn_for(serial);
         let jpeg = match self.renderer.render(&face, size, frame, live, turn) {
             Ok(j) => Arc::new(j),
@@ -2014,19 +2052,27 @@ impl Controller {
                 return;
             }
         };
-        self.show(serial, target, jpeg, false);
+        self.show_source(serial, target, jpeg, false, source.and_then(|(_, binding)| binding));
     }
 
     /// Send an image to a display target if it changed. `throttle`: claimed frames, whose
     /// `display` events are rate-limited (see [`Controller::flush_displays`]).
     fn show(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool) {
+        self.show_source(serial, target, jpeg, throttle, None);
+    }
+
+    fn show_source(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool, binding: Option<masterhub_sessions::Binding>) {
         let Some(m) = self.modules.get_mut(serial) else { return };
-        if m.shown.get(&target).is_some_and(|old| *old == jpeg) {
+        if m.shown.get(&target).is_some_and(|old| *old == jpeg)
+            && m.source_displays.get(&target).and_then(|d| d.binding()) == binding.as_ref()
+        {
             return;
         }
         m.shown.insert(target, jpeg.clone());
         let it = if target == TARGET_DIAL { ImageTarget::Dial } else { ImageTarget::Key(target) };
-        let _ = m.tx.send(DeviceCmd::Image { target: it, jpeg: jpeg.clone() });
+        m.source_displays.remove(&target);
+        let written = binding.map(|b| m.source_displays.entry(target).or_default().begin(b));
+        let _ = m.tx.send(DeviceCmd::Image { target: it, jpeg: jpeg.clone(), written });
         let key = (serial.to_owned(), target);
         self.snapshot.lock().unwrap().displays.insert(key.clone(), jpeg.clone());
         if throttle && self.display_sent.get(&key).is_some_and(|t| t.elapsed() < DISPLAY_EVERY) {
@@ -2232,6 +2278,9 @@ impl Controller {
             };
             self.events.send(Event::Input(msg));
             if claim.is_some() || self.paused {
+                continue;
+            }
+            if self.source_input(serial, control, index, event, at) {
                 continue;
             }
             if control == "dial" && self.dial_input(serial, event) {

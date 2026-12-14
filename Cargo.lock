@@ -2511,6 +2511,7 @@ dependencies = [
  "log",
  "masterhub-core",
  "masterhub-proto",
+ "masterhub-sessions",
  "nvml-wrapper",
  "objc2-app-kit",
  "objc2-core-audio",

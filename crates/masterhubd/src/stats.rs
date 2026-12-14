@@ -112,7 +112,7 @@ impl Stats {
             }
             Widget::NowPlaying => self.now_playing()?,
             // The controller fills these in from its session list.
-            Widget::ClaudeSession { .. } => return None,
+            Widget::ClaudeSession { .. } | Widget::AgentSession { .. } => return None,
             Widget::Obs { show, name } => crate::obs::live(*show, name.as_deref()),
         })
     }
