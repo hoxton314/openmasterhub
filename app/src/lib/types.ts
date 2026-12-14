@@ -20,7 +20,11 @@ export type Action =
   | { sessions: 'next' | 'prev' } // scroll the Claude Code session keys a page
   | { obs: ObsAction } // OBS Studio over obs-websocket (capability `obs`)
   /** The media player; without `player`, the one playing (capability `media`). */
-  | { media: MediaCommand | { command: MediaCommand; player?: string } };
+  | { media: MediaCommand | { command: MediaCommand; player?: string } }
+  /** Run the timer called `name`, else the unnamed one (capability `timer`). */
+  | { timer: TimerCommand | { command: TimerCommand; name?: string } };
+
+export type TimerCommand = 'toggle' | 'reset';
 
 export type MediaCommand = 'playpause' | 'play' | 'pause' | 'stop' | 'next' | 'prev';
 
@@ -102,6 +106,8 @@ export type Widget = (
   | { kind: 'now_playing' }
   | { kind: 'claude_session'; slot?: number }
   | { kind: 'obs'; show: ObsShow; name?: string }
+  /** Stopwatch, or with `duration` (seconds) a countdown (capability `timer`). */
+  | { kind: 'timer'; name?: string; duration?: number }
 ) & { refresh?: number };
 
 export type ImageFit = 'fit' | 'fill' | 'center';
@@ -418,6 +424,7 @@ export type Capability =
   | 'hold'
   | 'long_press'
   | 'key_long_press'
+  | 'timer'
   | 'setup_action'
   | 'profile_cycle'
   | 'pin'

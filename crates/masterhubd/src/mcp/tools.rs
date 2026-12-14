@@ -933,11 +933,12 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
             "type": "object",
             "description": "Live data drawn on the face",
             "properties": {
-                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "obs"] },
+                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "obs", "timer"] },
                 "format": { "type": "string", "description": "clock: strftime format, default %H:%M" },
                 "slot": { "type": "integer", "minimum": 0, "description": "claude_session: session slot, 0 = first" },
                 "show": { "type": "string", "enum": ["scene", "record", "stream", "replay", "virtualcam", "mute"], "description": "obs: what to show; lit while on. scene: the program scene, or with name lit while that scene is live" },
-                "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute)" },
+                "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute); timer: which timer" },
+                "duration": { "type": "integer", "minimum": 1, "maximum": 359999, "description": "timer: countdown seconds; without it a stopwatch" },
                 "refresh": { "type": "integer", "minimum": 1, "description": "Seconds between updates" },
             },
             "required": ["kind"],
@@ -1040,6 +1041,18 @@ fn action() -> Value {
             "session": { "type": "integer", "minimum": 0, "description": "Bring up the Claude Code session in this slot" },
             "sessions": { "type": "string", "enum": ["next", "prev"], "description": "Scroll the Claude Code session keys" },
             "obs": obs_action(),
+            "timer": {
+                "description": "Stopwatch or countdown (see the timer widget): toggle starts or pauses, reset goes back",
+                "anyOf": [
+                    { "type": "string", "enum": ["toggle", "reset"] },
+                    {
+                        "type": "object",
+                        "properties": { "command": { "type": "string", "enum": ["toggle", "reset"] }, "name": { "type": "string" } },
+                        "required": ["command"],
+                        "additionalProperties": false,
+                    },
+                ],
+            },
             "media": {
                 "anyOf": [
                     { "type": "string", "enum": MEDIA_COMMANDS, "description": "Sent to the player that is playing, else a paused one. play and pause work on Linux only, stop on Linux and Windows. Not on faders" },

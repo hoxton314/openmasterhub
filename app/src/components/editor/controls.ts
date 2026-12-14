@@ -52,6 +52,7 @@ export function shortAction(a: Action | undefined): string {
   if ('pin' in a) return 'Pin';
   if ('session' in a || 'sessions' in a) return 'Sessions';
   if ('obs' in a) return shortObs(a.obs);
+  if ('timer' in a) return 'Timer';
   if ('media' in a) return MEDIA_SHORT[typeof a.media === 'string' ? a.media : a.media.command];
   if ('profile' in a) return a.profile === 'next' || a.profile === 'prev' || a.profile === 'pick' ? 'Profiles' : a.profile;
   return '';

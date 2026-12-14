@@ -921,10 +921,18 @@ pub enum Widget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// A stopwatch, or with `duration` (seconds) a countdown, run by `timer` actions. Widgets
+    /// and actions with the same `name` share one timer.
+    Timer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration: Option<u32>,
+    },
 }
 
 impl Widget {
-    pub const ALL: [Widget; 10] = [
+    pub const ALL: [Widget; 11] = [
         Widget::Clock { format: None },
         Widget::CpuUsage,
         Widget::CpuTemp,
@@ -935,6 +943,7 @@ impl Widget {
         Widget::NowPlaying,
         Widget::ClaudeSession { slot: 0 },
         Widget::Obs { show: ObsShow::Scene, name: None },
+        Widget::Timer { name: None, duration: None },
     ];
 
     pub fn title(&self) -> &'static str {
@@ -949,6 +958,7 @@ impl Widget {
             Self::NowPlaying => "Now playing",
             Self::ClaudeSession { .. } => "Claude Code session",
             Self::Obs { .. } => "OBS",
+            Self::Timer { .. } => "Timer",
         }
     }
 }
@@ -979,6 +989,11 @@ impl KeyConfig {
     pub fn new(index: u8) -> Self {
         Self { index, face: Face::default(), press: None, release: None, long_press: None, when: None, active: None }
     }
+}
+
+/// A timer widget with a duration outside what is accepted.
+fn bad_countdown(face: &Face) -> bool {
+    matches!(face.widget.as_ref().map(|w| &w.widget), Some(Widget::Timer { duration: Some(d), .. }) if *d == 0 || *d > MAX_TIMER_SECS)
 }
 
 /// A key on every page (`Config::pinned`).
@@ -1334,6 +1349,9 @@ pub enum Action {
     /// Media player: `"playpause"`, `"play"`, `"pause"`, `"stop"`, `"next"` or `"prev"`, or
     /// `{ command, player }` to pick the player (see [`MediaAction`]).
     Media(MediaAction),
+    /// Stopwatch or countdown: `"toggle"` (start or pause) or `"reset"`, or
+    /// `{ command, name }` for a named timer (see `Widget::Timer`).
+    Timer(TimerAction),
 }
 
 /// A `keys` action: a combination tapped (`"ctrl+c"`, `"o@700"`) or held (`{ combo, hold }`).
@@ -1549,6 +1567,66 @@ impl From<String> for KeysAction {
         Self::Tap(combo)
     }
 }
+
+/// What a `timer` action does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimerCommand {
+    /// Start, or pause a running timer. A finished countdown goes back to its full time.
+    Toggle,
+    /// Stop and go back to the start.
+    Reset,
+}
+
+/// A `timer` action: a command for the timer called `name` (none: the unnamed one).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "TimerRepr", into = "TimerRepr")]
+pub struct TimerAction {
+    pub command: TimerCommand,
+    pub name: Option<String>,
+}
+
+impl From<TimerCommand> for TimerAction {
+    fn from(command: TimerCommand) -> Self {
+        Self { command, name: None }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum TimerRepr {
+    Short(TimerCommand),
+    Long(TimerTable),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimerTable {
+    command: TimerCommand,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+impl From<TimerRepr> for TimerAction {
+    fn from(r: TimerRepr) -> Self {
+        match r {
+            TimerRepr::Short(command) => command.into(),
+            TimerRepr::Long(t) => Self { command: t.command, name: t.name },
+        }
+    }
+}
+
+impl From<TimerAction> for TimerRepr {
+    fn from(a: TimerAction) -> Self {
+        match a.name {
+            None => Self::Short(a.command),
+            name => Self::Long(TimerTable { command: a.command, name }),
+        }
+    }
+}
+
+/// The longest countdown, seconds (99:59:59).
+pub const MAX_TIMER_SECS: u32 = 359_999;
 
 /// A `pin` action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2091,9 +2169,15 @@ impl Config {
             if faces.any(|f| f.widget.as_ref().is_some_and(|w| w.refresh == Some(0))) {
                 bail!("{}: widget refresh must be at least 1 second", p.name);
             }
+            if p.control_sets().flat_map(|c| c.faces()).any(bad_countdown) {
+                bail!("{}: timer duration must be 1..={MAX_TIMER_SECS} seconds", p.name);
+            }
         }
         if self.pinned.iter().filter_map(|p| p.key.face.widget.as_ref()).any(|w| w.refresh == Some(0)) {
             bail!("pinned key: widget refresh must be at least 1 second");
+        }
+        if self.pinned.iter().map(|p| &p.key.face).any(bad_countdown) {
+            bail!("pinned key: timer duration must be 1..={MAX_TIMER_SECS} seconds");
         }
         Ok(())
     }
@@ -2785,6 +2869,23 @@ mod tests {
     }
 
     /// Without `[[setup]]` the implicit setup picks exactly what `profile_for_app` picks.
+    #[test]
+    fn timers() {
+        let toml = |duration: u32| {
+            format!("[[profile]]\nname='A'\n[[profile.page]]\nname='P'\n[[profile.page.key]]\nindex=0\nwidget={{kind='timer', name='tea', duration={duration}}}\npress={{timer={{command='toggle', name='tea'}}}}\nlong_press={{timer='reset'}}\n")
+        };
+        let cfg = Config::parse(&toml(180), Path::new(".")).unwrap();
+        let key = &cfg.profiles[0].pages[0].keys[0];
+        assert_eq!(key.press, Some(Action::Timer(TimerAction { command: TimerCommand::Toggle, name: Some("tea".into()) })));
+        assert_eq!(key.long_press, Some(Action::Timer(TimerCommand::Reset.into())));
+        // Saved in the form it was written, and read back the same.
+        let saved = cfg.to_toml().unwrap();
+        assert!(saved.contains("timer = \"reset\""), "{saved}");
+        assert_eq!(Config::parse(&saved, Path::new(".")).unwrap(), cfg);
+        assert!(Config::parse(&toml(0), Path::new(".")).is_err());
+        assert!(Config::parse(&toml(MAX_TIMER_SECS + 1), Path::new(".")).is_err());
+    }
+
     #[test]
     fn long_press_on_keys() {
         let toml = |ms: &str, pinned: &str| {
