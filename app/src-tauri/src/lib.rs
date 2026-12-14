@@ -14,6 +14,7 @@ mod themes;
 mod tray;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
@@ -27,6 +28,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
     client: Client,
+    /// The themes folder and its last observed contents, shared by both windows.
+    theme_dir: Mutex<Option<(PathBuf, themes::Stamp)>>,
     renderer: Renderer,
     /// TOML last sent to the service, to recognise our own ConfigChanged echoes.
     last_sent: Mutex<Option<String>>,
@@ -365,6 +368,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             client,
+            theme_dir: Mutex::new(None),
             renderer: Renderer::new(None),
             last_sent: Mutex::new(None),
             live: Mutex::new(live::Live::default()),
@@ -399,6 +403,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             system::request_accessibility();
+            themes::watch(app.handle().clone());
             overlay::create(app.handle());
             forward_events(app.handle().clone(), rx);
             // Windows/macOS: the service is bundled with the app; start it if it isn't running
