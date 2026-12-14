@@ -786,6 +786,52 @@ fn find_default_font() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+mod session_progress_tests {
+    use super::*;
+
+    fn session(doing: Option<&str>, progress: Option<f32>) -> LiveData {
+        LiveData::Session {
+            name: "openmasterhub".into(),
+            status: Status::Working,
+            color: Color::new(0, 0x60, 0xff),
+            frame: 0,
+            checked: false,
+            above: None,
+            below: None,
+            doing: doing.map(Into::into),
+            progress,
+        }
+    }
+
+    /// Set `OMH_PREVIEW_DIR` to also write the faces as PNGs, to look at.
+    fn keep(img: &RgbImage, name: &str) {
+        if let Some(dir) = std::env::var_os("OMH_PREVIEW_DIR") {
+            img.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_dial_shows_a_session_with_its_progress() {
+        let r = Renderer::new(None);
+        let ring = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&session(Some("Fixing the tilt test"), None)));
+        let half = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&session(Some("Migrating 3 of 5 tables"), Some(0.6))));
+        let key = r.render_rgb(&Face::default(), KEY_SIZE, None, Some(&session(Some("Fixing"), None)));
+        keep(&ring, "dial-session");
+        keep(&half, "dial-session-progress");
+        keep(&key, "key-session");
+        // A full ring in the status colour at the left edge; the progress ring's track is grey
+        // there, as it starts at the bottom left.
+        let left = |img: &RgbImage| img.get_pixel((DIAL_SIZE as f32 * 0.035) as u32, DIAL_SIZE / 2).0;
+        assert!(left(&ring)[2] > 200, "{:?}", left(&ring));
+        // The progress ring's top is filled (60% of the sweep passes 12 o'clock).
+        let top = half.get_pixel(DIAL_SIZE / 2, (DIAL_SIZE as f32 * 0.08) as u32).0;
+        assert!(top[2] > 200, "{top:?}");
+        // Keys are as before: no ring.
+        assert!(key.get_pixel(1, KEY_SIZE / 2).0[2] < 200);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1110,51 +1156,4 @@ mod lamp_tests {
         assert!(on.get_pixel(1, 1).0[0] > 150 && on.get_pixel(1, 1).0[1] < 60);
         assert_eq!(off.get_pixel(1, 1).0, [0, 0, 0]);
     }
-}
-
-#[cfg(test)]
-mod dial_session_tests {
-    use super::*;
-
-    fn session(doing: Option<&str>, progress: Option<f32>) -> LiveData {
-        LiveData::Session {
-            name: "openmasterhub".into(),
-            status: Status::Working,
-            color: Color::new(0, 0x60, 0xff),
-            frame: 0,
-            checked: false,
-            above: None,
-            below: None,
-            doing: doing.map(Into::into),
-            progress,
-        }
-    }
-
-    /// Set `OMH_PREVIEW_DIR` to also write the faces as PNGs, to look at.
-    fn keep(img: &RgbImage, name: &str) {
-        if let Some(dir) = std::env::var_os("OMH_PREVIEW_DIR") {
-            img.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
-        }
-    }
-
-    #[test]
-    fn the_dial_shows_a_session_with_its_progress() {
-        let r = Renderer::new(None);
-        let ring = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&session(Some("Fixing the tilt test"), None)));
-        let half = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&session(Some("Migrating 3 of 5 tables"), Some(0.6))));
-        let key = r.render_rgb(&Face::default(), KEY_SIZE, None, Some(&session(Some("Fixing"), None)));
-        keep(&ring, "dial-session");
-        keep(&half, "dial-session-progress");
-        keep(&key, "key-session");
-        // A full ring in the status colour at the left edge; the progress ring's track is grey
-        // there, as it starts at the bottom left.
-        let left = |img: &RgbImage| img.get_pixel((DIAL_SIZE as f32 * 0.035) as u32, DIAL_SIZE / 2).0;
-        assert!(left(&ring)[2] > 200, "{:?}", left(&ring));
-        // The progress ring's top is filled (60% of the sweep passes 12 o'clock).
-        let top = half.get_pixel(DIAL_SIZE / 2, (DIAL_SIZE as f32 * 0.08) as u32).0;
-        assert!(top[2] > 200, "{top:?}");
-        // Keys are as before: no ring.
-        assert!(key.get_pixel(1, KEY_SIZE / 2).0[2] < 200);
-    }
-
 }
