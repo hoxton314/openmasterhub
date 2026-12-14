@@ -7,6 +7,7 @@
   import { OBS_SHOWS } from '../../lib/obs';
   import type { Face, ObsInfo, ObsShow, Widget } from '../../lib/types';
   import Button from '../ui/Button.svelte';
+  import IconPicker from './IconPicker.svelte';
   import ColorField from '../ui/ColorField.svelte';
   import Field from '../ui/Field.svelte';
   import IconButton from '../ui/IconButton.svelte';
@@ -121,12 +122,15 @@
 
     {#if tab === 'label'}
       <TextField label="Label" value={face.label ?? ''} placeholder="No label" oninput={(e) => { const v = e.currentTarget.value; onchange((f) => (f.label = v || undefined)); }} />
+      {#if hasCapability('icons') || face.icon}
+        <Field label="Icon" id={null}><IconPicker value={face.icon} onchange={(v) => onchange((f) => (f.icon = v))} /></Field>
+      {/if}
       <div class="two">
         <Field label="Background" id={null}><ColorField value={face.background} onchange={(v) => onchange((f) => (f.background = v))} /></Field>
         <Field label="Text" id={null}><ColorField value={face.text_color} fallback="#ffffff" swatches={FACE_TEXT} onchange={(v) => onchange((f) => (f.text_color = v))} /></Field>
       </div>
       {#if round}<Hint>Round 240×240. Corners are cut, keep text in the middle 170 px.</Hint>{/if}
-      {#if face.image}<Hint>An image is set: it shows behind the label (Image tab).</Hint>{/if}
+      {#if face.image}<Hint>An image is set: it shows behind the label{face.icon ? ' and hides the icon' : ''} (Image tab).</Hint>{/if}
     {:else if tab === 'image'}
       {#if face.image}
         <div class="file">

@@ -114,6 +114,8 @@ export type ImageFit = 'fit' | 'fill' | 'center';
 
 export interface Face {
   label?: string;
+  /** A built-in Lucide icon by name, shown when there is no image (capability `icons`). */
+  icon?: string;
   image?: string;
   background?: Color;
   text_color?: Color;
@@ -425,6 +427,7 @@ export type Capability =
   | 'long_press'
   | 'key_long_press'
   | 'timer'
+  | 'icons'
   | 'setup_action'
   | 'profile_cycle'
   | 'pin'

@@ -35,7 +35,7 @@
     return out;
   }
   const backKey = (f: Page) => (f.key ?? []).find((k) => press(k).some((a) => 'back' in a))?.index;
-  const keysIn = (pg: Page) => (pg.key ?? []).filter((k) => k.label || k.image || k.widget || k.press || k.long_press).length;
+  const keysIn = (pg: Page) => (pg.key ?? []).filter((k) => k.label || k.icon || k.image || k.widget || k.press || k.long_press).length;
 
   // ── mutations ──
   const names = $derived([...pages, ...folders].map((p) => p.name));
