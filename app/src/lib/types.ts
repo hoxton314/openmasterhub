@@ -90,6 +90,17 @@ export interface AudioInfo {
   inputs: string[];
 }
 
+export interface AgentSessionWidget {
+  kind: 'agent_session';
+  provider?: string;
+  instance?: string;
+  /** Zero-based position in the matching sessions. */
+  slot?: number;
+  view?: 'all' | 'recent' | 'attention';
+  /** Reserve presses for opening the displayed session. */
+  navigate?: boolean;
+}
+
 /** `refresh` (seconds) needs capability `widget_refresh`. */
 export type Widget = (
   | { kind: 'clock'; format?: string }
@@ -100,6 +111,7 @@ export type Widget = (
   | { kind: 'gpu_temp' }
   | { kind: 'volume' }
   | { kind: 'now_playing' }
+  | AgentSessionWidget
   | { kind: 'claude_session'; slot?: number }
   | { kind: 'obs'; show: ObsShow; name?: string }
 ) & { refresh?: number };
@@ -206,7 +218,7 @@ export interface LedRule {
   brightness?: number;
 }
 
-/** Base LED colours for tool status (Claude Code sessions). */
+/** Base LED settings for session status and setup changes. */
 export interface StatusLeds {
   enabled?: boolean;
   attention?: Color;
@@ -216,6 +228,8 @@ export interface StatusLeds {
   sort?: 'started' | 'changed' | 'urgent';
   /** Base LED blinks twice on a setup change (default true; capability `blink_on_setup`). */
   blink_on_setup?: boolean;
+  /** Opt in to attention alerts from session sources. */
+  source_attention?: boolean;
 }
 
 export interface Profile {
@@ -412,6 +426,7 @@ export type Capability =
   | 'profile_cycle'
   | 'pin'
   | 'except_setups'
+  | 'session_sources_v1'
   | 'blink_on_setup'
   | 'knob_volume'
   | 'face_fit'

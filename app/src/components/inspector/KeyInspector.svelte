@@ -1,6 +1,7 @@
 <!-- Key N: its face, then Press and Release. Inherited, pinned and claimed keys explain who provides
      them first and are read-only until overridden or unlocked. -->
 <script lang="ts">
+  import { reservesPress } from '../../lib/agentSession';
   import { ArrowDown, ArrowUp } from 'lucide-svelte';
   import { currentPage, currentProfile, displayKey, edit, editor, hub, isEditingLive, keyMut } from '../../lib/hub.svelte';
   import type { ControlRef } from '../../lib/model/precedence';
@@ -10,6 +11,7 @@
   import ControlFooter from './ControlFooter.svelte';
   import { baseConfig, ownerFor, pinnedMut } from './control.svelte';
   import FaceEditor from './FaceEditor.svelte';
+  import Hint from './Hint.svelte';
   import OwnerNotice from './OwnerNotice.svelte';
   import StateEditor from './StateEditor.svelte';
   import Trigger from './Trigger.svelte';
@@ -73,8 +75,12 @@
   />
   <InspectorSection title="When pressed and released">
     <div class="triggers">
-      <Trigger id="press" label="Press" icon={ArrowDown} value={shown?.press} bind:open {readonly} set={(c, a) => (mut(c).press = a)} />
-      <Trigger id="release" label="Release" icon={ArrowUp} value={shown?.release} bind:open {readonly} set={(c, a) => (mut(c).release = a)} />
+      {#if reservesPress(shown)}
+        <Hint>Turn off “Press to open the displayed session” to assign press actions.</Hint>
+      {:else}
+        <Trigger id="press" label="Press" icon={ArrowDown} value={shown?.press} bind:open {readonly} set={(c, a) => (mut(c).press = a)} />
+        <Trigger id="release" label="Release" icon={ArrowUp} value={shown?.release} bind:open {readonly} set={(c, a) => (mut(c).release = a)} />
+      {/if}
     </div>
   </InspectorSection>
   {#if !readonly}<ControlFooter {ctl} label={noun} disabled={owner.kind === 'pinned'} />{/if}
