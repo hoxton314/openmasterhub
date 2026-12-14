@@ -26,6 +26,7 @@ mod game;
 mod games;
 mod hub;
 mod live;
+mod process;
 mod setup;
 mod steam;
 mod vpk;

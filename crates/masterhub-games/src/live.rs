@@ -1,7 +1,6 @@
 //! Readouts for a game mode's display page: the machine (GPU, CPU) and the music player, polled
 //! on their own thread so a slow tool never stalls the keys. Nothing here looks at the game.
 
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,7 +19,7 @@ pub struct Sys {
 }
 
 fn out(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = Command::new(cmd).args(args).output().ok()?;
+    let o = crate::process::command(cmd).args(args).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 

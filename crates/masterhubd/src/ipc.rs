@@ -190,6 +190,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::CONDITIONS,
     capability::SESSION_SOURCES,
     capability::KNOB_MUTE_RED,
+    capability::KNOB_MUTE_COLOR,
     capability::MODULE_CONTROLS,
     capability::MODULE_LEDS,
     capability::BASE_ORIENTATION,
@@ -491,7 +492,9 @@ mod tests {
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
-            capability::FIRMWARE_UPDATE, capability::OBS, capability::CONDITIONS, capability::KNOB_MUTE_RED, capability::SESSION_SOURCES,
+            capability::FIRMWARE_UPDATE, capability::OBS, capability::CONDITIONS, capability::KNOB_MUTE_RED,
+            capability::KNOB_MUTE_COLOR,
+            capability::SESSION_SOURCES,
             capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));

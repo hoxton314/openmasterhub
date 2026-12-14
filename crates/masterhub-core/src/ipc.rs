@@ -196,6 +196,8 @@ pub mod capability {
     pub const CONDITIONS: &str = "conditions";
     /// `[leds] knob_mute_red`.
     pub const KNOB_MUTE_RED: &str = "knob_mute_red";
+    /// `[leds] knob_mute_color`.
+    pub const KNOB_MUTE_COLOR: &str = "knob_mute_color";
     /// Connection-owned session snapshots and navigation.
     pub const SESSION_SOURCES: &str = "session_sources_v1";
     /// `[[profile.module]]`: controls of one module's own, and `ModuleState::base`.
