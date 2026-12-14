@@ -12,6 +12,7 @@
   import IconButton from '../ui/IconButton.svelte';
   import InspectorSection from '../ui/InspectorSection.svelte';
   import KeyFace from '../ui/KeyFace.svelte';
+  import NumberField from '../ui/NumberField.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import Select from '../ui/Select.svelte';
   import TextField from '../ui/TextField.svelte';
@@ -91,6 +92,7 @@
   $effect(() => {
     if (face.widget?.kind === 'obs' && !obs) invoke<ObsInfo>('obs_info').then((i) => (obs = i)).catch(() => {});
   });
+  const setTimer = (name: string | undefined, duration: number | undefined) => onchange((f) => (f.widget = { ...f.widget!, kind: 'timer', name, duration: duration || undefined } as Widget));
   const setObs = (show: ObsShow, name?: string) => onchange((f) => (f.widget = { ...f.widget!, kind: 'obs', show, name: name || undefined } as Widget));
 </script>
 
@@ -169,6 +171,13 @@
         {:else if w.kind === 'claude_session'}
           <Select label="Session" size="sm" value={w.slot ?? 0} onchange={(n) => onchange((f) => (f.widget = { ...f.widget!, kind: 'claude_session', slot: n } as Widget))} options={Array.from({ length: 15 }, (_, n) => ({ value: n, label: `Session ${n + 1}` }))} />
           <Hint>Shows the Claude Code session in that slot (waiting for you first, or as set by the sort order): its name and status colour. Pair it with the Claude action to bring the session up.</Hint>
+        {:else if w.kind === 'timer'}
+          <TextField label="Timer name" size="sm" value={w.name ?? ''} placeholder="Unnamed" onchange={(e) => setTimer(e.currentTarget.value.trim() || undefined, w.duration)} />
+          <div class="two">
+            <Field label="Minutes" id={null}><NumberField value={Math.floor((w.duration ?? 0) / 60)} min={0} max={5999} onchange={(m) => setTimer(w.name, (m ?? 0) * 60 + ((w.duration ?? 0) % 60))} /></Field>
+            <Field label="Seconds" id={null}><NumberField value={(w.duration ?? 0) % 60} min={0} max={59} onchange={(s) => setTimer(w.name, Math.floor((w.duration ?? 0) / 60) * 60 + (s ?? 0))} /></Field>
+          </div>
+          <Hint>{w.duration ? 'Counts down and turns red at zero.' : 'At 0:00 this is a stopwatch. Set a time for a countdown.'} Give the key or dial Timer actions to start and reset it.</Hint>
         {:else if w.kind === 'obs'}
           <Select label="Shows" size="sm" value={w.show} onchange={(s) => setObs(s, s === w.show ? w.name : undefined)} options={OBS_SHOWS.map((o) => ({ value: o.show, label: o.label }))} />
           {#if w.show === 'scene'}
@@ -186,8 +195,8 @@
           {/if}
           <ObsHint info={obs} />
         {/if}
-        <!-- OBS widgets follow OBS's events. -->
-        {#if w.kind !== 'obs'}
+        <!-- OBS widgets follow OBS's events, timers their own seconds. -->
+        {#if w.kind !== 'obs' && w.kind !== 'timer'}
         <div class="refresh">
           <span class="t-body">Refresh every</span>
           <Segmented

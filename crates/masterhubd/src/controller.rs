@@ -36,6 +36,7 @@ use crate::surface::{Claim, Claims, Control, LedState};
 use crate::worker::DeviceCmd;
 
 mod power;
+mod timers;
 
 pub enum Msg {
     #[cfg(target_os = "linux")]
@@ -254,6 +255,10 @@ pub struct Controller {
     picker: Option<Picker>,
     dial_hold: Option<DialHold>,
     key_holds: Vec<KeyHold>,
+    /// Stopwatches and countdowns by name (`""`: the unnamed one).
+    timers: HashMap<String, timers::Timer>,
+    /// When a visible running timer next shows another second.
+    timer_due: Option<Instant>,
     /// The picker took the dial press; its release does nothing either.
     swallow_dial_up: bool,
     /// `pause`: controls run no actions.
@@ -356,6 +361,8 @@ impl Controller {
             picker: None,
             dial_hold: None,
             key_holds: Vec::new(),
+            timers: HashMap::new(),
+            timer_due: None,
             swallow_dial_up: false,
             paused: false,
             power: power::Power::default(),
@@ -1230,6 +1237,7 @@ impl Controller {
             self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + self.long_press()),
             self.key_holds.iter().filter(|h| !h.fired).map(|h| h.since + self.long_press()).min(),
             self.setup_blink.map(|b| b.2),
+            self.timer_due,
             self.identify.as_ref().map(|i| i.due),
         ]
         .into_iter()
@@ -1251,6 +1259,9 @@ impl Controller {
         }
         let long = self.long_press();
         self.advance_key_holds(now, long);
+        if self.timer_due.is_some_and(|d| now >= d) {
+            self.refresh_timers(now);
+        }
         if let Some(h) = self.dial_hold.as_mut().filter(|h| !h.fired && now >= h.since + long) {
             h.fired = true;
             let serial = h.serial.clone();
@@ -1404,7 +1415,8 @@ impl Controller {
             | Action::Session(_)
             | Action::Sessions(_)
             | Action::Obs(_)
-            | Action::Media(_) => return false,
+            | Action::Media(_)
+            | Action::Timer(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();
@@ -2126,6 +2138,10 @@ impl Controller {
         self.sampled.retain(|w, _| needed.contains(w));
         self.live = live;
         let slots = self.session_slots();
+        for w in &needed {
+            self.set_timer_live(w, now);
+        }
+        self.schedule_timers(&needed, now);
         for w in needed {
             self.set_session_live(w, slots);
         }
@@ -2404,6 +2420,7 @@ impl Controller {
         match &action {
             Action::Session(slot) => self.bring_up(*slot),
             Action::Sessions(dir) => self.scroll_sessions(dir),
+            Action::Timer(t) => self.run_timer(t, Instant::now()),
             _ if self.navigate(&action) => {}
             _ => {
                 let audio = match &action {
