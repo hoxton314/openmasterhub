@@ -121,6 +121,8 @@ struct Module {
     faders: Option<[u8; 5]>,
     /// What each display target currently shows.
     shown: HashMap<u8, Arc<Vec<u8>>>,
+    // Physical targets held across claim changes. Dropped with the module on disconnect.
+    question_down: std::collections::HashSet<u8>,
     // Dynamic controls wait for the matching image transfer. Coalesced frames never arm it.
     bindings: HashMap<u8, (String, Arc<std::sync::OnceLock<Instant>>)>,
     source_displays: HashMap<u8, masterhub_sessions::Display>,
@@ -466,6 +468,7 @@ impl Controller {
                         knob_buttons: KeyTracker::default(),
                         faders: None,
                         shown: HashMap::new(),
+                        question_down: Default::default(),
                         bindings: HashMap::new(),
                         source_displays: HashMap::new(),
                         placement: None,
@@ -2361,11 +2364,19 @@ impl Controller {
             }
             let claim = self.claims.owner(target);
             let ctl = if control == "dial" { TARGET_DIAL } else { index };
-            if event == "down" && matches!(control, "key" | "dial")
-                && let Some(id) = claim.and_then(|owner| self.question_binding(owner))
-                && !self.binding_ready(serial, ctl, &id, at)
-            {
-                continue;
+            if matches!(control, "key" | "dial") {
+                let hw = if ctl == TARGET_DIAL { ctl } else { self.key_of(serial, ctl) };
+                let module = self.modules.get_mut(serial).unwrap();
+                if event == "up" && module.question_down.remove(&hw) {
+                    continue;
+                }
+                if event == "down" && let Some(id) = claim.and_then(|owner| self.question_binding(owner)) {
+                    // Even a press rejected during transfer owns its matching release.
+                    self.modules.get_mut(serial).unwrap().question_down.insert(hw);
+                    if !self.binding_ready(serial, ctl, &id, at) {
+                        continue;
+                    }
+                }
             }
             let msg = InputMsg {
                 serial: serial.to_owned(),
@@ -2556,9 +2567,11 @@ impl Controller {
         let hw = if ctl == TARGET_DIAL { ctl } else { self.key_of(serial, ctl) };
         // Compare the worker's input timestamp, even if the controller was busy
         // rendering for long enough that a queued press looks fresh at dispatch.
-        self.modules[serial].bindings.get(&hw).is_some_and(|(shown, written)| {
+        let ready = |module: &Module, target| !module.needs_replug && module.bindings.get(&target).is_some_and(|(shown, written)| {
             shown == id && written.get().is_some_and(|time| at.saturating_duration_since(*time) >= Duration::from_millis(180))
-        })
+        });
+        ready(&self.modules[serial], hw) && (ctl == TARGET_DIAL || self.modules.values()
+            .any(|m| m.info.kind == ModuleKind::Dial && ready(m, TARGET_DIAL)))
     }
 
     fn binding(&self, serial: &str, control: &str, index: u8, event: &str) -> Option<Action> {
@@ -3521,11 +3534,78 @@ dial = { press = { page = "next" } }
     }
 
     #[test]
+    fn question_owns_key_and_dial_releases_across_cancellation_and_replacement() {
+        let mut hub = controller(r#"
+[[profile]]
+name="Desk"
+dial={release={page="next"}}
+[[profile.page]]
+name="Main"
+[[profile.page.key]]
+index=2
+release={page="next"}
+[[profile.page]]
+name="Other"
+"#);
+        let connect = |hub: &mut Controller, name: &str, kind| {
+            let info = ModuleInfo { kind, serial: name.into(), path: String::new(), usb_bus: None, usb_ports: None };
+            hub.handle(Msg::Connected { info, firmware: None, commands: std::sync::mpsc::channel().0, needs_replug: false });
+        };
+        connect(&mut hub, "keys", ModuleKind::Keypad);
+        connect(&mut hub, "dial", ModuleKind::Dial);
+        let claim = |hub: &mut Controller, claim| hub.handle(Msg::Claim {
+            claim, name: "Agent question".into(), controls: Controls { keys: vec![2], dial: true, ..Default::default() },
+            apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()),
+        });
+        let start = Instant::now();
+        let at = start + Duration::from_secs(1);
+        let input = |hub: &mut Controller, pressed| {
+            hub.input("keys", InputReport::Keys(std::array::from_fn(|i| pressed && i == 2)), at);
+            hub.input("dial", InputReport::DialButton { pressed }, at);
+        };
+        claim(&mut hub, 17);
+        for (serial, target) in [("keys", 2), ("dial", TARGET_DIAL)] {
+            let jpeg = hub.modules[serial].shown[&target].clone();
+            hub.handle(Msg::Frame { claim: 17, target, jpeg });
+            hub.modules[serial].bindings[&target].1.set(start).unwrap();
+        }
+        input(&mut hub, true);
+        hub.handle(Msg::Release { claim: 17 });
+        input(&mut hub, false);
+        assert_eq!(hub.page, 0);
+
+        // Cancel before the frames arrive. Neither the successor nor the profile gets an up.
+        claim(&mut hub, 18);
+        input(&mut hub, true);
+        hub.handle(Msg::Release { claim: 18 });
+        claim(&mut hub, 19);
+        hub.input("keys", InputReport::Keys([false; KEY_COUNT]), at);
+        assert!(hub.modules["keys"].question_down.is_empty());
+        hub.handle(Msg::Release { claim: 19 });
+        hub.input("dial", InputReport::DialButton { pressed: false }, at);
+        assert_eq!(hub.page, 0);
+
+        claim(&mut hub, 20);
+        input(&mut hub, true);
+        hub.handle(Msg::Disconnected { serial: "keys".into() });
+        hub.handle(Msg::Disconnected { serial: "dial".into() });
+        hub.handle(Msg::Release { claim: 20 });
+        connect(&mut hub, "keys", ModuleKind::Keypad);
+        connect(&mut hub, "dial", ModuleKind::Dial);
+        assert!(hub.modules["keys"].question_down.is_empty() && hub.modules["dial"].question_down.is_empty());
+        hub.input("keys", InputReport::Keys(std::array::from_fn(|i| i == 2)), at);
+        hub.input("keys", InputReport::Keys([false; KEY_COUNT]), at);
+        assert_eq!(hub.page, 1);
+    }
+
+    #[test]
     fn question_waits_for_its_own_image_even_when_choices_match() {
         let mut hub = controller("[[profile]]\nname='Desk'\n[[profile.page]]\nname='Main'");
         let info = ModuleInfo { kind: ModuleKind::Keypad, serial: "keys".into(), path: String::new(), usb_bus: None, usb_ports: None };
         let (commands, _rx) = std::sync::mpsc::channel();
         hub.handle(Msg::Connected { info, firmware: None, commands, needs_replug: false });
+        let info = ModuleInfo { kind: ModuleKind::Dial, serial: "dial".into(), path: String::new(), usb_bus: None, usb_ports: None };
+        hub.handle(Msg::Connected { info, firmware: None, commands: std::sync::mpsc::channel().0, needs_replug: false });
         let pixels = hub.modules["keys"].shown[&2].clone();
         for claim in [17, 18] {
             hub.handle(Msg::Claim { claim, name: "Agent question".into(),
@@ -3534,11 +3614,16 @@ dial = { press = { page = "next" } }
             let id = hub.question_binding(claim).unwrap();
             assert!(!hub.binding_ready("keys", 2, &id, Instant::now()));
             hub.handle(Msg::Frame { claim, target: 2, jpeg: pixels.clone() });
+            hub.handle(Msg::Frame { claim, target: TARGET_DIAL, jpeg: pixels.clone() });
             let at = Instant::now();
             assert!(!hub.binding_ready("keys", 2, &id, at));
             hub.modules["keys"].bindings[&2].1.set(at).unwrap();
             assert!(!hub.binding_ready("keys", 2, &id, at));
-            assert!(hub.binding_ready("keys", 2, &id, at + Duration::from_secs(1)));
+            let later = at + Duration::from_secs(1);
+            assert!(!hub.binding_ready("keys", 2, &id, later));
+            hub.modules["dial"].bindings[&TARGET_DIAL].1.set(later).unwrap();
+            assert!(!hub.binding_ready("keys", 2, &id, later));
+            assert!(hub.binding_ready("keys", 2, &id, later + Duration::from_millis(180)));
             hub.handle(Msg::Release { claim });
             assert!(!hub.binding_ready("keys", 2, &id, at + Duration::from_secs(1)));
         }

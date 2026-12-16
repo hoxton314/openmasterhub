@@ -94,7 +94,13 @@ and one to five choices. For example, `{"question":"Which tests?", "choices":["U
 shows the question on the dial and the choices on the top row. Keep labels short.
 Press a choice to return its label or press the dial to answer in chat instead.
 
+A hardware answer needs both a working keypad and dial. Choices become active
+once the prompt and choice have both been displayed. Releasing a question
+button never triggers the underlying profile's release action.
+
 When the client supports MCP forms, the first answer from either surface wins.
+If either module is missing or unplugged, the client form can still take an
+answer. If no form is available or the only form closes, ask in chat instead.
 Questions share the top row in arrival order. Unused keys stay blank while a
 question is active. Cancelling the call or releasing the claim restores the
 previous controls or advances to the next question. No session hooks are required.

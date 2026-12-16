@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use interprocess::local_socket::Stream;
 use interprocess::local_socket::traits::Stream as _;
 use masterhub_core::config::{Color, Face};
-use masterhub_core::ipc::{ClaimState, Controls, DisplayImage, Event, Request, RequestMsg, Response, ServerMsg, TARGET_DIAL, write_line};
+use masterhub_core::ipc::{ClaimState, Controls, DisplayImage, Event, ModuleState, Request, RequestMsg, Response, ServerMsg, TARGET_DIAL, write_line};
 use masterhub_core::render::{DIAL_SIZE, KEY_SIZE, LiveData, Renderer};
 
 /// Colours for choices that name none.
@@ -45,6 +45,8 @@ pub enum Answer {
     Chose(String),
     /// The dial was pressed, or the client's form declined: answer in the chat instead.
     Dismissed,
+    /// Neither the hardware nor a client form can take an answer.
+    Unavailable,
     /// The agent cancelled the call or went away.
     Cancelled,
 }
@@ -98,9 +100,19 @@ pub fn run(ask: &Ask, poll: &dyn Fn() -> Option<Answer>, waiting: &dyn Fn()) -> 
         program: Some(QUESTION_PROGRAM.into()),
     })?;
     let claim = r["claim"].as_u64().ok_or_else(|| anyhow!("the service gave no claim id"))?;
-    let answer = wait(&mut conn, ask, claim, poll, waiting);
+    // Subscribe before checking the snapshot so a disconnect cannot be missed.
+    let answer = (|| {
+        let modules: Vec<ModuleState> = serde_json::from_value(conn.call(Request::GetModules)?)?;
+        ensure!(can_present(&modules), "ask needs both a keypad and a dial");
+        wait(&mut conn, ask, claim, poll, waiting)
+    })();
     let _ = conn.call(Request::Release { claim });
     answer
+}
+
+fn can_present(modules: &[ModuleState]) -> bool {
+    let available = |kind: &str| modules.iter().any(|m| m.kind == kind && !m.needs_replug);
+    available("keypad") && available("dial")
 }
 
 fn question_controls() -> Controls {
@@ -150,6 +162,7 @@ fn wait(conn: &mut Conn<'_>, ask: &Ask, claim: u64, poll: &dyn Fn() -> Option<An
             Err(RecvTimeoutError::Disconnected) => bail!("lost the masterhubd service"),
         };
         match msg {
+            ServerMsg::Event(Event::Modules(modules)) if !can_present(&modules) => bail!("lost the keypad or dial"),
             ServerMsg::Event(Event::Claim(c)) if c.claim == claim && !drawn => {
                 draw(conn, ask, &renderer, &c)?;
                 drawn = true;
@@ -232,7 +245,7 @@ mod tests {
         })
     }
 
-    fn simulate(events: Vec<Event>) -> Answer {
+    fn simulate(events: Vec<Event>) -> Result<Answer> {
         let ask = Ask::new("Continue?".into(), vec![("Yes".into(), None), ("No".into(), None)], None).unwrap();
         let state: ClaimState = serde_json::from_value(serde_json::json!({
             "claim": 7, "name": "Agent question", "active": true, "owns": question_controls(), "key_turn": 0, "dial_turn": 0
@@ -251,7 +264,7 @@ mod tests {
         drop(sender);
         let mut frames = Vec::new();
         let mut conn = Conn { send: &mut frames, rx, kept: VecDeque::new(), next: 1 };
-        let answer = wait(&mut conn, &ask, 7, &|| None, &|| {}).unwrap();
+        let answer = wait(&mut conn, &ask, 7, &|| None, &|| {});
         let displays: Vec<_> = frames.lines().map(|line| {
             let message: RequestMsg = serde_json::from_str(&line.unwrap()).unwrap();
             let Request::Frame { claim: 7, target, jpeg } = message.request else { panic!("expected a question frame") };
@@ -264,6 +277,21 @@ mod tests {
     }
 
     #[test]
+    fn losing_either_display_ends_the_hardware_wait() {
+        let module = |kind| serde_json::from_value::<ModuleState>(serde_json::json!({
+            "kind":kind, "serial":kind
+        })).unwrap();
+        let mut modules = vec![module("dial"), module("keypad")];
+        assert!(can_present(&modules));
+        modules[1].needs_replug = true;
+        assert!(!can_present(&modules));
+        for kind in ["dial", "keypad"] {
+            let lost = simulate(vec![Event::Modules(vec![module(kind)]), input(7, "key", 0, "down")]);
+            assert!(lost.unwrap_err().to_string().contains("lost the keypad or dial"));
+        }
+    }
+
+    #[test]
     fn only_a_press_on_an_offered_choice_answers() {
         let answer = simulate(vec![
             input(8, "key", 0, "down"),
@@ -273,13 +301,13 @@ mod tests {
             input(7, "key", 1, "down"),
             input(7, "key", 0, "down"),
         ]);
-        assert_eq!(answer, Answer::Chose("No".into()));
+        assert_eq!(answer.unwrap(), Answer::Chose("No".into()));
     }
 
     #[test]
     fn dial_dismisses_but_external_release_cancels() {
-        assert_eq!(simulate(vec![input(7, "dial", 0, "down")]), Answer::Dismissed);
-        assert_eq!(simulate(vec![Event::Claims(vec![])]), Answer::Cancelled);
+        assert_eq!(simulate(vec![input(7, "dial", 0, "down")]).unwrap(), Answer::Dismissed);
+        assert_eq!(simulate(vec![Event::Claims(vec![])]).unwrap(), Answer::Cancelled);
     }
 
     #[test]

@@ -169,15 +169,18 @@ widget = { kind = "agent_session", provider = "opencode", navigate = true }
     fn a_question_and_a_session_never_share_a_completed_write() {
         let mut c = controller(CONFIG);
         let keys = connect(&mut c, "keys", ModuleKind::Keypad);
+        let dial = connect(&mut c, "dial", ModuleKind::Dial);
         let events = publish(&mut c, "one", Connection(1));
         let pixels = c.modules["keys"].shown[&0].clone();
         let start = Instant::now();
         let ready = start + Duration::from_secs(1);
         complete(&keys, start);
         c.handle(Msg::Claim {
-            claim: 17, name: "Agent question".into(), controls: Controls { keys: vec![0], ..Default::default() },
+            claim: 17, name: "Agent question".into(), controls: Controls { keys: vec![0], dial: true, ..Default::default() },
             apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()),
         });
+        c.handle(Msg::Frame { claim: 17, target: TARGET_DIAL, jpeg: pixels.clone() });
+        complete(&dial, start);
         c.handle(Msg::Frame { claim: 17, target: 0, jpeg: pixels });
         let id = c.question_binding(17).unwrap();
         assert!(!c.binding_ready("keys", 0, &id, ready));

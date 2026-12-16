@@ -335,7 +335,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "ask",
         title: "Ask the user on the keys",
-        description: "Show a question on the dial and 1 to 5 choices on the top row of keys, in front of everything, and wait until the user presses one. Use it whenever you need the user to pick from a short fixed set of options. Keep labels short (about 10 characters, a key is 72 px). If your client shows forms, the same question appears there too and the first answer wins, so the user can answer from wherever they are. It waits as long as it takes, with no timeout of its own. Returns the chosen label, or says the user chose to answer in the chat instead (the dial, or declining the form): then ask in the chat. The keys go back to the profile as soon as it returns or the call is cancelled.",
+        description: "Show a question on the dial and 1 to 5 choices on the top row of keys, in front of everything, and wait until the user presses one. Use it whenever you need the user to pick from a short fixed set of options. Keep labels short (about 10 characters, a key is 72 px). If your client shows forms, the same question appears there too and the first answer wins, so the user can answer from wherever they are. It waits while the keypad and dial or a client form are available. Otherwise ask in chat. Returns the chosen label, or says the user chose to answer in the chat instead (the dial, or declining the form): then ask in the chat. The keys go back to the profile as soon as it returns or the call is cancelled.",
         kind: Kind::Live,
         params: || {
             (
@@ -888,6 +888,7 @@ fn ask(hub: &dyn Hub, a: &Args) -> Result<Value> {
     q.ring = config.status.attention;
     Ok(match hub.ask(&q)? {
         Answer::Chose(label) => json!({ "answer": label }),
+        Answer::Unavailable => json!({ "answer": null, "reason": "No keypad and dial or client form available. Ask in chat instead." }),
         Answer::Dismissed => json!({ "answer": null, "reason": "the user chose to answer in the chat instead; ask there" }),
         Answer::Cancelled => json!({ "answer": null, "reason": "cancelled" }),
     })
