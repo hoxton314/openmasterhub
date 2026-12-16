@@ -88,6 +88,21 @@ pub fn serve(controller: Sender<Msg>, snapshot: Arc<Mutex<Snapshot>>, broadcaste
     Ok(())
 }
 
+/// Serialize source requests with teardown so a late registration cannot revive a
+/// failed connection. Either socket half can finish first.
+struct SourceLink {
+    owner: masterhub_sessions::Connection,
+    controller: Mutex<Option<Sender<Msg>>>,
+}
+
+impl SourceLink {
+    fn close(&self) {
+        if let Some(tx) = self.controller.lock().unwrap().take() {
+            let _ = tx.send(Msg::SourceGone(self.owner));
+        }
+    }
+}
+
 fn client(stream: Stream, controller: Sender<Msg>, snapshot: Arc<Mutex<Snapshot>>, broadcaster: Arc<Broadcaster>) {
     // The client's process, for the claim list.
     // `pid_t` on Unix, already `u32` on Windows.
@@ -115,21 +130,25 @@ fn client(stream: Stream, controller: Sender<Msg>, snapshot: Arc<Mutex<Snapshot>
             {
                 // Source connections receive only their own activations. A slow client must
                 // never block the controller or accumulate an unbounded navigation queue.
-                let events = events.get_or_insert_with(|| {
+                let (events, link) = events.get_or_insert_with(|| {
                     broadcaster.remove(&send);
+                    let link = Arc::new(SourceLink { owner, controller: Mutex::new(Some(controller.clone())) });
+                    let writer_link = link.clone();
                     let writer = send.clone();
                     let (tx, rx) = std::sync::mpsc::sync_channel::<masterhub_sessions::Activation>(16);
                     thread::spawn(move || {
                         for activation in rx {
                             if write_line(&mut *writer.lock().unwrap(), &activation.event()).is_err() {
+                                writer_link.close();
                                 break;
                             }
                         }
                     });
-                    tx
+                    (tx, link)
                 });
                 let (reply, rx) = std::sync::mpsc::sync_channel(1);
-                if controller.send(Msg::Source { owner, method, events: events.clone(), reply }).is_err() {
+                let request = Msg::Source { owner, method, events: events.clone(), reply };
+                if link.controller.lock().unwrap().as_ref().is_none_or(|tx| tx.send(request).is_err()) {
                     break;
                 }
                 match rx.recv_timeout(std::time::Duration::from_secs(5)) {
@@ -144,8 +163,8 @@ fn client(stream: Stream, controller: Sender<Msg>, snapshot: Arc<Mutex<Snapshot>
             break;
         }
     }
-    if events.is_some() {
-        let _ = controller.send(Msg::SourceGone(owner));
+    if let Some((_, link)) = events {
+        link.close();
     }
     // Release the socket even when no subsequent event is broadcast.
     broadcaster.remove(&send);
@@ -427,6 +446,39 @@ fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_activation_releases_source_before_reader_eof() {
+        use std::net::Shutdown;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let timeout = Duration::from_secs(3);
+        let (mut peer, server) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(timeout)).unwrap();
+        let stream = interprocess::os::unix::uds_local_socket::Stream::from(server).into();
+        let (controller, requests) = std::sync::mpsc::channel();
+        let handler = thread::spawn(move || client(stream, controller, Arc::default(), Arc::default()));
+        let register = serde_json::json!({"id":1, "method":"register_session_source", "params":{
+            "version":1, "provider":"opencode", "instance":"test", "label":"Test"
+        }});
+        write_line(&mut peer, &register).unwrap();
+        let Msg::Source { owner, events, reply, .. } = requests.recv_timeout(timeout).unwrap() else { panic!("expected registration") };
+        reply.send(Ok(masterhub_sessions::Accepted::Registered { version: 1, lease: 1 })).unwrap();
+        let mut line = String::new();
+        BufReader::new(&peer).read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap()["result"]["lease"], 1);
+
+        // Keep sending requests, but refuse activation writes.
+        peer.shutdown(Shutdown::Read).unwrap();
+        events.send(masterhub_sessions::Activation { lease: 1, revision: 1, session_id: "s".into(), activation_id: 1 }).unwrap();
+        assert!(matches!(requests.recv_timeout(timeout), Ok(Msg::SourceGone(id)) if id == owner));
+        write_line(&mut peer, &register).unwrap();
+        drop(peer);
+        handler.join().unwrap();
+        assert!(requests.try_recv().is_err(), "late registration or duplicate disconnect");
+    }
 
     #[cfg(unix)]
     #[test]
