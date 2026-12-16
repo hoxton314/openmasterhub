@@ -303,6 +303,19 @@ bind `masterhubd ctl setup NAME|next|prev`, `masterhubd ctl profile NAME|next|pr
 (`[app.feedback] toast = true`, or Settings › Feedback); on Wayland it needs `gtk-layer-shell` and
 a compositor with `wlr-layer-shell` (Hyprland, Sway, KDE; not GNOME).
 
+### Sleep after inactivity (optional)
+
+Under **Backlight and orientation**, set **Sleep after** to blank the keypad,
+dial and LEDs after a period without hub input. The default is **Never**.
+For a custom interval, set `idle_minutes = 60` for one hour at the top of
+`config.toml`, before the first table. Zero disables the timer. Changes
+take effect without a restart.
+
+Widget updates and desktop activity leave the timer alone. Press a hub
+button or move a control to wake. The wake gesture and its release are
+consumed. Pause briefly before using the control again. If you also follow
+Hyprland monitor power, waking the monitors restarts the idle timer.
+
 ### Follow monitor power on Hyprland (optional)
 
 Turn on **Sleep with monitors** under **Backlight and orientation**, or
