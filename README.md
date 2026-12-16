@@ -249,6 +249,11 @@ Volume uses Core Audio and now playing uses the Windows media sessions (Spotify,
 most players). Windows has no temperature sensors a normal user can read, so `cpu_temp` (and
 the GPU widgets without an NVIDIA driver) show values while
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) runs.
+If WMI has no reading, the service tries `http://127.0.0.1:8085/data.json`. In
+LibreHardwareMonitor, enable **Options → Remote Web Server** and use the loopback address
+`127.0.0.1` on port `8085`. Open the URL locally to check that it returns sensor data.
+Only the local endpoint without authentication is supported. Keep the server restricted
+to loopback. Older WMI setups need no changes.
 
 ### macOS
 
@@ -297,6 +302,19 @@ bind `masterhubd ctl setup NAME|next|prev`, `masterhubd ctl profile NAME|next|pr
 `masterhubd ctl pin` in your compositor. The switch toast is off by default
 (`[app.feedback] toast = true`, or Settings › Feedback); on Wayland it needs `gtk-layer-shell` and
 a compositor with `wlr-layer-shell` (Hyprland, Sway, KDE; not GNOME).
+
+### Sleep after inactivity (optional)
+
+Under **Backlight and orientation**, set **Sleep after** to blank the keypad,
+dial and LEDs after a period without hub input. The default is **Never**.
+For a custom interval, set `idle_minutes = 60` for one hour at the top of
+`config.toml`, before the first table. Zero disables the timer. Changes
+take effect without a restart.
+
+Widget updates and desktop activity leave the timer alone. Press a hub
+button or move a control to wake. The wake gesture and its release are
+consumed. Pause briefly before using the control again. If you also follow
+Hyprland monitor power, waking the monitors restarts the idle timer.
 
 ### Follow monitor power on Hyprland (optional)
 

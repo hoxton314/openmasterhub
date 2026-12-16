@@ -1,7 +1,7 @@
 <!-- The face of a key or the dial: Design and On device previews, then Icon & label / Image / Widget. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ImagePlus, TriangleAlert as AlertTriangle, X } from 'lucide-svelte';
+  import { ImagePlus, X } from 'lucide-svelte';
   import { invoke, pickImage } from '../../lib/backend';
   import { hasCapability } from '../../lib/hub.svelte';
   import { OBS_SHOWS } from '../../lib/obs';
@@ -184,12 +184,15 @@
           <button type="button" class="widget" disabled={w.kind === 'agent_session' && !sessionSources} class:on={face.widget?.kind === w.kind} role="radio" aria-checked={face.widget?.kind === w.kind} onclick={() => pickWidget(w.kind)}>
             <w.icon size={16} />
             <span class="t-chip">{w.label}</span>
-            {#if w.lhm && WINDOWS}<span class="lhm"><AlertTriangle size={11} />Needs LHM</span>{/if}
+            {#if w.lhm && WINDOWS}<span class="lhm">LHM</span>{/if}
           </button>
         {/each}
       </div>
       {#if face.widget}
         {@const w = face.widget}
+        {#if WINDOWS && (w.kind === 'cpu_temp' || w.kind === 'gpu_temp' || w.kind === 'gpu_usage')}
+          <Hint>{w.kind === 'cpu_temp' ? 'For CPU temperature' : 'For GPUs without NVIDIA monitoring'}, run LibreHardwareMonitor. If WMI readings are missing, enable Options › Remote Web Server on 127.0.0.1, port 8085.</Hint>
+        {/if}
         {#if w.kind === 'clock'}
           <TextField label="Format" mono size="sm" value={w.format ?? ''} placeholder="%H:%M" onchange={(e) => { const v = e.currentTarget.value.trim(); onchange((f) => (f.widget = { ...f.widget!, kind: 'clock', format: v || undefined } as Widget)); }} />
         {:else if w.kind === 'agent_session'}
@@ -358,7 +361,7 @@
     align-items: center;
     gap: 3px;
     font-size: var(--type-micro-size);
-    color: var(--color-warning);
+    color: var(--color-text-2);
   }
   .refresh {
     display: flex;

@@ -28,6 +28,7 @@ Prefer the structured tools (set_key, set_dial, put_setup, ...) over put_config.
 
 /// The running service, or a stand-in in tests.
 pub trait Hub {
+    fn session_source(&self) -> Option<String>;
     fn call(&self, request: Request) -> Result<Value>;
 }
 
@@ -35,6 +36,10 @@ pub trait Hub {
 struct Service;
 
 impl Hub for Service {
+    fn session_source(&self) -> Option<String> {
+        crate::claude::own_session_source()
+    }
+
     fn call(&self, request: Request) -> Result<Value> {
         masterhub_core::ipc::call_once(request)
     }
@@ -148,11 +153,19 @@ pub(crate) mod tests {
         pub text: Mutex<String>,
         pub state: Mutex<HubState>,
         pub sent: Mutex<Vec<Request>>,
+        pub source: Option<String>,
+        pub sessions: Mutex<Vec<masterhub_core::ipc::SessionInfo>>,
     }
 
     impl FakeHub {
         pub fn new(text: &str) -> Self {
-            Self { text: Mutex::new(text.to_owned()), state: Mutex::default(), sent: Mutex::default() }
+            Self {
+                text: Mutex::new(text.to_owned()),
+                state: Mutex::default(),
+                sent: Mutex::default(),
+                source: None,
+                sessions: Mutex::default(),
+            }
         }
         pub fn config(&self) -> Config {
             Config::parse(&self.text.lock().unwrap(), std::path::Path::new("/cfg")).unwrap()
@@ -160,6 +173,10 @@ pub(crate) mod tests {
     }
 
     impl Hub for FakeHub {
+        fn session_source(&self) -> Option<String> {
+            self.source.clone()
+        }
+
         fn call(&self, request: Request) -> Result<Value> {
             self.sent.lock().unwrap().push(request.clone());
             Ok(match request {
@@ -184,7 +201,8 @@ pub(crate) mod tests {
                     needs_replug: false,
                     firmware_update: None,
                 }])?,
-                Request::GetCapabilities => json!(["setups", "pin"]),
+                Request::GetCapabilities => json!(["setups", "pin", "session_note"]),
+                Request::GetSessions => serde_json::to_value(&*self.sessions.lock().unwrap())?,
                 Request::GetOpenApps => json!(["firefox", "obs"]),
                 Request::SetSetup { name } if name == "Nope" => bail!("no setup {name:?}"),
                 _ => Value::Null,
@@ -193,6 +211,49 @@ pub(crate) mod tests {
     }
 
     pub const ON: &str = "[app]\nmcp = true\n\n[[profile]]\nname = \"Desktop\"\n\n[[profile.page]]\nname = \"Main\"\n";
+
+    fn known(hub: &FakeHub) {
+        hub.sessions.lock().unwrap().push(masterhub_core::ipc::SessionInfo {
+            slot: 0,
+            source: "example:s1".into(),
+            name: "openmasterhub".into(),
+            status: masterhub_core::ipc::Status::Working,
+            since: 0,
+            detail: Default::default(),
+            note: None,
+        });
+    }
+
+    #[test]
+    fn set_status_reaches_the_agents_own_session() {
+        use masterhub_core::ipc::SessionNote;
+        let alone = FakeHub::new(ON);
+        assert_eq!(call_tool(&alone, "set_status", &json!({"text": "x"}))["isError"], true);
+
+        let hub = FakeHub { source: Some("example:s1".into()), ..FakeHub::new(ON) };
+        // Not listed by the service yet: say so rather than show nothing.
+        let unknown = call_tool(&hub, "set_status", &json!({"text": "Fixing"}));
+        assert!(unknown["content"][0]["text"].as_str().unwrap().contains("does not know this session"));
+        known(&hub);
+        let r = call_tool(&hub, "set_status", &json!({"text": " Migrating tables ", "done": 3, "total": 5}));
+        assert_eq!(r.get("isError"), None, "{r}");
+        let note = SessionNote { text: "Migrating tables".into(), done: Some(3), total: Some(5) };
+        assert!(hub.sent.lock().unwrap().contains(&Request::SetNote { source: "example:s1".into(), note: Some(note) }));
+        call_tool(&hub, "set_status", &json!({"text": null}));
+        assert_eq!(hub.sent.lock().unwrap().last(), Some(&Request::SetNote { source: "example:s1".into(), note: None }));
+        for bad in [
+            json!({}),
+            json!({"text": "x", "done": 3, "total": 1}),
+            json!({"text": " "}),
+            json!({"text": "x".repeat(161)}),
+            json!({"text": "one\ntwo"}),
+            json!({"text": "x", "done": 1}),
+            json!({"text": "x", "done": 1, "total": 0}),
+            json!({"text": "x", "done": -1, "total": 2}),
+        ] {
+            assert_eq!(call_tool(&hub, "set_status", &bad)["isError"], true, "{bad}");
+        }
+    }
 
     fn rpc(hub: &dyn Hub, msg: Value) -> Option<Value> {
         handle_line(hub, &msg.to_string())

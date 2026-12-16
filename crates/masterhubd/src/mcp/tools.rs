@@ -289,6 +289,22 @@ const TOOLS: &[Tool] = &[
         params: || (json!({ "toml": { "type": "string", "description": "Config TOML" } }), &["toml"]),
     },
     Tool {
+        name: "set_status",
+        title: "Say what you are doing, on the dial",
+        description: "Show a short progress note on the dial for the session that launched this server. Requires a recognized session. Send done and total together for a progress ring. Pass null for text to clear the note. It clears automatically when the turn ends.",
+        kind: Kind::Live,
+        params: || {
+            (
+                json!({
+                    "text": { "type": ["string", "null"], "maxLength": 160, "description": "What you are doing, about 30 characters; null clears it" },
+                    "done": { "type": "integer", "minimum": 0, "description": "Items finished, with total: drawn as a ring" },
+                    "total": { "type": "integer", "minimum": 1, "description": "Items in all" },
+                }),
+                &["text"],
+            )
+        },
+    },
+    Tool {
         name: "switch_setup",
         title: "Switch setup",
         description: "Make a setup active, by name or \"next\"/\"prev\".",
@@ -510,6 +526,7 @@ pub fn call(hub: &dyn Hub, name: &str, args: &Value) -> Result<Value> {
             save(hub, &config)?;
             Ok(json!("saved the config"))
         }
+        "set_status" => set_status(hub, &a),
         "switch_setup" => live(hub, Request::SetSetup { name: a.str("name")? }),
         "switch_profile" => live(hub, Request::SetProfile { name: a.str("name")? }),
         "show_page" => live(hub, Request::ShowPage { name: a.str("name")? }),
@@ -677,6 +694,44 @@ fn live(hub: &dyn Hub, request: Request) -> Result<Value> {
 }
 
 // ───────────────────────────── tools ─────────────────────────────
+
+fn set_status(hub: &dyn Hub, a: &Args) -> Result<Value> {
+    let source = hub.session_source().ok_or_else(|| anyhow!("set_status requires a recognized agent session"))?;
+    a.value("text")?;
+    let note = match a.opt_str("text")? {
+        None => None,
+        Some(text) => {
+            let text = text.trim().to_owned();
+            ensure!(!text.is_empty(), "text is empty; pass null to clear it");
+            ensure!(text.chars().count() <= 160 && !text.chars().any(char::is_control), "use one line of at most 160 characters");
+            let count = |k: &str| -> Result<Option<u32>> {
+                match a.0.get(k) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => Ok(Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| anyhow!("{k:?} must be a whole number"))?)),
+                }
+            };
+            let (done, total) = (count("done")?, count("total")?);
+            ensure!(done.is_some() == total.is_some(), "give done and total together");
+            ensure!(total != Some(0), "total must be at least 1");
+            ensure!(done <= total, "done cannot exceed total");
+            Some(masterhub_core::ipc::SessionNote { text, done, total })
+        }
+    };
+    let caps: Vec<String> = hub.call(Request::GetCapabilities).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    ensure!(
+        caps.iter().any(|c| c == masterhub_core::ipc::capability::SESSION_NOTE),
+        "the running masterhubd is too old to show this; update OpenMasterHUB"
+    );
+    let sessions: Vec<masterhub_core::ipc::SessionInfo> =
+        serde_json::from_value(hub.call(Request::GetSessions)?).context("reading the open sessions")?;
+    ensure!(
+        sessions.iter().any(|x| x.source == source),
+        "the hub does not know this session yet; try again in a few seconds"
+    );
+    let shown = note.is_some();
+    hub.call(Request::SetNote { source, note })?;
+    Ok(json!(if shown { "shown until your turn ends" } else { "cleared" }))
+}
 
 fn get_hub(hub: &dyn Hub) -> Result<Value> {
     let state = hub.call(Request::GetState)?;

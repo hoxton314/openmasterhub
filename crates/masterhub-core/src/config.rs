@@ -19,6 +19,9 @@ pub struct Config {
     /// LCD backlight, 0..=100: one level for keypad and dial, or `{ keypad, dial }`.
     #[serde(default)]
     pub backlight: Backlight,
+    /// Blank displays and LEDs after this many minutes without hub input (unset or zero disables).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_minutes: Option<u16>,
     /// Follow Hyprland monitor power and let hub input wake the monitors.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hyprland_dpms: bool,
@@ -71,6 +74,7 @@ impl Default for Config {
             app: AppSettings::default(),
             font: None,
             backlight: Backlight::default(),
+            idle_minutes: None,
             hyprland_dpms: false,
             long_press_ms: None,
             leds: Leds::default(),
@@ -2911,6 +2915,19 @@ mod tests {
         // A profile's per-module list replaces that module only.
         let over = b.overlay(&Brightness::Modules(ModuleBrightness { fader: Some(OneOrMany::Many(vec![0, 0])), ..Default::default() }));
         assert_eq!([over.level("knob", 1), over.level("fader", 1), over.level("fader", 2)], [Some(0), Some(0), None]);
+    }
+
+    #[test]
+    fn idle_minutes_is_opt_in() {
+        let parse = |t: &str| Config::parse(t, Path::new("/x"));
+        assert!(!parse("").unwrap().to_toml().unwrap().contains("idle_minutes"));
+        for n in [0, 1, 60, 65535] {
+            let config = parse(&format!("idle_minutes = {n}")).unwrap();
+            assert_eq!(parse(&config.to_toml().unwrap()).unwrap().idle_minutes, Some(n));
+        }
+        for invalid in ["-1", "65536", "1.5", "true"] {
+            assert!(parse(&format!("idle_minutes = {invalid}")).is_err());
+        }
     }
 
     #[test]

@@ -81,6 +81,8 @@ pub enum Msg {
         background: bool,
         detail: Option<masterhub_core::ipc::SessionDetail>,
     },
+    /// An agent's own line for the session `source`; `None` clears it.
+    SetNote { source: String, note: Option<masterhub_core::ipc::SessionNote> },
     /// Live surface (see [`crate::surface`]).
     Claim { claim: u64, name: String, controls: Controls, apps: Vec<String>, priority: i32, pid: Option<u32>, program: Option<String> },
     Release { claim: u64 },
@@ -204,6 +206,8 @@ struct Reporter {
     reported: Instant,
     /// What it is doing (Claude Code sessions), from its last hook event that said so.
     detail: masterhub_core::ipc::SessionDetail,
+    /// The agent's own line (`set_note`), cleared when its turn ends.
+    note: Option<masterhub_core::ipc::SessionNote>,
 }
 
 pub struct Controller {
@@ -386,6 +390,7 @@ impl Controller {
             watched: Vec::new(),
             conditions: HashMap::new(),
         };
+        c.configure_idle();
         crate::obs::configure(&c.config.obs, c.config.uses_obs());
         crate::homeassistant::configure(&c.config.homeassistant, c.config.uses_homeassistant(), c.config.ha_entities());
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
@@ -560,6 +565,19 @@ impl Controller {
                     }
                 }
                 self.update_status();
+                self.refresh_sessions();
+                self.publish_sessions();
+            }
+            Msg::SetNote { source, note } => {
+                let Some(r) = self.statuses.get_mut(&source) else {
+                    log::debug!("note for unknown session {source}");
+                    return;
+                };
+                if r.note == note {
+                    return;
+                }
+                log::debug!("session note changed for {source}");
+                r.note = note;
                 self.refresh_sessions();
                 self.publish_sessions();
             }
@@ -827,6 +845,7 @@ impl Controller {
         crate::homeassistant::configure(&config.homeassistant, config.uses_homeassistant(), config.ha_entities());
         self.config = config;
         self.sources.offsets.clear();
+        self.configure_idle();
         // The active setup renamed (same place, a name that is new): keep it active.
         let new_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         if !new_setups.contains(&old_setup)
@@ -1281,6 +1300,7 @@ impl Controller {
             self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + self.long_press()),
             self.key_holds.iter().filter(|h| !h.fired).map(|h| h.since + self.long_press()).min(),
             self.setup_blink.map(|b| b.2),
+            self.power.deadline,
             self.timer_due,
             self.identify.as_ref().map(|i| i.due),
         ]
@@ -1290,6 +1310,7 @@ impl Controller {
     }
 
     fn advance_timers(&mut self, now: Instant) {
+        self.check_idle(now);
         if self.card.as_ref().is_some_and(|c| now >= c.1) {
             self.card = None;
             self.refresh_dials();
@@ -1754,6 +1775,7 @@ impl Controller {
                     status: r.status,
                     since: r.changed_at,
                     detail: r.detail.clone(),
+                    note: r.note.clone(),
                 })
             })
             .collect();
@@ -1831,7 +1853,10 @@ impl Controller {
         let above = if slot == 0 { arrow(&sessions[..offset]) } else { None };
         let last = usize::from(slot) + 1 == slots;
         let below = if last { arrow(&sessions[(offset + slots).min(sessions.len())..]) } else { None };
-        Some(LiveData::Session { name, status: r.status, color: color.0, frame, checked: r.checked(), above, below })
+        // The dial shows what it is doing: the agent's own words, else its current tool.
+        let doing = r.note.as_ref().map(|n| n.text.clone()).or_else(|| r.detail.doing.clone());
+        let progress = r.note.as_ref().and_then(masterhub_core::ipc::SessionNote::fraction);
+        Some(LiveData::Session { name, status: r.status, color: color.0, frame, checked: r.checked(), above, below, doing, progress })
     }
 
     /// Redraw session keys after a status change or a flash, if any are on screen.
@@ -2315,7 +2340,7 @@ impl Controller {
         for (control, index, event, value) in events {
             log::debug!("{control} {index} {event} {value:?}");
             let Some(target) = Control::of_input(control, index) else { continue };
-            if self.power.consume(serial, target, event, at, initial) {
+            if self.consume_wake(serial, target, event, at, initial) {
                 continue;
             }
             let claim = self.claims.owner(target);
@@ -2717,15 +2742,19 @@ impl Reporter {
             remote: false,
             reported: Instant::now(),
             detail: Default::default(),
+            note: None,
         };
         *seq += 1;
         r
     }
 
     /// Set the status; whether it changed. `seq` stamps the change (`Controller::reports`).
+    /// Ready ends the turn on every path (hook, session file, timeout), and with it what the
+    /// agent said it was doing.
     fn set(&mut self, status: Status, seq: &mut u64) -> bool {
+        let cleared = status == Status::Ready && self.note.take().is_some();
         if self.status == status {
-            return false;
+            return cleared;
         }
         self.status = status;
         self.changed = *seq;
@@ -3087,6 +3116,42 @@ press = { page = "One" }
         assert_eq!((r.changed, seq), (0, 7));
         assert!(r.set(Status::Ready, &mut seq));
         assert_eq!((r.status, r.changed, seq), (Status::Ready, 7, 8));
+    }
+
+    #[test]
+    fn agent_notes_last_until_the_turn_ends() {
+        use masterhub_core::ipc::SessionNote;
+        let mut c = controller("[[profile]]\nname = \"A\"\n");
+        let status = |c: &mut Controller, s: Status| {
+            c.handle(Msg::SetStatus { source: "claude:a".into(), status: Some(s), pid: None, background: false, detail: None })
+        };
+        let note = |c: &Controller| c.snapshot.lock().unwrap().sessions.first().and_then(|s| s.note.clone());
+        // A note for a session the service does not know is dropped.
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(SessionNote { text: "x".into(), ..Default::default() }) });
+        assert!(c.statuses.is_empty());
+        status(&mut c, Status::Working);
+        let fixing = SessionNote { text: "Fixing the tilt test".into(), done: Some(1), total: Some(3) };
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(fixing.clone()) });
+        assert_eq!(note(&c), Some(fixing.clone()));
+        // Tool calls and questions keep it; the end of the turn clears it.
+        status(&mut c, Status::Working);
+        status(&mut c, Status::Attention);
+        assert_eq!(note(&c), Some(fixing));
+        status(&mut c, Status::Ready);
+        assert_eq!(note(&c), None);
+        // A late note must also disappear on a repeated Ready event.
+        let r = c.statuses.get_mut("claude:a").unwrap();
+        r.note = Some(SessionNote::default());
+        assert!(r.set(Status::Ready, &mut 0));
+        assert!(!r.set(Status::Ready, &mut 0));
+        assert!(r.note.is_none());
+        // Ready without a hook (the session file went idle, or a timeout) ends the turn too.
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(SessionNote { text: "x".into(), ..Default::default() }) });
+        let r = c.statuses.get_mut("claude:a").unwrap();
+        r.set(Status::Working, &mut 0);
+        assert!(r.note.is_some());
+        r.set(Status::Ready, &mut 0);
+        assert!(r.note.is_none());
     }
 
     #[test]

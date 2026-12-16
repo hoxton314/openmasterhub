@@ -170,6 +170,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::HOLD,
     capability::LONG_PRESS,
     capability::KEY_LONG_PRESS,
+    capability::IDLE_MINUTES,
     capability::TIMER,
     capability::ICONS,
     capability::SETUP_ACTION,
@@ -199,6 +200,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::MODULE_LEDS,
     capability::BASE_ORIENTATION,
     capability::MEDIA,
+    capability::SESSION_NOTE,
 ];
 
 /// Live-surface claim ids, unique for the service's lifetime.
@@ -285,6 +287,10 @@ fn handle(
         }
         Request::SetStatus { source, status, pid, background, detail } => {
             controller.send(Msg::SetStatus { source, status, pid, background, detail })?;
+            json(())
+        }
+        Request::SetNote { source, note } => {
+            controller.send(Msg::SetNote { source, note })?;
             json(())
         }
         Request::GetOpenApps => json(crate::focus::open_apps()?),
@@ -492,7 +498,7 @@ mod tests {
         // Only names the app knows (`Capability` in app/src/lib/types.ts; `window_titles` and `pause`
         // are used by the Tauri side only).
         let known = [
-            capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::KEY_LONG_PRESS, capability::TIMER, capability::ICONS, capability::SETUP_ACTION,
+            capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::KEY_LONG_PRESS, capability::IDLE_MINUTES, capability::TIMER, capability::ICONS, capability::SETUP_ACTION,
             capability::PROFILE_CYCLE, capability::PIN, capability::EXCEPT_SETUPS, capability::BLINK_ON_SETUP,
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
@@ -501,6 +507,7 @@ mod tests {
             capability::KNOB_MUTE_COLOR,
             capability::SESSION_SOURCES,
             capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,
+            capability::SESSION_NOTE,
         ];
         assert!(CAPABILITIES.iter().all(|c| known.contains(c)));
     }
