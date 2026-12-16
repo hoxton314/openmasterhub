@@ -51,7 +51,8 @@
 #   { kind = "homeassistant", entity = "light.desk" } shows a Home Assistant entity: lit while
 #   on (a light in its colour), a sensor's value; see docs/HOMEASSISTANT.md.
 #   On Windows, cpu_temp (and the GPU widgets without an NVIDIA driver) read
-#   LibreHardwareMonitor while it runs. On macOS now_playing shows nothing.
+#   LibreHardwareMonitor via WMI or its local web server (127.0.0.1:8085).
+#   On macOS now_playing shows nothing.
 # Images: PNG/JPEG, or GIF (animated).
 #
 # Audio groups: apps that one volume or mute action controls together. `steam = true` adds
