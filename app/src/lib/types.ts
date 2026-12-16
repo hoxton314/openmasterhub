@@ -497,7 +497,8 @@ export type Capability =
   | 'base_orientation'
   | 'media'
   | 'idle_minutes'
-  | 'hyprland_dpms';
+  | 'hyprland_dpms'
+  | 'session_note';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

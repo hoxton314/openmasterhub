@@ -16,6 +16,7 @@
 //! | `set_profile` | `name` | switch profile (until the focused app changes) |
 //! | `show_page` | `name` | show a keypad page or folder of the active profile |
 //! | `set_status` | `source`, `status`, `pid`, `background`, `detail` | set (or clear, `status: null`) a tool's [`Status`] |
+//! | `set_note` | `source`, `note` | an agent's own line for its session ([`SessionNote`]; `null` clears it) |
 //! | `get_open_apps` | | window classes (`.exe` names on Windows) of open windows, sorted |
 //! | `get_audio` | | [`AudioInfo`]: apps playing audio, output and input devices |
 //! | `get_obs` | | [`ObsInfo`]: the OBS websocket connection, scenes and inputs (capability `obs`) |
@@ -211,6 +212,8 @@ pub mod capability {
     pub const KNOB_MUTE_COLOR: &str = "knob_mute_color";
     /// `[[profile.module]]`: controls of one module's own, and `ModuleState::base`.
     pub const MODULE_CONTROLS: &str = "module_controls";
+    /// `set_note`, `SessionInfo::note`, and `claude_session` on the dial.
+    pub const SESSION_NOTE: &str = "session_note";
     /// `leds` in `[[profile.module]]`: lights of one module's own.
     pub const MODULE_LEDS: &str = "module_leds";
     /// `[[base]]` with `orientation`: one Base's own orientation.
@@ -370,6 +373,12 @@ pub enum Request {
         /// What the session is doing, from the main agent's hook events; replaces the last.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<SessionDetail>,
+    },
+    /// An agent's own line about what its session does (the MCP `set_status` tool); `None`
+    /// clears it. The service also clears it when the session's turn ends.
+    SetNote {
+        source: String,
+        note: Option<SessionNote>,
     },
     GetOpenApps,
     GetAudio,
@@ -532,6 +541,25 @@ pub struct SessionDetail {
     pub cwd: Option<String>,
 }
 
+/// What an agent says its session is doing, in its own words: "Fixing the tilt test", with
+/// optional progress `done` of `total`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionNote {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+}
+
+impl SessionNote {
+    /// `done` of `total` as 0..=1, when both are given and `total` is not 0.
+    pub fn fraction(&self) -> Option<f32> {
+        let (d, t) = (self.done?, self.total?);
+        (t > 0).then(|| (d as f32 / t as f32).clamp(0.0, 1.0))
+    }
+}
+
 /// One open Claude Code session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -544,6 +572,9 @@ pub struct SessionInfo {
     pub since: u64,
     #[serde(flatten)]
     pub detail: SessionDetail,
+    /// The agent's own line (`set_note`), until its turn ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<SessionNote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -830,6 +861,15 @@ mod tests {
             r#"{"id":2,"method":"set_status","params":{"source":"claude:x","status":"attention"}}"#
         );
         assert!(Status::Attention > Status::Ready && Status::Ready > Status::Working);
+
+        let note = SessionNote { text: "Fixing".into(), done: Some(1), total: Some(4) };
+        let r = RequestMsg { id: 3, request: Request::SetNote { source: "claude:x".into(), note: Some(note.clone()) } };
+        assert_eq!(
+            serde_json::to_string(&r).unwrap(),
+            r#"{"id":3,"method":"set_note","params":{"source":"claude:x","note":{"text":"Fixing","done":1,"total":4}}}"#
+        );
+        assert_eq!(note.fraction(), Some(0.25));
+        assert_eq!(SessionNote { total: Some(0), ..note }.fraction(), None);
 
         let e = ServerMsg::Event(Event::ConfigChanged);
         assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"type":"event","event":"config_changed"}"#);
