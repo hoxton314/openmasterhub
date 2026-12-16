@@ -1,11 +1,11 @@
 // Action kinds for the editor: icons, availability by capability, and the forms of audio actions.
 
-import { ArrowDownToLine, Bot, CornerUpLeft, Folder, Keyboard, LayoutGrid, Layers, Music, Radio, Terminal, Timer, UserRound, Volume2, VolumeX } from 'lucide-svelte';
+import { ArrowDownToLine, Bot, CornerUpLeft, Folder, House, Keyboard, LayoutGrid, Layers, Music, Radio, Terminal, Timer, UserRound, Volume2, VolumeX } from 'lucide-svelte';
 import { hasCapability } from '../../lib/hub.svelte';
 import type { Action, AudioTarget, MediaCommand, Mute, TimerCommand } from '../../lib/types';
 import type { Icon } from '../ui/icon';
 
-export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'media' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs' | 'timer';
+export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'media' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs' | 'timer' | 'homeassistant';
 
 export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'keys', label: 'Keys', icon: Keyboard },
@@ -21,16 +21,18 @@ export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'session', label: 'Claude', icon: Bot },
   { k: 'obs', label: 'OBS', icon: Radio },
   { k: 'timer', label: 'Timer', icon: Timer },
+  { k: 'homeassistant', label: 'Home Assistant', icon: House },
 ];
 
 export const kindIcon = (k: Kind): Icon => KINDS.find((x) => x.k === k)?.icon ?? ArrowDownToLine;
 export const kindLabel = (k: Kind) => KINDS.find((x) => x.k === k)?.label ?? '';
 
-/** Setup, pin, OBS, media and timer actions need a service that knows them. */
+/** Setup, pin, OBS, media, timer and Home Assistant actions need a service that knows them. */
 export function kindAvailable(k: Kind): boolean {
   if (k === 'obs') return hasCapability('obs');
   if (k === 'media') return hasCapability('media');
   if (k === 'timer') return hasCapability('timer');
+  if (k === 'homeassistant') return hasCapability('homeassistant');
   return k !== 'setup' || hasCapability('setup_action') || hasCapability('pin');
 }
 
@@ -48,6 +50,7 @@ export function kindOf(a: Action | undefined): Kind | undefined {
   if ('obs' in a) return 'obs';
   if ('media' in a) return 'media';
   if ('timer' in a) return 'timer';
+  if ('homeassistant' in a) return 'homeassistant';
   return 'profile';
 }
 

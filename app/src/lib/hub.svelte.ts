@@ -5,6 +5,7 @@
 import { invoke, listen } from './backend';
 import { activeSetup, baseChain } from './model/setups';
 import { laneOf, type Lane } from './model/precedence';
+import { describeHa } from './homeassistant';
 import { describeObs } from './obs';
 import { adoptAppSettings } from './theme/theme.svelte';
 import type { Action, AudioTarget, Capability, ClaimInfo, Config, ControlSet, Display, HubState, InputMsg, KeyConfig, Leds, MediaCommand, ModuleState, Page, Profile, Selection, Snapshot, Side } from './types';
@@ -473,6 +474,7 @@ export function describe(a: Action | undefined): string {
     const m = typeof a.media === 'string' ? { command: a.media } : a.media;
     return `${MEDIA_NAMES[m.command]}${m.player ? ` (${m.player})` : ''}`;
   }
+  if ('homeassistant' in a) return describeHa(a.homeassistant);
   if (a.profile === 'next') return 'Next profile';
   if (a.profile === 'prev') return 'Previous profile';
   if (a.profile === 'pick') return 'Pick a profile on the dial';

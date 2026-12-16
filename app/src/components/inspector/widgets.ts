@@ -1,7 +1,7 @@
 // The live widgets the service draws, for the gallery. `lhm`: on Windows the temperature
 // sensors need LibreHardwareMonitor running. `cap`: shown only when the service has it.
 
-import { Bot, BotMessageSquare, Clock, Cpu, Gpu, MemoryStick, Music2, Radio, Thermometer, Timer, Volume2 } from 'lucide-svelte';
+import { Bot, BotMessageSquare, Clock, Cpu, Gpu, House, MemoryStick, Music2, Radio, Thermometer, Timer, Volume2 } from 'lucide-svelte';
 import type { Capability, Widget } from '../../lib/types';
 import type { Icon } from '../ui/icon';
 
@@ -18,4 +18,5 @@ export const WIDGETS: { kind: Widget['kind']; label: string; icon: Icon; lhm?: b
   { kind: 'claude_session', label: 'Claude session', icon: Bot },
   { kind: 'obs', label: 'OBS', icon: Radio, cap: 'obs' },
   { kind: 'timer', label: 'Timer', icon: Timer, cap: 'timer' },
+  { kind: 'homeassistant', label: 'Home Assistant', icon: House, cap: 'homeassistant' },
 ];
