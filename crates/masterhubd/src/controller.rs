@@ -373,6 +373,7 @@ impl Controller {
             watched: Vec::new(),
             conditions: HashMap::new(),
         };
+        c.configure_idle();
         crate::obs::configure(&c.config.obs, c.config.uses_obs());
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
         // manual setup's choice.
@@ -783,6 +784,7 @@ impl Controller {
         let old_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         crate::obs::configure(&config.obs, config.uses_obs());
         self.config = config;
+        self.configure_idle();
         // The active setup renamed (same place, a name that is new): keep it active.
         let new_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         if !new_setups.contains(&old_setup)
@@ -1237,6 +1239,7 @@ impl Controller {
             self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + self.long_press()),
             self.key_holds.iter().filter(|h| !h.fired).map(|h| h.since + self.long_press()).min(),
             self.setup_blink.map(|b| b.2),
+            self.power.deadline,
             self.timer_due,
             self.identify.as_ref().map(|i| i.due),
         ]
@@ -1246,6 +1249,7 @@ impl Controller {
     }
 
     fn advance_timers(&mut self, now: Instant) {
+        self.check_idle(now);
         if self.card.as_ref().is_some_and(|c| now >= c.1) {
             self.card = None;
             self.refresh_dials();
@@ -2253,7 +2257,7 @@ impl Controller {
         for (control, index, event, value) in events {
             log::debug!("{control} {index} {event} {value:?}");
             let Some(target) = Control::of_input(control, index) else { continue };
-            if self.power.consume(serial, target, event, at, initial) {
+            if self.consume_wake(serial, target, event, at, initial) {
                 continue;
             }
             let claim = self.claims.owner(target);

@@ -342,6 +342,8 @@ export interface Config {
   app?: AppSettings;
   font?: string;
   backlight: Backlight;
+  /** Minutes without hub input before blanking (capability `idle_minutes`). */
+  idle_minutes?: number;
   hyprland_dpms?: boolean;
   /** How long `long_press` waits, ms (capability `key_long_press`). */
   long_press_ms?: number;
@@ -452,6 +454,7 @@ export type Capability =
   | 'module_leds'
   | 'base_orientation'
   | 'media'
+  | 'idle_minutes'
   | 'hyprland_dpms';
 
 /** Controls a live-surface client or integration claims. */

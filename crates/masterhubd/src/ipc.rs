@@ -136,6 +136,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::HOLD,
     capability::LONG_PRESS,
     capability::KEY_LONG_PRESS,
+    capability::IDLE_MINUTES,
     capability::TIMER,
     capability::ICONS,
     capability::SETUP_ACTION,
@@ -455,7 +456,7 @@ mod tests {
         // Only names the app knows (`Capability` in app/src/lib/types.ts; `window_titles` and `pause`
         // are used by the Tauri side only).
         let known = [
-            capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::KEY_LONG_PRESS, capability::TIMER, capability::ICONS, capability::SETUP_ACTION,
+            capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::KEY_LONG_PRESS, capability::IDLE_MINUTES, capability::TIMER, capability::ICONS, capability::SETUP_ACTION,
             capability::PROFILE_CYCLE, capability::PIN, capability::EXCEPT_SETUPS, capability::BLINK_ON_SETUP,
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
