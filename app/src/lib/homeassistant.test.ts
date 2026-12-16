@@ -79,6 +79,16 @@ describe('resolveEntity', () => {
     expect(resolveEntity(all, 'lamp')).toBeUndefined();
     expect(resolveEntity(all, 'nothing')).toBeUndefined();
   });
+  it('preserves complete ids and requires a choice for duplicate names', () => {
+    const devices = [
+      { id: 'cover.desk', name: 'Desk', state: 'open' },
+      { id: 'light.desk_strip', name: 'Desk', state: 'on' },
+    ];
+    expect(resolveEntity(devices, 'Desk', ['light'])).toBeUndefined();
+    expect(resolveEntity(devices, 'light.desk')).toBe('light.desk');
+    devices[0].name = 'light.desk_strip';
+    expect(resolveEntity(devices, 'light.desk_strip')).toBe('light.desk_strip');
+  });
   it('takes a full id as typed while offline', () => {
     expect(resolveEntity([], 'cover.garage')).toBe('cover.garage');
   });

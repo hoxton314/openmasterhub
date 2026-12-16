@@ -35,6 +35,8 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// A ping after this long without a message, and the connection counts as lost when nothing
 /// arrives for twice as long.
 const KEEPALIVE: Duration = Duration::from_secs(30);
+/// Limit each read batch even when events arrive faster than the socket timeout.
+const EVENT_BATCH: usize = 64;
 /// A cover's last asked-for position counts for this long after a step, even before Home
 /// Assistant reports the cover moving.
 const TARGET_FRESH: Duration = Duration::from_secs(3);
@@ -356,7 +358,15 @@ fn coalesce(actions: &mut Vec<(HaAction, Option<u8>)>) {
 
 // ───────────────────────────── connection ─────────────────────────────
 
+struct VolumeTarget {
+    level: f64,
+    request: u64,
+    at: Instant,
+}
+
 struct Conn {
+    /// Optimistic steps are separate from the last reported volume.
+    volumes: HashMap<String, VolumeTarget>,
     ws: WebSocket<TcpStream>,
     next_id: u64,
     /// The `state_changed` subscription.
@@ -375,7 +385,7 @@ struct Conn {
 }
 
 impl Conn {
-    /// Connect, authenticate, load every state and subscribe to state changes.
+    /// Connect, authenticate, subscribe to state changes and load every state.
     fn open(settings: &HaSettings) -> Result<Self> {
         let url = settings.ws_url();
         let uri: tungstenite::http::Uri = url.parse().with_context(|| format!("{url:?} is not an address"))?;
@@ -399,6 +409,7 @@ impl Conn {
         let (ws, _) = tungstenite::client(url.as_str(), stream).map_err(|e| anyhow!("websocket handshake: {e}"))?;
         let mut c = Self {
             ws,
+            volumes: HashMap::new(),
             next_id: 0,
             events_id: 0,
             pending: HashMap::new(),
@@ -421,16 +432,20 @@ impl Conn {
             version = r["ha_version"].as_str().map(str::to_owned).or(version);
         }
 
-        let states = c.command(json!({ "type": "get_states" }))?;
-        let entities: HashMap<String, Entity> = states
+        c.events_id = c.next_id + 1;
+        let mut updates = HashMap::new();
+        c.command(json!({ "type": "subscribe_events", "event_type": "state_changed" }), &mut updates)?;
+        let states = c.command(json!({ "type": "get_states" }), &mut updates)?;
+        let mut entities: HashMap<String, Entity> = states
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|s| Some((s["entity_id"].as_str()?.to_owned(), Entity::from_state(s))))
             .collect();
-        c.next_id += 1;
-        c.events_id = c.next_id;
-        c.send(json!({ "id": c.events_id, "type": "subscribe_events", "event_type": "state_changed" }))?;
+        // A change can arrive while the snapshot is in flight, including an entity removal.
+        for (id, fresh) in updates {
+            apply_update(&mut entities, id, fresh);
+        }
         log::debug!("Home Assistant: {} entities", entities.len());
         with_state(|st| *st = State { connected: true, error: None, version, entities });
         c.ws.get_mut().set_read_timeout(Some(POLL))?;
@@ -451,7 +466,7 @@ impl Conn {
     }
 
     /// Send a command and wait for its result, during the handshake.
-    fn command(&mut self, mut msg: Value) -> Result<Value> {
+    fn command(&mut self, mut msg: Value, updates: &mut HashMap<String, Option<Entity>>) -> Result<Value> {
         self.next_id += 1;
         let id = self.next_id;
         msg["id"] = id.into();
@@ -460,6 +475,9 @@ impl Conn {
         let deadline = Instant::now() + LOAD_TIMEOUT;
         while Instant::now() < deadline {
             let Some(m) = self.recv()? else { continue };
+            if let Some((entity, fresh)) = self.event(&m) {
+                updates.insert(entity.to_owned(), fresh);
+            }
             if m["type"] == "result" && m["id"].as_u64() == Some(id) {
                 if m["success"].as_bool() == Some(true) {
                     return Ok(m["result"].clone());
@@ -506,8 +524,13 @@ impl Conn {
 
     /// Handle what arrived: state changes and service call results; keep the connection alive.
     fn pump(&mut self, watched: &HashSet<String>) -> Result<()> {
-        while let Some(m) = self.recv()? {
+        let until = Instant::now() + POLL;
+        for _ in 0..EVENT_BATCH {
+            let Some(m) = self.recv()? else { break };
             self.message(&m, watched);
+            if Instant::now() >= until {
+                break;
+            }
         }
         let quiet = self.last_heard.elapsed();
         if quiet >= KEEPALIVE * 2 {
@@ -521,6 +544,7 @@ impl Conn {
             let id = self.next_id;
             self.send(json!({ "id": id, "type": "ping" }))?;
         }
+        self.volumes.retain(|_, v| v.at.elapsed() < TARGET_FRESH);
         self.pending.retain(|_, (what, at)| {
             let alive = at.elapsed() < CALL_TIMEOUT;
             if !alive {
@@ -531,29 +555,33 @@ impl Conn {
         Ok(())
     }
 
+    fn event<'a>(&self, m: &'a Value) -> Option<(&'a str, Option<Entity>)> {
+        if m["type"] != "event" || m["id"].as_u64() != Some(self.events_id) {
+            return None;
+        }
+        let data = &m["event"]["data"];
+        let new = &data["new_state"];
+        Some((data["entity_id"].as_str()?, (!new.is_null()).then(|| Entity::from_state(new))))
+    }
+
     fn message(&mut self, m: &Value, watched: &HashSet<String>) {
-        let id = m["id"].as_u64();
-        match m["type"].as_str().unwrap_or_default() {
-            "event" if id == Some(self.events_id) => {
-                let data = &m["event"]["data"];
-                let Some(entity) = data["entity_id"].as_str() else { return };
-                let new = &data["new_state"];
-                let fresh = (!new.is_null()).then(|| Entity::from_state(new));
-                let differs = with_state(|st| match fresh {
-                    Some(e) => st.entities.insert(entity.to_owned(), e.clone()).as_ref() != Some(&e),
-                    None => st.entities.remove(entity).is_some(),
-                });
-                if differs && watched.contains(entity) {
-                    self.changed = true;
-                }
+        if let Some((entity, fresh)) = self.event(m) {
+            if let Some(target) = self.volumes.get(entity)
+                && fresh.as_ref().is_none_or(|e| e.volume == Some(target.level))
+            {
+                self.volumes.remove(entity);
             }
-            "result" => {
-                let Some((what, _)) = id.and_then(|i| self.pending.remove(&i)) else { return };
-                if m["success"].as_bool() != Some(true) {
-                    log::error!("homeassistant {what}: {}", error_text(&m["error"]));
-                }
+            let differs = with_state(|st| apply_update(&mut st.entities, entity.to_owned(), fresh));
+            if differs && watched.contains(entity) {
+                self.changed = true;
             }
-            _ => {}
+        } else if m["type"] == "result"
+            && let Some(id) = m["id"].as_u64()
+            && let Some((what, _)) = self.pending.remove(&id)
+            && m["success"].as_bool() != Some(true)
+        {
+            self.volumes.retain(|_, v| v.request != id);
+            log::error!("homeassistant {what}: {}", error_text(&m["error"]));
         }
     }
 
@@ -590,7 +618,10 @@ impl Conn {
             }
             HaAction::Volume(l) => {
                 let change = level(l)?;
-                let current = with_state(|st| st.entities.get(&l.entity).and_then(|e| e.volume));
+                let current = self.volumes.get(&l.entity)
+                    .filter(|v| v.at.elapsed() < TARGET_FRESH)
+                    .map(|v| v.level)
+                    .or_else(|| with_state(|st| st.entities.get(&l.entity).and_then(|e| e.volume)));
                 let target = match (change, current) {
                     (VolumeChange::To(_), _) => change.apply(0.0),
                     (VolumeChange::By(_), Some(c)) => change.apply(c as f32),
@@ -601,13 +632,9 @@ impl Conn {
                     }
                 };
                 let target = (target as f64 * 100.0).round() / 100.0;
-                // Count the next step of a fast turn from here, before Home Assistant reports it.
-                with_state(|st| {
-                    if let Some(e) = st.entities.get_mut(&l.entity) {
-                        e.volume = Some(target);
-                    }
-                });
-                self.call("media_player.volume_set", Some(&l.entity), object(json!({ "volume_level": target })))
+                self.call("media_player.volume_set", Some(&l.entity), object(json!({ "volume_level": target })))?;
+                self.volumes.insert(l.entity.clone(), VolumeTarget { level: target, request: self.next_id, at: Instant::now() });
+                Ok(())
             }
             HaAction::Position(l) => {
                 let change = level(l)?;
@@ -638,6 +665,13 @@ impl Conn {
     }
 }
 
+fn apply_update(entities: &mut HashMap<String, Entity>, id: String, fresh: Option<Entity>) -> bool {
+    match fresh {
+        Some(e) => entities.insert(id, e.clone()).as_ref() != Some(&e),
+        None => entities.remove(&id).is_some(),
+    }
+}
+
 fn object(v: Value) -> Map<String, Value> {
     match v {
         Value::Object(m) => m,
@@ -663,6 +697,69 @@ fn close_reason(f: Option<&CloseFrame>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscription_snapshot_and_busy_connection() {
+        use std::net::TcpListener;
+
+        let (tx, _rx) = channel();
+        assert!(HA.set(Handle { tx, state: Mutex::new(State::default()) }).is_ok());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let settings = HaSettings { url: Some(format!("ws://{}", listener.local_addr().unwrap())), token: Some("test".into()) };
+        let server = thread::spawn(move || {
+            let accept = || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(LOAD_TIMEOUT)).unwrap();
+                tungstenite::accept(stream).unwrap()
+            };
+            let send = |ws: &mut WebSocket<TcpStream>, msg: Value| ws.send(Message::text(msg.to_string())).unwrap();
+            let read = |ws: &mut WebSocket<TcpStream>| -> Value { serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap() };
+            for success in [false, true] {
+                let mut ws = accept();
+                send(&mut ws, json!({"type":"auth_ok"}));
+                let sub = read(&mut ws);
+                assert_eq!(sub["type"], "subscribe_events");
+                send(&mut ws, json!({"type":"result", "id":sub["id"], "success":success, "error":{"message":"denied"}}));
+                if !success {
+                    continue;
+                }
+                let snapshot = read(&mut ws);
+                assert_eq!(snapshot["type"], "get_states");
+                let event = json!({"type":"event", "id":sub["id"], "event":{"data":{"entity_id":"light.desk","new_state":{"state":"on"}}}});
+                send(&mut ws, event.clone());
+                send(&mut ws, json!({"type":"result", "id":snapshot["id"], "success":true, "result":[
+                    {"entity_id":"light.desk","state":"off"},
+                    {"entity_id":"media_player.tv","state":"playing","attributes":{"volume_level":0.3}}
+                ]}));
+                let first = read(&mut ws);
+                assert_eq!(first["service_data"]["volume_level"], 0.4);
+                for _ in 0..=EVENT_BATCH {
+                    send(&mut ws, event.clone());
+                }
+                send(&mut ws, json!({"type":"result", "id":first["id"], "success":false}));
+                let retry = read(&mut ws);
+                assert_eq!(retry["service_data"]["volume_level"], 0.4);
+            }
+        });
+
+        assert!(Conn::open(&settings).err().unwrap().to_string().contains("denied"));
+        assert!(!with_state(|s| s.connected));
+        let mut conn = Conn::open(&settings).unwrap();
+        assert!(holds("light.desk", Some("on")));
+        let step = HaAction::Volume(level("media_player.tv", "+10"));
+        conn.run(&step, None).unwrap();
+        let watched = HashSet::new();
+        conn.pump(&watched).unwrap();
+        // The failure is behind a full batch. The controller gets a turn before we read it.
+        assert!(!conn.pending.is_empty());
+        let deadline = Instant::now() + LOAD_TIMEOUT;
+        while !conn.pending.is_empty() {
+            assert!(Instant::now() < deadline);
+            conn.pump(&watched).unwrap();
+        }
+        conn.run(&step, None).unwrap();
+        server.join().unwrap();
+    }
 
     fn level(entity: &str, level: &str) -> HaLevel {
         HaLevel { entity: entity.into(), level: level.into() }

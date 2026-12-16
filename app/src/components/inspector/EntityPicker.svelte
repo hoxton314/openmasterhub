@@ -54,8 +54,9 @@
   onkeydown={(e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
-    const id = resolve(e.currentTarget.value) ?? matches[0]?.id;
+    const id = resolve(e.currentTarget.value);
     if (id !== undefined) pick(id);
+    else unmatched = true;
   }}
   onchange={(e) => {
     // Leaving the field: keep a resolved entity, else keep the text and the suggestions.

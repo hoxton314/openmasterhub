@@ -116,17 +116,16 @@ export function searchEntities(entities: HaEntity[], query: string, domains: str
 }
 
 /** What text typed into an entity field means: `''` for blank, the entity whose id or name it
- * is exactly, the only entity it matches, or a full id as typed when nothing is loaded that
- * matches (Home Assistant offline). `undefined`: no single entity, so nothing to save yet. */
+ * uniquely identifies, or a full id as typed even when the entity is offline. `undefined`: no single entity, so nothing to save yet. */
 export function resolveEntity(entities: HaEntity[], text: string, domains?: string[]): string | undefined {
   const t = text.trim();
   if (!t) return '';
   const lower = t.toLowerCase();
-  const exact = entities.find((e) => e.id.toLowerCase() === lower || (e.name ?? '').toLowerCase() === lower);
-  if (exact) return exact.id;
+  if (isHaId(t)) return entities.find((e) => e.id.toLowerCase() === lower)?.id ?? t;
+  const exact = entities.filter((e) => e.name?.toLowerCase() === lower);
+  if (exact.length) return exact.length === 1 ? exact[0].id : undefined;
   const found = searchEntities(entities, t, domains, 2);
   if (found.length === 1) return found[0].id;
-  if (isHaId(t) && !found.length) return t;
   return undefined;
 }
 
