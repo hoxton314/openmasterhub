@@ -1,6 +1,6 @@
 <!-- Settings area (S28): a list of sections on the left, the chosen one on the right. The section is the route (`#settings/appearance`). -->
 <script lang="ts">
-  import { Info, Keyboard, Palette, Power, FileText, Bell, Bot, Radio } from 'lucide-svelte';
+  import { Info, Keyboard, Palette, Power, FileText, Bell, Bot, House, Radio } from 'lucide-svelte';
   import { ui } from '../../lib/ui.svelte';
   import Layout from '../shell/Layout.svelte';
   import type { Icon } from '../ui/icon';
@@ -9,6 +9,7 @@
   import Appearance from './Appearance.svelte';
   import ConfigFile from './ConfigFile.svelte';
   import Feedback from './Feedback.svelte';
+  import HomeAssistant from './HomeAssistant.svelte';
   import Obs from './Obs.svelte';
   import Service from './Service.svelte';
   import Shortcuts from './Shortcuts.svelte';
@@ -21,6 +22,7 @@
     { id: 'feedback', label: 'Feedback', icon: Bell },
     { id: 'agents', label: 'AI agents', icon: Bot },
     { id: 'obs', label: 'OBS', icon: Radio },
+    { id: 'homeassistant', label: 'Home Assistant', icon: House },
     { id: 'about', label: 'About', icon: Info },
   ];
   const current = $derived(SECTIONS.find((s) => s.id === ui.route?.view)?.id ?? 'appearance');
@@ -47,6 +49,7 @@
       {:else if current === 'feedback'}<Feedback />
       {:else if current === 'agents'}<Agents />
       {:else if current === 'obs'}<Obs />
+      {:else if current === 'homeassistant'}<HomeAssistant />
       {:else}<About />{/if}
     </div>
   {/snippet}

@@ -211,6 +211,15 @@ fn audio_info(state: State<AppState>) -> masterhub_core::ipc::AudioInfo {
     })
 }
 
+/// The Home Assistant connection and its entities (services with capability `homeassistant`).
+#[tauri::command]
+fn homeassistant_info(state: State<AppState>) -> masterhub_core::ipc::HaInfo {
+    state.client.homeassistant().unwrap_or_else(|e| {
+        log::debug!("homeassistant info: {e:#}");
+        Default::default()
+    })
+}
+
 /// OBS's websocket connection, scenes and inputs (services with capability `obs`).
 #[tauri::command]
 fn obs_info(state: State<AppState>) -> masterhub_core::ipc::ObsInfo {
@@ -438,6 +447,7 @@ pub fn run() {
             open_window_classes,
             audio_info,
             obs_info,
+            homeassistant_info,
             start_service,
             restart_service,
             system::service_status,
