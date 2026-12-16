@@ -568,7 +568,7 @@ pub fn system_checks(state: State<AppState>) -> Vec<Check> {
     out.push(if process_ids("LibreHardwareMonitor").is_empty() {
         check("lhm", "Temperatures", "off", "Optional", "Need LibreHardwareMonitor running. SmartScreen may warn once; choose More info › Run anyway.")
     } else {
-        check("lhm", "Temperatures", "success", "Running", "LibreHardwareMonitor is running")
+        check("lhm", "Temperatures", "success", "Running", "LibreHardwareMonitor is running. If readings are missing, enable Options › Remote Web Server on 127.0.0.1, port 8085.")
     });
 
     out.push(match vendor() {

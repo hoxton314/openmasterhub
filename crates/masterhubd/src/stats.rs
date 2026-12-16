@@ -15,6 +15,8 @@ use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 
 use crate::audio;
 
+#[cfg(any(windows, test))]
+mod lhm;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]

@@ -1,5 +1,5 @@
 //! Windows widget sources: now playing from the system media sessions (SMTC), and CPU/GPU
-//! sensors from LibreHardwareMonitor (or OpenHardwareMonitor) through WMI while it runs.
+//! sensors from LibreHardwareMonitor (or OpenHardwareMonitor) through WMI or the local web server.
 //! Windows has no unprivileged temperature source of its own.
 
 use std::time::{Duration, Instant};
@@ -17,6 +17,8 @@ use windows::Win32::System::Wmi::{
 use windows::core::{BSTR, PCWSTR, w};
 
 use crate::audio::com_init;
+pub use super::lhm::Sensor;
+use super::lhm::Web;
 
 /// How often to look for the hardware monitor again when it is not running.
 const RETRY: Duration = Duration::from_secs(30);
@@ -70,42 +72,24 @@ pub fn read_thumbnail(r: &IRandomAccessStreamReference) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// LibreHardwareMonitor's WMI sensors.
+/// Prefer WMI when it provides a usable reading.
 pub struct Sensors {
+    web: Web,
     services: Option<IWbemServices>,
     last_try: Option<Instant>,
 }
 
-pub enum Sensor {
-    CpuTemp,
-    GpuLoad,
-    GpuTemp,
-}
-
 impl Sensors {
     pub fn new() -> Self {
-        Self { services: None, last_try: None }
+        Self { web: Web::default(), services: None, last_try: None }
     }
 
     /// Current value: °C for temperatures, 0.0..=1.0 for load.
     pub fn read(&mut self, sensor: Sensor) -> Option<f32> {
-        let (kind, parents, names): (&str, &[&str], &[&str]) = match sensor {
-            Sensor::CpuTemp => (
-                "Temperature",
-                &["/intelcpu/", "/amdcpu/"],
-                &["CPU Package", "Core (Tctl/Tdie)", "Core (Tctl)", "Core (Tdie)", "Package", "Core Average", "Core Max"],
-            ),
-            Sensor::GpuLoad => ("Load", &["/gpu-nvidia/", "/gpu-amd/", "/gpu-intel/", "/nvidiagpu/", "/atigpu/"], &["GPU Core"]),
-            Sensor::GpuTemp => ("Temperature", &["/gpu-nvidia/", "/gpu-amd/", "/gpu-intel/", "/nvidiagpu/", "/atigpu/"], &["GPU Core"]),
-        };
-        let rows = self.query(&format!("SELECT Name, Parent, Value FROM Sensor WHERE SensorType = '{kind}'"))?;
-        let rows: Vec<_> = rows.into_iter().filter(|(_, parent, _)| parents.iter().any(|p| parent.starts_with(p))).collect();
-        let value = names
-            .iter()
-            .find_map(|n| rows.iter().find(|(name, _, _)| name == n))
-            .or(rows.first())
-            .map(|(_, _, v)| *v)?;
-        Some(if matches!(sensor, Sensor::GpuLoad) { value / 100.0 } else { value })
+        let query = format!("SELECT Name, Parent, Value FROM Sensor WHERE SensorType = '{}'", sensor.kind());
+        self.query(&query)
+            .and_then(|rows| sensor.select(rows.iter().map(|(name, id, v)| (name.as_str(), id.as_str(), *v))))
+            .or_else(|| self.web.read(sensor))
     }
 
     /// (Name, Parent, Value) rows; reconnects at most every `RETRY` while the monitor is absent.

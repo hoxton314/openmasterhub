@@ -23,7 +23,6 @@ mod stats;
 mod surface;
 mod worker;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
@@ -64,6 +63,18 @@ fn usage() -> String {
 
 Logging: RUST_LOG=debug masterhubd"
     )
+}
+
+struct Worker {
+    serial: String,
+    path: String,
+    handle: JoinHandle<()>,
+}
+
+// Windows can return a garbled serial during display writes. Reserve the path too,
+// while keeping a serial unique across path changes until its old worker exits.
+fn occupied(workers: &[Worker], serial: &str, path: &str) -> bool {
+    workers.iter().any(|w| w.serial == serial || w.path == path)
 }
 
 fn main() -> Result<()> {
@@ -171,7 +182,7 @@ fn main() -> Result<()> {
     audio::spawn_watcher();
 
     log::info!("masterhubd started, config {}", path.display());
-    let mut workers: HashMap<String, JoinHandle<()>> = HashMap::new();
+    let mut workers: Vec<Worker> = Vec::new();
     // Bumped after each resume from suspend; workers then reconnect to re-initialise their module.
     let resumes = Arc::new(AtomicU64::new(0));
     let mut sleep_watch = resume::SleepWatch::new();
@@ -179,19 +190,20 @@ fn main() -> Result<()> {
         if sleep_watch.poll() {
             resumes.fetch_add(1, Ordering::Relaxed);
         }
-        workers.retain(|_, h| !h.is_finished());
+        workers.retain(|w| !w.handle.is_finished());
         let found = if no_modules { Vec::new() } else { hid::enumerate() };
         for info in found {
-            if workers.contains_key(&info.serial) {
+            if occupied(&workers, &info.serial, &info.path) {
                 continue;
             }
             let serial = info.serial.clone();
+            let path = info.path.clone();
             let (tx, shutdown, resumes) = (ctl_tx.clone(), shutdown.clone(), resumes.clone());
             let handle = thread::Builder::new()
                 .name(format!("{}-{}", info.kind.name(), serial))
                 .spawn(move || worker::run(info, tx, shutdown, resumes))
                 .context("spawning worker")?;
-            workers.insert(serial, handle);
+            workers.push(Worker { serial, path, handle });
         }
         thread::sleep(Duration::from_millis(500));
     }
@@ -200,15 +212,15 @@ fn main() -> Result<()> {
     // A module that stopped answering holds its worker in a request until the kernel times it
     // out (5 s); name it, so a slow stop can be traced to a module.
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while workers.values().any(|h| !h.is_finished()) && std::time::Instant::now() < deadline {
+    while workers.iter().any(|w| !w.handle.is_finished()) && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(50));
     }
-    let slow: Vec<&str> = workers.iter().filter(|(_, h)| !h.is_finished()).map(|(s, _)| s.as_str()).collect();
+    let slow: Vec<&str> = workers.iter().filter(|w| !w.handle.is_finished()).map(|w| w.serial.as_str()).collect();
     if !slow.is_empty() {
         log::warn!("still waiting for {} to finish a request", slow.join(", "));
     }
-    for (_, h) in workers {
-        let _ = h.join();
+    for w in workers {
+        let _ = w.handle.join();
     }
     log::info!("stopped");
     Ok(())
@@ -274,6 +286,22 @@ fn open_log(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_worker_per_hid_path_and_serial() {
+        use super::{Worker, occupied};
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || { let _ = rx.recv(); });
+        let mut workers = vec![Worker { serial: "MHDD01AA000000000000".into(), path: "hid1".into(), handle }];
+        for serial in ["M쒊D", "MHDD01AA00000000000", "", "MHDD01AA000000000001"] {
+            assert!(occupied(&workers, serial, "hid1"));
+        }
+        assert!(occupied(&workers, "MHDD01AA000000000000", "hid2"));
+        assert!(!occupied(&workers, "MHDD01AA000000000001", "hid2"));
+        drop(tx);
+        workers.pop().unwrap().handle.join().unwrap();
+        assert!(!occupied(&workers, "MHDD01AA000000000000", "hid1"));
+    }
+
     #[test]
     fn ctl_commands() {
         use masterhub_core::config::{Action, PinAction};
