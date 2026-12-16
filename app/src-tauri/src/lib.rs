@@ -175,6 +175,10 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
             LiveData::Lamp { text: format!("{}:{:02}", s / 60, s % 60), caption: Some("Timer".into()), lit: None }
         }
         Widget::NowPlaying => LiveData::Media { title: "Song title".into(), artist: "Artist".into(), art: None },
+        Widget::AgentSession { slot, provider, .. } => LiveData::Text {
+            text: format!("Session {}", u16::from(*slot) + 1),
+            caption: provider.clone(),
+        },
         Widget::ClaudeSession { slot } => LiveData::Session {
             name: format!("Session {}", slot + 1),
             status: Status::Ready,
@@ -183,6 +187,8 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
             checked: false,
             above: None,
             below: None,
+            doing: None,
+            progress: None,
         },
         other => LiveData::Gauge { fraction: 0.42, text: "42%".into(), caption: other.title().split(' ').next().unwrap_or("").to_owned() },
     });
@@ -205,6 +211,15 @@ fn open_window_classes(state: State<AppState>) -> Vec<String> {
 fn audio_info(state: State<AppState>) -> masterhub_core::ipc::AudioInfo {
     state.client.audio().unwrap_or_else(|e| {
         log::debug!("audio info: {e:#}");
+        Default::default()
+    })
+}
+
+/// The Home Assistant connection and its entities (services with capability `homeassistant`).
+#[tauri::command]
+fn homeassistant_info(state: State<AppState>) -> masterhub_core::ipc::HaInfo {
+    state.client.homeassistant().unwrap_or_else(|e| {
+        log::debug!("homeassistant info: {e:#}");
         Default::default()
     })
 }
@@ -436,6 +451,7 @@ pub fn run() {
             open_window_classes,
             audio_info,
             obs_info,
+            homeassistant_info,
             start_service,
             restart_service,
             system::service_status,

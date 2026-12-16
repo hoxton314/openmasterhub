@@ -36,9 +36,17 @@ use crate::surface::{Claim, Claims, Control, LedState};
 use crate::worker::DeviceCmd;
 
 mod power;
+mod sources;
 mod timers;
 
 pub enum Msg {
+    Source {
+        owner: masterhub_sessions::Connection,
+        method: masterhub_sessions::Method,
+        events: std::sync::mpsc::SyncSender<masterhub_sessions::Activation>,
+        reply: std::sync::mpsc::SyncSender<Result<masterhub_sessions::Accepted, &'static str>>,
+    },
+    SourceGone(masterhub_sessions::Connection),
     #[cfg(target_os = "linux")]
     DisplaySleep(Option<std::sync::mpsc::SyncSender<()>>),
     /// `needs_replug`: it ignored the switch to software mode (firmware quirk).
@@ -73,12 +81,16 @@ pub enum Msg {
         background: bool,
         detail: Option<masterhub_core::ipc::SessionDetail>,
     },
+    /// An agent's own line for the session `source`; `None` clears it.
+    SetNote { source: String, note: Option<masterhub_core::ipc::SessionNote> },
     /// Live surface (see [`crate::surface`]).
     Claim { claim: u64, name: String, controls: Controls, apps: Vec<String>, priority: i32, pid: Option<u32>, program: Option<String> },
     Release { claim: u64 },
     Backlight { claim: u64, level: Option<u8> },
     /// What OBS widgets show changed (see [`crate::obs`]).
     ObsChanged,
+    /// A watched Home Assistant entity or the connection changed (see [`crate::homeassistant`]).
+    HaChanged,
     /// An action from a client (`run_action`).
     RunAction { action: Action, value: Option<u8> },
     Frame { claim: u64, target: u8, jpeg: Arc<Vec<u8>> },
@@ -111,6 +123,7 @@ struct Module {
     shown: HashMap<u8, Arc<Vec<u8>>>,
     // Dynamic controls wait for the matching image transfer. Coalesced frames never arm it.
     bindings: HashMap<u8, (String, Arc<std::sync::OnceLock<Instant>>)>,
+    source_displays: HashMap<u8, masterhub_sessions::Display>,
     /// Where the module sits on its Base, once the Base is known.
     placement: Option<layout::Placement>,
     /// Serial of the Base the module sits on (a Base's own serial for a Base).
@@ -195,9 +208,12 @@ struct Reporter {
     reported: Instant,
     /// What it is doing (Claude Code sessions), from its last hook event that said so.
     detail: masterhub_core::ipc::SessionDetail,
+    /// The agent's own line (`set_note`), cleared when its turn ends.
+    note: Option<masterhub_core::ipc::SessionNote>,
 }
 
 pub struct Controller {
+    sources: sources::Sources,
     config: Config,
     config_path: PathBuf,
     config_mtime: Option<SystemTime>,
@@ -323,6 +339,7 @@ impl Controller {
         }
         let engine = Engine::from_state(&state_path.as_deref().map(State::load).unwrap_or_default());
         let mut c = Self {
+            sources: sources::Sources::default(),
             renderer: Renderer::new(config.font.as_deref()),
             config_mtime: mtime(&config_path),
             config,
@@ -375,7 +392,9 @@ impl Controller {
             watched: Vec::new(),
             conditions: HashMap::new(),
         };
+        c.configure_idle();
         crate::obs::configure(&c.config.obs, c.config.uses_obs());
+        crate::homeassistant::configure(&c.config.homeassistant, c.config.uses_homeassistant(), c.config.ha_entities());
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
         // manual setup's choice.
         if let Some((name, reason)) = c.engine.decide(&c.config, None) {
@@ -417,6 +436,22 @@ impl Controller {
 
     fn handle(&mut self, msg: Msg) {
         match msg {
+            Msg::Source { owner, method, events, reply } => {
+                let result = self.sources.registry.apply(owner, method);
+                if result.is_ok() {
+                    self.sources.events.insert(owner, events);
+                }
+                let changed = matches!(result, Ok(masterhub_sessions::Accepted::Replaced { .. }));
+                let _ = reply.send(result);
+                if changed {
+                    self.refresh_sources();
+                }
+            }
+            Msg::SourceGone(owner) => {
+                self.sources.events.remove(&owner);
+                self.sources.registry.disconnect(owner);
+                self.refresh_sources();
+            }
             #[cfg(target_os = "linux")]
             Msg::DisplaySleep(wake) => self.display_sleep(wake),
             Msg::Connected { info, firmware, commands, needs_replug } => {
@@ -432,6 +467,7 @@ impl Controller {
                         faders: None,
                         shown: HashMap::new(),
                         bindings: HashMap::new(),
+                        source_displays: HashMap::new(),
                         placement: None,
                         base: None,
                         key_turn: 0,
@@ -535,6 +571,19 @@ impl Controller {
                 self.refresh_sessions();
                 self.publish_sessions();
             }
+            Msg::SetNote { source, note } => {
+                let Some(r) = self.statuses.get_mut(&source) else {
+                    log::debug!("note for unknown session {source}");
+                    return;
+                };
+                if r.note == note {
+                    return;
+                }
+                log::debug!("session note changed for {source}");
+                r.note = note;
+                self.refresh_sessions();
+                self.publish_sessions();
+            }
             Msg::Claim { claim, name, controls, apps, priority, pid, program } => {
                 log::info!("{name} claims {controls:?} (apps {apps:?}, priority {priority}) as #{claim}");
                 let controls = crate::surface::expand(&controls);
@@ -577,6 +626,17 @@ impl Controller {
                 for w in self.visible_widgets() {
                     if let Widget::Obs { show, name } = &w {
                         let live = crate::obs::live(*show, name.as_deref());
+                        self.live.insert(w, live);
+                    }
+                }
+                self.refresh_all();
+                self.flush_displays();
+            }
+            Msg::HaChanged => {
+                crate::conditions::poke();
+                for w in self.visible_widgets() {
+                    if let Widget::HomeAssistant { entity } = &w {
+                        let live = crate::homeassistant::live(entity);
                         self.live.insert(w, live);
                     }
                 }
@@ -785,7 +845,10 @@ impl Controller {
         let mut old_setup = self.engine.active(&self.config).name;
         let old_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         crate::obs::configure(&config.obs, config.uses_obs());
+        crate::homeassistant::configure(&config.homeassistant, config.uses_homeassistant(), config.ha_entities());
         self.config = config;
+        self.sources.offsets.clear();
+        self.configure_idle();
         // The active setup renamed (same place, a name that is new): keep it active.
         let new_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         if !new_setups.contains(&old_setup)
@@ -1240,6 +1303,7 @@ impl Controller {
             self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + self.long_press()),
             self.key_holds.iter().filter(|h| !h.fired).map(|h| h.since + self.long_press()).min(),
             self.setup_blink.map(|b| b.2),
+            self.power.deadline,
             self.timer_due,
             self.identify.as_ref().map(|i| i.due),
         ]
@@ -1249,6 +1313,7 @@ impl Controller {
     }
 
     fn advance_timers(&mut self, now: Instant) {
+        self.check_idle(now);
         if self.card.as_ref().is_some_and(|c| now >= c.1) {
             self.card = None;
             self.refresh_dials();
@@ -1420,6 +1485,7 @@ impl Controller {
             | Action::Obs(_)
             | Action::Media(_)
             | Action::Timer(_) => return false,
+            | Action::HomeAssistant(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();
@@ -1432,6 +1498,7 @@ impl Controller {
     fn init_module(&mut self, serial: &str) {
         let Some(m) = self.modules.get_mut(serial) else { return };
         m.shown.clear();
+        m.source_displays.clear();
         let kind = m.info.kind;
         if matches!(kind, ModuleKind::Keypad | ModuleKind::Dial) {
             let level = self.backlight_of(kind);
@@ -1557,13 +1624,20 @@ impl Controller {
     /// Show the most urgent status of all sources on the Base, and flash while any source
     /// needs attention (the Base and session keys flash together).
     fn update_status(&mut self) {
-        let attention = self.statuses.values().any(|r| r.status == Status::Attention);
+        let external = self.sources.registry.needs_attention(self.config.status.enabled && self.config.status.source_attention);
+        let attention = external || self.statuses.values().any(|r| r.status == Status::Attention);
         // A finished session you have checked needs nothing from you.
         if attention != self.blink_due.is_some() {
             self.blink_on = true;
             self.blink_due = attention.then(|| Instant::now() + BLINK);
         }
-        let top = if self.config.status.enabled { self.statuses.values().filter(|r| !r.checked()).map(|r| r.status).max() } else { None };
+        let top = if external {
+            Some(Status::Attention)
+        } else if self.config.status.enabled {
+            self.statuses.values().filter(|r| !r.checked()).map(|r| r.status).max()
+        } else {
+            None
+        };
         if top == self.shown_status {
             return;
         }
@@ -1704,6 +1778,7 @@ impl Controller {
                     status: r.status,
                     since: r.changed_at,
                     detail: r.detail.clone(),
+                    note: r.note.clone(),
                 })
             })
             .collect();
@@ -1781,7 +1856,10 @@ impl Controller {
         let above = if slot == 0 { arrow(&sessions[..offset]) } else { None };
         let last = usize::from(slot) + 1 == slots;
         let below = if last { arrow(&sessions[(offset + slots).min(sessions.len())..]) } else { None };
-        Some(LiveData::Session { name, status: r.status, color: color.0, frame, checked: r.checked(), above, below })
+        // The dial shows what it is doing: the agent's own words, else its current tool.
+        let doing = r.note.as_ref().map(|n| n.text.clone()).or_else(|| r.detail.doing.clone());
+        let progress = r.note.as_ref().and_then(masterhub_core::ipc::SessionNote::fraction);
+        Some(LiveData::Session { name, status: r.status, color: color.0, frame, checked: r.checked(), above, below, doing, progress })
     }
 
     /// Redraw session keys after a status change or a flash, if any are on screen.
@@ -2040,7 +2118,8 @@ impl Controller {
             }
             None => None,
         };
-        let live = face.widget.as_ref().and_then(|w| self.live.get(&w.widget));
+        let source = face.widget.as_ref().and_then(|w| self.sources.card(&w.widget, &self.config.status));
+        let live = source.as_ref().map(|(card, _)| card).or_else(|| face.widget.as_ref().and_then(|w| self.live.get(&w.widget)));
         let turn = self.turn_for(serial);
         let jpeg = match self.renderer.render(&face, size, frame, live, turn) {
             Ok(j) => Arc::new(j),
@@ -2049,7 +2128,7 @@ impl Controller {
                 return;
             }
         };
-        self.show(serial, target, jpeg, false);
+        self.show_inner(serial, target, jpeg, false, None, source.and_then(|(_, binding)| binding));
     }
 
     /// Send an image to a display target if it changed. `throttle`: claimed frames, whose
@@ -2059,9 +2138,15 @@ impl Controller {
     }
 
     fn show_bound(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool, binding: Option<String>) {
+        self.show_inner(serial, target, jpeg, throttle, binding, None);
+    }
+
+    fn show_inner(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool,
+                  binding: Option<String>, source: Option<masterhub_sessions::Binding>) {
         let Some(m) = self.modules.get_mut(serial) else { return };
         if m.shown.get(&target).is_some_and(|old| *old == jpeg)
             && m.bindings.get(&target).map(|(id, _)| id) == binding.as_ref()
+            && m.source_displays.get(&target).and_then(|d| d.binding()) == source.as_ref()
         {
             return;
         }
@@ -2073,6 +2158,8 @@ impl Controller {
         });
         m.shown.insert(target, jpeg.clone());
         let it = if target == TARGET_DIAL { ImageTarget::Dial } else { ImageTarget::Key(target) };
+        m.source_displays.remove(&target);
+        let written = written.or_else(|| source.map(|b| m.source_displays.entry(target).or_default().begin(b)));
         let _ = m.tx.send(DeviceCmd::Image { target: it, jpeg: jpeg.clone(), written });
         let key = (serial.to_owned(), target);
         self.snapshot.lock().unwrap().displays.insert(key.clone(), jpeg.clone());
@@ -2269,7 +2356,7 @@ impl Controller {
         for (control, index, event, value) in events {
             log::debug!("{control} {index} {event} {value:?}");
             let Some(target) = Control::of_input(control, index) else { continue };
-            if self.power.consume(serial, target, event, at, initial) {
+            if self.consume_wake(serial, target, event, at, initial) {
                 continue;
             }
             let claim = self.claims.owner(target);
@@ -2290,6 +2377,9 @@ impl Controller {
             };
             self.events.send(Event::Input(msg));
             if claim.is_some() || self.paused {
+                continue;
+            }
+            if self.source_input(serial, control, index, event, at) {
                 continue;
             }
             if control == "dial" && self.dial_input(serial, event) {
@@ -2689,15 +2779,19 @@ impl Reporter {
             remote: false,
             reported: Instant::now(),
             detail: Default::default(),
+            note: None,
         };
         *seq += 1;
         r
     }
 
     /// Set the status; whether it changed. `seq` stamps the change (`Controller::reports`).
+    /// Ready ends the turn on every path (hook, session file, timeout), and with it what the
+    /// agent said it was doing.
     fn set(&mut self, status: Status, seq: &mut u64) -> bool {
+        let cleared = status == Status::Ready && self.note.take().is_some();
         if self.status == status {
-            return false;
+            return cleared;
         }
         self.status = status;
         self.changed = *seq;
@@ -3059,6 +3153,42 @@ press = { page = "One" }
         assert_eq!((r.changed, seq), (0, 7));
         assert!(r.set(Status::Ready, &mut seq));
         assert_eq!((r.status, r.changed, seq), (Status::Ready, 7, 8));
+    }
+
+    #[test]
+    fn agent_notes_last_until_the_turn_ends() {
+        use masterhub_core::ipc::SessionNote;
+        let mut c = controller("[[profile]]\nname = \"A\"\n");
+        let status = |c: &mut Controller, s: Status| {
+            c.handle(Msg::SetStatus { source: "claude:a".into(), status: Some(s), pid: None, background: false, detail: None })
+        };
+        let note = |c: &Controller| c.snapshot.lock().unwrap().sessions.first().and_then(|s| s.note.clone());
+        // A note for a session the service does not know is dropped.
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(SessionNote { text: "x".into(), ..Default::default() }) });
+        assert!(c.statuses.is_empty());
+        status(&mut c, Status::Working);
+        let fixing = SessionNote { text: "Fixing the tilt test".into(), done: Some(1), total: Some(3) };
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(fixing.clone()) });
+        assert_eq!(note(&c), Some(fixing.clone()));
+        // Tool calls and questions keep it; the end of the turn clears it.
+        status(&mut c, Status::Working);
+        status(&mut c, Status::Attention);
+        assert_eq!(note(&c), Some(fixing));
+        status(&mut c, Status::Ready);
+        assert_eq!(note(&c), None);
+        // A late note must also disappear on a repeated Ready event.
+        let r = c.statuses.get_mut("claude:a").unwrap();
+        r.note = Some(SessionNote::default());
+        assert!(r.set(Status::Ready, &mut 0));
+        assert!(!r.set(Status::Ready, &mut 0));
+        assert!(r.note.is_none());
+        // Ready without a hook (the session file went idle, or a timeout) ends the turn too.
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(SessionNote { text: "x".into(), ..Default::default() }) });
+        let r = c.statuses.get_mut("claude:a").unwrap();
+        r.set(Status::Working, &mut 0);
+        assert!(r.note.is_some());
+        r.set(Status::Ready, &mut 0);
+        assert!(r.note.is_none());
     }
 
     #[test]

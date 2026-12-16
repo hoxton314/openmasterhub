@@ -1,11 +1,11 @@
 <!-- The face of a key or the dial: Design and On device previews, then Icon & label / Image / Widget. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ImagePlus, TriangleAlert as AlertTriangle, X } from 'lucide-svelte';
+  import { ImagePlus, X } from 'lucide-svelte';
   import { invoke, pickImage } from '../../lib/backend';
   import { hasCapability } from '../../lib/hub.svelte';
   import { OBS_SHOWS } from '../../lib/obs';
-  import type { Face, ObsInfo, ObsShow, Widget } from '../../lib/types';
+  import type { Face, HaInfo, ObsInfo, ObsShow, Widget } from '../../lib/types';
   import Button from '../ui/Button.svelte';
   import IconPicker from './IconPicker.svelte';
   import ColorField from '../ui/ColorField.svelte';
@@ -18,7 +18,11 @@
   import Select from '../ui/Select.svelte';
   import TextField from '../ui/TextField.svelte';
   import { FACE_TEXT } from '../../lib/palette';
+  import type { SessionControl } from '../../lib/agentSession';
+  import AgentSessionEditor from './AgentSessionEditor.svelte';
   import Hint from './Hint.svelte';
+  import EntityPicker from './EntityPicker.svelte';
+  import HaHint from './HaHint.svelte';
   import NamePicker from './NamePicker.svelte';
   import ObsHint from './ObsHint.svelte';
   import ToggleRow from './ToggleRow.svelte';
@@ -34,7 +38,7 @@
     title = 'Face',
     onchange,
   }: {
-    face: Face;
+    face: SessionControl;
     /** The picture on the device now (only when this is the live profile). */
     live?: string;
     liveTurn?: number;
@@ -63,6 +67,7 @@
   const px = $derived(round ? 240 : 72);
   const WINDOWS = navigator.userAgent.includes('Windows');
   const fit = $derived(hasCapability('face_fit'));
+  const sessionSources = $derived(hasCapability('session_sources_v1'));
   const refresh = $derived(hasCapability('widget_refresh'));
 
   let preview = $state('');
@@ -82,8 +87,17 @@
     tab = t;
     if (t !== 'widget' && face.widget) onchange((f) => (f.widget = undefined));
   }
-  const pickWidget = (kind: Widget['kind']) =>
-    onchange((f) => (f.widget = { kind, ...(kind === 'obs' ? { show: 'scene' } : {}), ...(f.widget?.refresh ? { refresh: f.widget.refresh } : {}) } as Widget));
+  function pickWidget(kind: Widget['kind']) {
+    if (kind === 'agent_session' && face.widget?.kind === kind) return;
+    onchange((f) => {
+      if (kind === 'agent_session') {
+        f.widget = { kind };
+        return;
+      }
+      const refresh = f.widget?.refresh ? { refresh: f.widget.refresh } : {};
+      f.widget = kind === 'obs' ? { kind, show: 'scene', ...refresh } : kind === 'homeassistant' ? { kind, entity: '', ...refresh } : { kind, ...refresh };
+    });
+  }
 
   // Widgets the service lacks are hidden, unless this face already uses one.
   const widgets = $derived(WIDGETS.filter((w) => !w.cap || hasCapability(w.cap) || face.widget?.kind === w.kind));
@@ -94,6 +108,12 @@
     if (face.widget?.kind === 'obs' && !obs) invoke<ObsInfo>('obs_info').then((i) => (obs = i)).catch(() => {});
   });
   const setTimer = (name: string | undefined, duration: number | undefined) => onchange((f) => (f.widget = { ...f.widget!, kind: 'timer', name, duration: duration || undefined } as Widget));
+  // Home Assistant widgets: entities from the connected Home Assistant.
+  let ha = $state<HaInfo | undefined>();
+  $effect(() => {
+    if (face.widget?.kind === 'homeassistant' && !ha) invoke<HaInfo>('homeassistant_info').then((i) => (ha = i)).catch(() => {});
+  });
+  const setHa = (entity: string) => onchange((f) => (f.widget = { ...f.widget!, kind: 'homeassistant', entity } as Widget));
   const setObs = (show: ObsShow, name?: string) => onchange((f) => (f.widget = { ...f.widget!, kind: 'obs', show, name: name || undefined } as Widget));
 </script>
 
@@ -161,17 +181,26 @@
     {:else}
       <div class="widgets" role="radiogroup" aria-label="Widget">
         {#each widgets as w (w.kind)}
-          <button type="button" class="widget" class:on={face.widget?.kind === w.kind} role="radio" aria-checked={face.widget?.kind === w.kind} onclick={() => pickWidget(w.kind)}>
+          <button type="button" class="widget" disabled={w.kind === 'agent_session' && !sessionSources} class:on={face.widget?.kind === w.kind} role="radio" aria-checked={face.widget?.kind === w.kind} onclick={() => pickWidget(w.kind)}>
             <w.icon size={16} />
             <span class="t-chip">{w.label}</span>
-            {#if w.lhm && WINDOWS}<span class="lhm"><AlertTriangle size={11} />Needs LHM</span>{/if}
+            {#if w.lhm && WINDOWS}<span class="lhm">LHM</span>{/if}
           </button>
         {/each}
       </div>
       {#if face.widget}
         {@const w = face.widget}
+        {#if WINDOWS && (w.kind === 'cpu_temp' || w.kind === 'gpu_temp' || w.kind === 'gpu_usage')}
+          <Hint>{w.kind === 'cpu_temp' ? 'For CPU temperature' : 'For GPUs without NVIDIA monitoring'}, run LibreHardwareMonitor. If WMI readings are missing, enable Options › Remote Web Server on 127.0.0.1, port 8085.</Hint>
+        {/if}
         {#if w.kind === 'clock'}
           <TextField label="Format" mono size="sm" value={w.format ?? ''} placeholder="%H:%M" onchange={(e) => { const v = e.currentTarget.value.trim(); onchange((f) => (f.widget = { ...f.widget!, kind: 'clock', format: v || undefined } as Widget)); }} />
+        {:else if w.kind === 'agent_session'}
+          {#if sessionSources}
+            <AgentSessionEditor widget={w} control={face} {round} onchange={(widget) => onchange((f) => (f.widget = widget))} />
+          {:else}
+            <Hint warn>Agent sessions need a newer service.</Hint>
+          {/if}
         {:else if w.kind === 'claude_session'}
           <Select label="Session" size="sm" value={w.slot ?? 0} onchange={(n) => onchange((f) => (f.widget = { ...f.widget!, kind: 'claude_session', slot: n } as Widget))} options={Array.from({ length: 15 }, (_, n) => ({ value: n, label: `Session ${n + 1}` }))} />
           <Hint>Shows the Claude Code session in that slot (waiting for you first, or as set by the sort order): its name and status colour. Pair it with the Claude action to bring the session up.</Hint>
@@ -198,9 +227,14 @@
             <Hint>Lights up while the {w.show === 'replay' ? 'replay buffer' : 'virtual camera'} is on.</Hint>
           {/if}
           <ObsHint info={obs} />
+        {:else if w.kind === 'homeassistant'}
+          <span class="t-label">Entity</span>
+          <EntityPicker value={w.entity} entities={ha?.entities ?? []} domains={['light', 'switch', 'sensor', 'binary_sensor', 'media_player', 'cover', 'lock', 'climate', 'fan', 'input_boolean']} placeholder="light.desk" onchange={setHa} />
+          <Hint warn={!w.entity}>{w.entity ? 'Lights up while it is on (a light in its own colour); a sensor shows its value. The caption is its name unless the key has a label.' : 'Name the entity to show.'}</Hint>
+          <HaHint info={ha} />
         {/if}
-        <!-- OBS widgets follow OBS's events, timers their own seconds. -->
-        {#if w.kind !== 'obs' && w.kind !== 'timer'}
+        <!-- OBS, Home Assistant and session widgets follow events, timers their own seconds. -->
+        {#if w.kind !== 'obs' && w.kind !== 'timer' && w.kind !== 'homeassistant' && w.kind !== 'agent_session'}
         <div class="refresh">
           <span class="t-body">Refresh every</span>
           <Segmented
@@ -327,7 +361,7 @@
     align-items: center;
     gap: 3px;
     font-size: var(--type-micro-size);
-    color: var(--color-warning);
+    color: var(--color-text-2);
   }
   .refresh {
     display: flex;

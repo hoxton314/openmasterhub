@@ -170,6 +170,22 @@ widget and the **Claude** action and choose the same session number; **Scroll Cl
 Session keys use the same hooks as the Base LED (set up above), and the names come from the
 files Claude Code keeps in `~/.claude/sessions/` (`$CLAUDE_CONFIG_DIR/sessions/`).
 
+## A session on the dial
+
+A `claude_session` widget on the dial shows the same session larger: a ring in its status
+colour, the mascot, its name, and a line on what it is doing. That line is the agent's own
+words when it said what it is doing with the MCP `set_status` tool ([MCP](MCP.md#session-progress)),
+else the tool it is running ("Edit render.rs", "Bash cargo test"). When the agent gave
+progress (3 of 5), the ring fills that far. The agent's line is cleared when its turn ends.
+
+```toml
+[profile.dial]
+widget = { kind = "claude_session", slot = 0 }   # with the default sort: the session that needs you most
+press = { session = 0 }
+```
+
+The slot counts like the session keys on the same page; scrolling them scrolls the dial too.
+
 ## Colours
 
 The same colours are used on the Base and for the background of session keys.

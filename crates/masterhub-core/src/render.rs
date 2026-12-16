@@ -32,8 +32,19 @@ pub enum LiveData {
     /// background tinted with the status `color`. `frame` advances the working animation and
     /// flashes the attention background (odd = dim). `above`/`below`: the colour of a small
     /// arrow in the corner when more sessions are scrolled off that way. `checked`: finished
-    /// and already looked at, drawn faded.
-    Session { name: String, status: Status, color: Color, frame: u32, checked: bool, above: Option<Color>, below: Option<Color> },
+    /// and already looked at, drawn faded. On the dial, `doing` is a line under the name
+    /// (what the session is doing) and `progress` (0..=1) a ring in the status colour.
+    Session {
+        name: String,
+        status: Status,
+        color: Color,
+        frame: u32,
+        checked: bool,
+        above: Option<Color>,
+        below: Option<Color>,
+        doing: Option<String>,
+        progress: Option<f32>,
+    },
     /// A dial card on a profile or setup switch, and the dial picker: a small `caption`
     /// ("SETUP"), the `name`, a `sub` line, inside a ring in the setup colour.
     Card { caption: String, name: String, sub: String, ring: Color },
@@ -172,7 +183,29 @@ impl Renderer {
                     self.text(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg));
                 }
             }
-            Some(LiveData::Session { name, status, color, frame, checked, above, below }) => {
+            Some(LiveData::Session { name, status, color, frame, checked, doing, progress, .. }) if size >= DIAL_SIZE => {
+                // The dial: a ring in the status colour (the agent's progress, if it gave one),
+                // the mascot, the name, and what the session is doing.
+                let tint = match status {
+                    Status::Attention if frame % 2 == 1 => 0.15,
+                    Status::Attention => 0.35,
+                    _ if *checked => 0.08,
+                    _ => 0.2,
+                };
+                let back = mix(bg, *color, tint);
+                img = RgbImage::from_pixel(size, size, Rgb([back.r, back.g, back.b]));
+                match progress {
+                    Some(f) => draw_ring(&mut img, *f, *color),
+                    None => draw_circle(&mut img, *color),
+                }
+                let fade = if *checked { 0.55 } else { 0.0 };
+                draw_mascot(&mut img, mascot(*status, *frame), s * 0.16, s * 0.22, back, fade);
+                self.two_lines(&mut img, name, s * 0.52, s * 0.1, s * 0.7, fg);
+                if let Some(d) = doing {
+                    self.two_lines(&mut img, d, s * 0.72, s * 0.075, s * 0.62, dim(fg));
+                }
+            }
+            Some(LiveData::Session { name, status, color, frame, checked, above, below, .. }) => {
                 let tint = match status {
                     Status::Attention if frame % 2 == 1 => 0.2,
                     Status::Attention => 0.5,
@@ -791,6 +824,52 @@ fn find_default_font() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+mod session_progress_tests {
+    use super::*;
+
+    fn session(doing: Option<&str>, progress: Option<f32>) -> LiveData {
+        LiveData::Session {
+            name: "openmasterhub".into(),
+            status: Status::Working,
+            color: Color::new(0, 0x60, 0xff),
+            frame: 0,
+            checked: false,
+            above: None,
+            below: None,
+            doing: doing.map(Into::into),
+            progress,
+        }
+    }
+
+    /// Set `OMH_PREVIEW_DIR` to also write the faces as PNGs, to look at.
+    fn keep(img: &RgbImage, name: &str) {
+        if let Some(dir) = std::env::var_os("OMH_PREVIEW_DIR") {
+            img.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_dial_shows_a_session_with_its_progress() {
+        let r = Renderer::new(None);
+        let ring = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&session(Some("Fixing the tilt test"), None)));
+        let half = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&session(Some("Migrating 3 of 5 tables"), Some(0.6))));
+        let key = r.render_rgb(&Face::default(), KEY_SIZE, None, Some(&session(Some("Fixing"), None)));
+        keep(&ring, "dial-session");
+        keep(&half, "dial-session-progress");
+        keep(&key, "key-session");
+        // A full ring in the status colour at the left edge; the progress ring's track is grey
+        // there, as it starts at the bottom left.
+        let left = |img: &RgbImage| img.get_pixel((DIAL_SIZE as f32 * 0.035) as u32, DIAL_SIZE / 2).0;
+        assert!(left(&ring)[2] > 200, "{:?}", left(&ring));
+        // The progress ring's top is filled (60% of the sweep passes 12 o'clock).
+        let top = half.get_pixel(DIAL_SIZE / 2, (DIAL_SIZE as f32 * 0.08) as u32).0;
+        assert!(top[2] > 200, "{top:?}");
+        // Keys are as before: no ring.
+        assert!(key.get_pixel(1, KEY_SIZE / 2).0[2] < 200);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1061,7 +1140,7 @@ mod tests {
         let r = Renderer { font: None };
         let color = Color::new(0, 200, 100);
         for status in [Status::Working, Status::Ready, Status::Attention] {
-            let live = LiveData::Session { name: "x".into(), status, color, frame: 0, checked: false, above: None, below: None };
+            let live = LiveData::Session { name: "x".into(), status, color, frame: 0, checked: false, above: None, below: None, doing: None, progress: None };
             let img = r.render_rgb(&Face::default(), KEY_SIZE, None, Some(&live));
             let back = mix(Color::new(0, 0, 0), color, if status == Status::Attention { 0.5 } else { 0.4 });
             assert_eq!(img.get_pixel(0, KEY_SIZE - 1).0, [back.r, back.g, back.b], "{status:?}");
@@ -1075,7 +1154,7 @@ mod tests {
         let r = Renderer { font: None };
         let (arrow, color) = (Color::new(255, 0, 0), Color::new(0, 200, 100));
         let live =
-            |above, below| LiveData::Session { name: String::new(), status: Status::Ready, color, frame: 0, checked: false, above, below };
+            |above, below| LiveData::Session { name: String::new(), status: Status::Ready, color, frame: 0, checked: false, above, below, doing: None, progress: None };
         let count = |live: LiveData, top: bool| {
             let img = r.render_rgb(&Face::default(), KEY_SIZE, None, Some(&live));
             let half = |y: u32| if top { y < KEY_SIZE / 3 } else { y >= KEY_SIZE / 3 };
@@ -1093,7 +1172,7 @@ mod tests {
         let r = Renderer { font: None };
         let color = Color::new(0, 200, 100);
         let body = |checked| {
-            let live = LiveData::Session { name: String::new(), status: Status::Ready, color, frame: 0, checked, above: None, below: None };
+            let live = LiveData::Session { name: String::new(), status: Status::Ready, color, frame: 0, checked, above: None, below: None, doing: None, progress: None };
             let img = r.render_rgb(&Face::default(), KEY_SIZE, None, Some(&live));
             img.pixels().filter(|p| p.0 == [MASCOT_BODY.r, MASCOT_BODY.g, MASCOT_BODY.b]).count()
         };

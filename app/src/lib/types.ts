@@ -22,7 +22,8 @@ export type Action =
   /** The media player; without `player`, the one playing (capability `media`). */
   | { media: MediaCommand | { command: MediaCommand; player?: string } }
   /** Run the timer called `name`, else the unnamed one (capability `timer`). */
-  | { timer: TimerCommand | { command: TimerCommand; name?: string } };
+  | { timer: TimerCommand | { command: TimerCommand; name?: string } }
+  | { homeassistant: HaAction }; // Home Assistant over its websocket API (capability `homeassistant`)
 
 export type TimerCommand = 'toggle' | 'reset';
 
@@ -66,6 +67,41 @@ export interface ObsInfo {
   scene?: string;
 }
 
+/** One service call to Home Assistant. Entities are ids like `light.desk`; `level` as for
+ * `volume` ("+10", "-10", "40" or "{value}"). */
+export type HaAction =
+  | { toggle: string }
+  | { turn_on: string }
+  | { turn_off: string }
+  | { brightness: { entity: string; level: string } }
+  | { volume: { entity: string; level: string } }
+  /** A cover's position: 100 open, 0 closed. */
+  | { position: { entity: string; level: string } }
+  | { stop: string }
+  | { call: { service: string; entity?: string; data?: Record<string, unknown> } };
+
+/** `[homeassistant]`: the address (default `http://homeassistant.local:8123`) and a long-lived
+ * access token. */
+export interface HaSettings {
+  url?: string;
+  token?: string;
+}
+
+/** `get_homeassistant`: the connection, and every entity (empty while disconnected). */
+export interface HaInfo {
+  connected: boolean;
+  error?: string;
+  version?: string;
+  entities: HaEntity[];
+}
+
+export interface HaEntity {
+  id: string;
+  /** The friendly name. */
+  name?: string;
+  state: string;
+}
+
 /** `keys` as a table: the combo is held for `hold` ms (capability `hold`). */
 export interface KeysHold {
   combo: string;
@@ -94,6 +130,17 @@ export interface AudioInfo {
   inputs: string[];
 }
 
+export interface AgentSessionWidget {
+  kind: 'agent_session';
+  provider?: string;
+  instance?: string;
+  /** Zero-based position in the matching sessions. */
+  slot?: number;
+  view?: 'all' | 'recent' | 'attention';
+  /** Reserve presses for opening the displayed session. */
+  navigate?: boolean;
+}
+
 /** `refresh` (seconds) needs capability `widget_refresh`. */
 export type Widget = (
   | { kind: 'clock'; format?: string }
@@ -104,10 +151,12 @@ export type Widget = (
   | { kind: 'gpu_temp' }
   | { kind: 'volume' }
   | { kind: 'now_playing' }
+  | AgentSessionWidget
   | { kind: 'claude_session'; slot?: number }
   | { kind: 'obs'; show: ObsShow; name?: string }
   /** Stopwatch, or with `duration` (seconds) a countdown (capability `timer`). */
   | { kind: 'timer'; name?: string; duration?: number }
+  | { kind: 'homeassistant'; entity: string }
 ) & { refresh?: number };
 
 export type ImageFit = 'fit' | 'fill' | 'center';
@@ -126,11 +175,14 @@ export interface Face {
 }
 
 /** When a key's or the dial's `active` face or an LED rule applies (capability `conditions`):
- * while a target is muted (`{}` = default output), while an OBS widget would light up, or while
+ * while a target is muted (`{}` = default output), while an OBS widget would light up, while a
+ * Home Assistant entity is on or in a state, or while
  * a shell command exits with 0 (checked every 2 s). Exactly one key. */
 export type Condition =
   | { muted: AudioTarget }
   | { obs: { show: ObsShow; name?: string } }
+  /** While the entity is in `state`, or without one, while it is on (capability `homeassistant`). */
+  | { homeassistant: { entity: string; state?: string } }
   | { command: string };
 
 /** `when` and `active`: while the condition holds, the fields `active` sets replace the face's. */
@@ -221,7 +273,7 @@ export interface LedRule {
   brightness?: number;
 }
 
-/** Base LED colours for tool status (Claude Code sessions). */
+/** Base LED settings for session status and setup changes. */
 export interface StatusLeds {
   enabled?: boolean;
   attention?: Color;
@@ -231,6 +283,8 @@ export interface StatusLeds {
   sort?: 'started' | 'changed' | 'urgent';
   /** Base LED blinks twice on a setup change (default true; capability `blink_on_setup`). */
   blink_on_setup?: boolean;
+  /** Opt in to attention alerts from session sources. */
+  source_attention?: boolean;
 }
 
 export interface Profile {
@@ -342,6 +396,8 @@ export interface Config {
   app?: AppSettings;
   font?: string;
   backlight: Backlight;
+  /** Minutes without hub input before blanking (capability `idle_minutes`). */
+  idle_minutes?: number;
   hyprland_dpms?: boolean;
   /** How long `long_press` waits, ms (capability `key_long_press`). */
   long_press_ms?: number;
@@ -356,6 +412,7 @@ export interface Config {
   profile?: Profile[];
   audio_group?: AudioGroup[];
   obs?: ObsSettings;
+  homeassistant?: HaSettings;
 }
 
 export interface Placement {
@@ -432,6 +489,7 @@ export type Capability =
   | 'profile_cycle'
   | 'pin'
   | 'except_setups'
+  | 'session_sources_v1'
   | 'blink_on_setup'
   | 'knob_volume'
   | 'face_fit'
@@ -445,6 +503,7 @@ export type Capability =
   | 'claim_details'
   | 'module_brightness'
   | 'obs'
+  | 'homeassistant'
   | 'conditions'
   | 'knob_mute_red'
   | 'knob_mute_color'
@@ -452,7 +511,9 @@ export type Capability =
   | 'module_leds'
   | 'base_orientation'
   | 'media'
-  | 'hyprland_dpms';
+  | 'idle_minutes'
+  | 'hyprland_dpms'
+  | 'session_note';
 
 /** Controls a live-surface client or integration claims. */
 export interface Controls {

@@ -63,8 +63,9 @@ it does on press, release and hold:
 
 A key or the dial can have a **second look** while something holds: a mic key turns red with
 *Muted* while the microphone (or an app, or an audio group) is muted, a key lights up while OBS
-records, or while any shell command succeeds (`pgrep -x obs`). The Base light, knob rings and
-fader tracks can change colour or effect the same way, set under each light in the editor.
+records or a Home Assistant light is on, or while any shell command succeeds (`pgrep -x obs`).
+The Base light, knob rings and fader tracks can change colour or effect the same way, set under
+each light in the editor.
 
 Every edit reaches the hardware at once and can be undone (`Ctrl Z`). Badges on the canvas show
 which keys are pinned on every profile, drawn by another program, or inherited from a base
@@ -167,6 +168,13 @@ volume on a fader and show or hide sources, straight over OBS's own WebSocket se
 and no hotkeys, so it works on Wayland too. Keys light up with the live scene, a recording
 timer or a muted mic. Setup and every action: [`docs/OBS.md`](docs/OBS.md).
 
+### Home Assistant
+
+Toggle lights and switches, run scenes and scripts, dim a light on the dial, raise and lower
+blinds on a knob or ride a speaker's volume on a fader, or call any service, over Home Assistant's own websocket API with a
+long-lived access token. Keys show an entity live: a lamp lit in its own colour, a temperature,
+an open door. Setup and every action: [`docs/HOMEASSISTANT.md`](docs/HOMEASSISTANT.md).
+
 ### Live surface for other programs
 
 Other programs can take over keys, the dial, knobs, rollers, faders and LEDs through the
@@ -241,6 +249,11 @@ Volume uses Core Audio and now playing uses the Windows media sessions (Spotify,
 most players). Windows has no temperature sensors a normal user can read, so `cpu_temp` (and
 the GPU widgets without an NVIDIA driver) show values while
 [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) runs.
+If WMI has no reading, the service tries `http://127.0.0.1:8085/data.json`. In
+LibreHardwareMonitor, enable **Options → Remote Web Server** and use the loopback address
+`127.0.0.1` on port `8085`. Open the URL locally to check that it returns sensor data.
+Only the local endpoint without authentication is supported. Keep the server restricted
+to loopback. Older WMI setups need no changes.
 
 ### macOS
 
@@ -289,6 +302,19 @@ bind `masterhubd ctl setup NAME|next|prev`, `masterhubd ctl profile NAME|next|pr
 `masterhubd ctl pin` in your compositor. The switch toast is off by default
 (`[app.feedback] toast = true`, or Settings › Feedback); on Wayland it needs `gtk-layer-shell` and
 a compositor with `wlr-layer-shell` (Hyprland, Sway, KDE; not GNOME).
+
+### Sleep after inactivity (optional)
+
+Under **Backlight and orientation**, set **Sleep after** to blank the keypad,
+dial and LEDs after a period without hub input. The default is **Never**.
+For a custom interval, set `idle_minutes = 60` for one hour at the top of
+`config.toml`, before the first table. Zero disables the timer. Changes
+take effect without a restart.
+
+Widget updates and desktop activity leave the timer alone. Press a hub
+button or move a control to wake. The wake gesture and its release are
+consumed. Pause briefly before using the control again. If you also follow
+Hyprland monitor power, waking the monitors restarts the idle timer.
 
 ### Follow monitor power on Hyprland (optional)
 

@@ -2,7 +2,7 @@
 
 import type { Action, AudioTarget, Condition, LedRule, LedZone, Leds, ObsShow } from './types';
 
-export type ConditionKind = 'muted' | 'obs' | 'command';
+export type ConditionKind = 'muted' | 'obs' | 'homeassistant' | 'command';
 
 export const conditionKind = (c: Condition): ConditionKind => Object.keys(c)[0] as ConditionKind;
 
@@ -18,7 +18,8 @@ export function mutedMode(t: AudioTarget): MutedMode {
   return 'output';
 }
 
-/** The condition that fits a key's action: its mute target, or the OBS state it switches. */
+/** The condition that fits a key's action: its mute target, the OBS state it switches, or the
+ * Home Assistant entity it turns on and off. */
 export function suggestCondition(a: Action | undefined): Condition | undefined {
   if (!a) return undefined;
   if ('mute' in a) {
@@ -32,6 +33,11 @@ export function suggestCondition(a: Action | undefined): Condition | undefined {
     if ('mute' in o) return { obs: { show: 'mute', name: o.mute.input } };
     if ('scene' in o) return { obs: { show: 'scene', name: o.scene } };
     for (const show of ['record', 'stream', 'replay', 'virtualcam'] as ObsShow[]) if (show in o) return { obs: { show } };
+  }
+  if ('homeassistant' in a) {
+    const h = a.homeassistant;
+    const entity = 'toggle' in h ? h.toggle : 'turn_on' in h ? h.turn_on : 'turn_off' in h ? h.turn_off : 'brightness' in h ? h.brightness.entity : 'position' in h ? h.position.entity : 'stop' in h ? h.stop : undefined;
+    if (entity && !/^(scene|script)\./.test(entity)) return { homeassistant: { entity } };
   }
   return undefined;
 }
@@ -70,6 +76,10 @@ export function describeCondition(c: Condition): string {
     if (show === 'scene') return name ? `While scene ${name} is live` : 'While any scene is live';
     if (show === 'mute') return `While ${name || 'an input'} ${OBS_ON.mute}`;
     return `While ${OBS_ON[show]}`;
+  }
+  if ('homeassistant' in c) {
+    const { entity, state } = c.homeassistant;
+    return state ? `While ${entity || 'an entity'} is ${state}` : `While ${entity || 'an entity'} is on`;
   }
   return `While \`${c.command}\` succeeds`;
 }
