@@ -38,12 +38,18 @@
 #                                   a player by name (Linux): its MPRIS name (spotify,
 #                                   firefox), or its display name when no name matches;
 #                                   case-insensitive, * wildcards. Not on faders
+#   { homeassistant = { toggle = "light.desk" } }   Home Assistant ([homeassistant] below):
+#                                   toggle, turn_on, turn_off, stop (covers), brightness/volume/
+#                                   position = { entity, level }, call = { service, entity, data }
+#                                   (docs/HOMEASSISTANT.md)
 #
 # Widgets (key or dial face): { kind = "clock", format = "%H:%M" }, cpu_usage, cpu_temp,
 #   ram_usage, gpu_usage, gpu_temp, volume, now_playing, and { kind = "claude_session", slot = 0 }
 #   (an open Claude Code session, in [status] sort order: its name and status; see docs/CLAUDE_CODE.md).
 #   { kind = "obs", show = "record" } shows OBS's state: scene (with name = "<scene>": lit while
 #   live), record, stream, replay, virtualcam, mute (name = "<input>"); see docs/OBS.md.
+#   { kind = "homeassistant", entity = "light.desk" } shows a Home Assistant entity: lit while
+#   on (a light in its colour), a sensor's value; see docs/HOMEASSISTANT.md.
 #   On Windows, cpu_temp (and the GPU widgets without an NVIDIA driver) read
 #   LibreHardwareMonitor while it runs. On macOS now_playing shows nothing.
 # Images: PNG/JPEG, or GIF (animated).
@@ -89,6 +95,13 @@
 # [obs]
 # password = "..."
 
+# Home Assistant's websocket API, for homeassistant actions, widgets and conditions. url
+# defaults to http://homeassistant.local:8123; token is a long-lived access token (your
+# profile → Security in Home Assistant).
+# [homeassistant]
+# url = "http://192.168.1.20:8123"
+# token = "..."
+
 backlight = 80
 # Or one per screen: backlight = { keypad = 80, dial = 40 }
 # Blank displays and LEDs after this many minutes without hub input (0 or absent: off).
@@ -124,6 +137,7 @@ brightness = 100
 # rainbow, off) and `brightness` are each optional. Conditions (also for key and dial faces):
 #   when = { muted = { input = "default" } }   # {} = the default output; output, input, app or group
 #   when = { obs = { show = "record" } }       # like an obs widget: lit = on
+#   when = { homeassistant = { entity = "light.desk" } }   # on; or state = "armed_away"
 #   when = { command = "pgrep -x obs" }        # exit status 0 = on; checked every 2 s
 [[leds.rule]]
 when = { muted = { input = "default" } }

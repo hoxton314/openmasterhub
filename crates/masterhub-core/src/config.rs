@@ -63,6 +63,9 @@ pub struct Config {
     /// OBS Studio's websocket server, for `obs` actions and widgets.
     #[serde(default, skip_serializing_if = "ObsSettings::is_empty")]
     pub obs: ObsSettings,
+    /// Home Assistant's websocket API, for `homeassistant` actions, widgets and conditions.
+    #[serde(default, skip_serializing_if = "HaSettings::is_empty")]
+    pub homeassistant: HaSettings,
 }
 
 impl Default for Config {
@@ -84,6 +87,7 @@ impl Default for Config {
             profiles: Vec::new(),
             audio_groups: Vec::new(),
             obs: ObsSettings::default(),
+            homeassistant: HaSettings::default(),
         }
     }
 }
@@ -779,8 +783,8 @@ fn face_now(face: &Face, when: Option<&Condition>, active: Option<&Face>, on: im
 }
 
 /// When a key's or the dial's `active` face, or an LED rule, applies:
-/// `{ muted = { input = "default" } }`, `{ obs = { show = "record" } }` or
-/// `{ command = "pgrep -x obs" }`.
+/// `{ muted = { input = "default" } }`, `{ obs = { show = "record" } }`,
+/// `{ homeassistant = { entity = "light.desk" } }` or `{ command = "pgrep -x obs" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "ConditionRepr", into = "ConditionRepr")]
 pub enum Condition {
@@ -789,6 +793,9 @@ pub enum Condition {
     Muted(AudioTarget),
     /// While an `obs` widget with the same `show` and `name` would light up.
     Obs { show: ObsShow, name: Option<String> },
+    /// While a Home Assistant entity is in `state`, or without one, while a `homeassistant`
+    /// widget for it would light up (on, open, playing, home, ...).
+    HomeAssistant { entity: String, state: Option<String> },
     /// While a shell command exits with 0, checked every [`Condition::COMMAND_EVERY_SECS`].
     Command(String),
 }
@@ -814,6 +821,8 @@ struct ConditionRepr {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     obs: Option<ObsConditionRepr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    homeassistant: Option<HaConditionRepr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     command: Option<String>,
 }
 
@@ -838,15 +847,24 @@ struct ObsConditionRepr {
     name: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HaConditionRepr {
+    entity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
+}
+
 impl TryFrom<ConditionRepr> for Condition {
     type Error = String;
     fn try_from(r: ConditionRepr) -> Result<Self, String> {
         let muted = r.muted.map(|m| TargetKeys { output: m.output, input: m.input, app: m.app, group: m.group }.try_into().map(Self::Muted));
         let obs = r.obs.map(|o| Ok(Self::Obs { show: o.show, name: o.name.filter(|n| !n.is_empty()) }));
-        let mut all = [muted, obs, r.command.map(|c| Ok(Self::Command(c)))].into_iter().flatten();
-        let first = all.next().ok_or("when: set one of muted, obs and command")?;
+        let ha = r.homeassistant.map(|h| Ok(Self::HomeAssistant { entity: h.entity, state: h.state.filter(|s| !s.is_empty()) }));
+        let mut all = [muted, obs, ha, r.command.map(|c| Ok(Self::Command(c)))].into_iter().flatten();
+        let first = all.next().ok_or("when: set one of muted, obs, homeassistant and command")?;
         if all.next().is_some() {
-            return Err("when: use only one of muted, obs and command".into());
+            return Err("when: use only one of muted, obs, homeassistant and command".into());
         }
         first
     }
@@ -860,6 +878,7 @@ impl From<Condition> for ConditionRepr {
                 Self { muted: Some(MutedRepr { output: k.output, input: k.input, app: k.app, group: k.group }), ..Self::default() }
             }
             Condition::Obs { show, name } => Self { obs: Some(ObsConditionRepr { show, name }), ..Self::default() },
+            Condition::HomeAssistant { entity, state } => Self { homeassistant: Some(HaConditionRepr { entity, state }), ..Self::default() },
             Condition::Command(c) => Self { command: Some(c), ..Self::default() },
         }
     }
@@ -939,10 +958,14 @@ pub enum Widget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration: Option<u32>,
     },
+    /// A Home Assistant entity's state: lit while on (a light in its own colour), a sensor's
+    /// value with its unit. The caption is the entity's friendly name.
+    #[serde(rename = "homeassistant")]
+    HomeAssistant { entity: String },
 }
 
 impl Widget {
-    pub const ALL: [Widget; 11] = [
+    pub const ALL: [Widget; 12] = [
         Widget::Clock { format: None },
         Widget::CpuUsage,
         Widget::CpuTemp,
@@ -954,6 +977,7 @@ impl Widget {
         Widget::ClaudeSession { slot: 0 },
         Widget::Obs { show: ObsShow::Scene, name: None },
         Widget::Timer { name: None, duration: None },
+        Widget::HomeAssistant { entity: String::new() },
     ];
 
     pub fn title(&self) -> &'static str {
@@ -969,6 +993,7 @@ impl Widget {
             Self::ClaudeSession { .. } => "Claude Code session",
             Self::Obs { .. } => "OBS",
             Self::Timer { .. } => "Timer",
+            Self::HomeAssistant { .. } => "Home Assistant",
         }
     }
 }
@@ -1363,6 +1388,8 @@ pub enum Action {
     /// Stopwatch or countdown: `"toggle"` (start or pause) or `"reset"`, or
     /// `{ command, name }` for a named timer (see `Widget::Timer`).
     Timer(TimerAction),
+    /// Control Home Assistant over its websocket API (see [`HaAction`] and [`HaSettings`]).
+    HomeAssistant(HaAction),
 }
 
 /// A `keys` action: a combination tapped (`"ctrl+c"`, `"o@700"`) or held (`{ combo, hold }`).
@@ -1541,6 +1568,126 @@ impl ObsSettings {
 pub const LONG_PRESS_MS: u64 = 600;
 /// What `long_press_ms` accepts.
 pub const LONG_PRESS_RANGE_MS: std::ops::RangeInclusive<u64> = 200..=5000;
+/// A `homeassistant` action: one service call to Home Assistant over its websocket API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum HaAction {
+    /// Toggle an entity (`homeassistant.toggle`): a light, switch, fan, cover, script, ...
+    Toggle(String),
+    /// Turn an entity on (`homeassistant.turn_on`); also activates scenes and runs scripts.
+    TurnOn(String),
+    /// Turn an entity off (`homeassistant.turn_off`).
+    TurnOff(String),
+    /// A light's brightness: `"+10"`/`"-10"` steps, `"40"` sets it, `"{value}"` follows a fader.
+    Brightness(HaLevel),
+    /// A media player's volume, with `level` as for `brightness`.
+    Volume(HaLevel),
+    /// A cover's position (blinds, shades, garage doors): 100 is open, 0 closed; `level` as
+    /// for `brightness`.
+    Position(HaLevel),
+    /// Stop a moving cover (`cover.stop_cover`).
+    Stop(String),
+    /// Any service, e.g. `{ service = "media_player.media_next_track", entity = "media_player.tv" }`.
+    Call(HaCall),
+}
+
+impl HaAction {
+    /// Entities and services must look like `domain.name`, levels must parse.
+    pub fn validate(&self) -> Result<()> {
+        let entity = |what: &str, e: &str| {
+            if !is_ha_id(e) {
+                bail!("homeassistant {what}: {e:?} is not an entity id like \"light.desk\"");
+            }
+            Ok(())
+        };
+        let level = |what: &str, l: &HaLevel| {
+            entity(what, &l.entity)?;
+            if VolumeChange::parse(&l.level, None).is_none() {
+                bail!("homeassistant {what} {:?} must be like \"+10\", \"-10\", \"40\" or \"{{value}}\"", l.level);
+            }
+            Ok(())
+        };
+        match self {
+            Self::Toggle(e) => entity("toggle", e),
+            Self::TurnOn(e) => entity("turn_on", e),
+            Self::TurnOff(e) => entity("turn_off", e),
+            Self::Brightness(l) => level("brightness", l),
+            Self::Volume(l) => level("volume", l),
+            Self::Position(l) => level("position", l),
+            Self::Stop(e) => entity("stop", e),
+            Self::Call(c) => {
+                if !is_ha_id(&c.service) {
+                    bail!("homeassistant call: {:?} is not a service like \"light.turn_on\"", c.service);
+                }
+                match &c.entity {
+                    Some(e) => entity("call", e),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+}
+
+/// `domain.object_id`: Home Assistant entity ids and services.
+fn is_ha_id(s: &str) -> bool {
+    let Some((domain, rest)) = s.split_once('.') else { return false };
+    let ok = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ok(domain) && ok(rest)
+}
+
+/// An entity and a `level` as for `volume`: `"+10"`/`"-10"`, `"40"` or `"{value}"` (a fader).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HaLevel {
+    pub entity: String,
+    pub level: String,
+}
+
+/// A service call: `service` is `domain.service`; `data` goes into the call as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HaCall {
+    pub service: String,
+    /// The target entity, if the service takes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// Where Home Assistant listens, and a long-lived access token (Profile → Security).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HaSettings {
+    /// Home Assistant's address: `http://host:8123` or the websocket URL
+    /// `ws://host:8123/api/websocket`. Default `http://homeassistant.local:8123`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+impl HaSettings {
+    pub const DEFAULT_URL: &str = "http://homeassistant.local:8123";
+
+    pub fn is_empty(&self) -> bool {
+        self.url.is_none() && self.token.is_none()
+    }
+
+    /// The websocket URL: `http(s)://` becomes `ws(s)://`, and `/api/websocket` is added to
+    /// an address without a path.
+    pub fn ws_url(&self) -> String {
+        let url = self.url.as_deref().map(str::trim).filter(|u| !u.is_empty()).unwrap_or(Self::DEFAULT_URL);
+        let url = url.trim_end_matches('/');
+        let (scheme, rest) = match url.split_once("://") {
+            Some(("http", r)) => ("ws", r),
+            Some(("https", r)) => ("wss", r),
+            Some((s, r)) => (s, r),
+            None => ("ws", url),
+        };
+        if rest.contains('/') { format!("{scheme}://{rest}") } else { format!("{scheme}://{rest}/api/websocket") }
+    }
+}
 
 /// The longest `keys` hold accepted (ms): the service waits it out on its actions thread.
 pub const MAX_HOLD_MS: u64 = 3000;
@@ -2153,6 +2300,9 @@ impl Config {
             if let Action::Obs(o) = action {
                 o.validate()?;
             }
+            if let Action::HomeAssistant(h) = action {
+                h.validate()?;
+            }
             let target = match action {
                 Action::Volume(v) => &v.target,
                 Action::Mute(m) => &m.target,
@@ -2342,6 +2492,38 @@ impl Config {
             || self.conditions().any(|c| matches!(c, Condition::Obs { .. }))
             || actions.into_iter().any(|a| matches!(a, Action::Obs(_)))
             || faces.into_iter().any(|f| matches!(f.widget.as_ref().map(|w| &w.widget), Some(Widget::Obs { .. })))
+    }
+}
+
+impl Config {
+    /// Whether anything talks to Home Assistant: a `[homeassistant]` section, a
+    /// `homeassistant` action, widget or condition.
+    pub fn uses_homeassistant(&self) -> bool {
+        !self.homeassistant.is_empty() || !self.ha_entities().is_empty() || self.all_actions().any(|a| matches!(a, Action::HomeAssistant(_)))
+    }
+
+    /// The entities that `homeassistant` widgets and conditions show, sorted, without repeats.
+    pub fn ha_entities(&self) -> Vec<String> {
+        let pinned = self.pinned.iter().map(|p| &p.key);
+        let faces = self.profiles.iter().flat_map(Profile::control_sets).flat_map(|c| c.faces()).chain(pinned.map(|k| &k.face));
+        let widgets = faces.filter_map(|f| match f.widget.as_ref().map(|w| &w.widget) {
+            Some(Widget::HomeAssistant { entity }) => Some(entity),
+            _ => None,
+        });
+        let conditions = self.conditions().filter_map(|c| match c {
+            Condition::HomeAssistant { entity, .. } => Some(entity),
+            _ => None,
+        });
+        let mut all: Vec<String> = widgets.chain(conditions).filter(|e| !e.trim().is_empty()).cloned().collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// Every action: of profiles and pinned keys.
+    fn all_actions(&self) -> impl Iterator<Item = &Action> {
+        let pinned = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release]).flatten();
+        self.profiles.iter().flat_map(Profile::actions).chain(pinned)
     }
 }
 
@@ -2999,6 +3181,76 @@ mod tests {
         assert_eq!(Config::default().effective_setups()[0].fallback, None);
         // An implicit setup's name works in setup actions and except_setups.
         assert!(Config::parse("[[pinned]]\nindex=0\npress={setup='Default'}\nexcept_setups=['Default']\n", Path::new("/")).is_ok());
+    }
+
+    #[test]
+    fn homeassistant_actions_widgets_and_conditions() {
+        let text = r##"
+[homeassistant]
+url = "http://ha.lan:8123"
+token = "abc"
+
+[[profile]]
+name = "Home"
+[[profile.page]]
+name = "P"
+[[profile.page.key]]
+index = 0
+widget = { kind = "homeassistant", entity = "light.desk" }
+press = { homeassistant = { toggle = "light.desk" } }
+[[profile.page.key]]
+index = 1
+press = { homeassistant = { turn_on = "scene.movie" } }
+when = { homeassistant = { entity = "alarm_control_panel.home", state = "armed_away" } }
+active = { background = "#ff0000" }
+[[profile.page.key]]
+index = 2
+press = { homeassistant = { call = { service = "light.turn_on", entity = "light.desk", data = { rgb_color = [255, 0, 0], transition = 2 } } } }
+[profile.dial]
+cw = { homeassistant = { brightness = { entity = "light.desk", level = "+10" } } }
+[[profile.fader]]
+index = 0
+change = { homeassistant = { volume = { entity = "media_player.tv", level = "{value}" } } }
+[[profile.knob]]
+index = 0
+cw = { homeassistant = { position = { entity = "cover.office_blind", level = "+5" } } }
+press = { homeassistant = { stop = "cover.office_blind" } }
+"##;
+        let cfg = Config::parse(text, Path::new(".")).unwrap();
+        assert!(cfg.uses_homeassistant());
+        assert_eq!(cfg.homeassistant.ws_url(), "ws://ha.lan:8123/api/websocket");
+        assert_eq!(cfg.ha_entities(), vec!["alarm_control_panel.home".to_owned(), "light.desk".to_owned()]);
+        let key = |i: u8| cfg.profiles[0].pages[0].key(i).unwrap();
+        assert_eq!(key(0).press, Some(Action::HomeAssistant(HaAction::Toggle("light.desk".into()))));
+        assert_eq!(key(0).face.widget.as_ref().unwrap().widget, Widget::HomeAssistant { entity: "light.desk".into() });
+        assert_eq!(key(1).when, Some(Condition::HomeAssistant { entity: "alarm_control_panel.home".into(), state: Some("armed_away".into()) }));
+        let knob = &cfg.profiles[0].knobs[0];
+        assert_eq!(knob.cw, Some(Action::HomeAssistant(HaAction::Position(HaLevel { entity: "cover.office_blind".into(), level: "+5".into() }))));
+        assert_eq!(knob.press, Some(Action::HomeAssistant(HaAction::Stop("cover.office_blind".into()))));
+        let Some(Action::HomeAssistant(HaAction::Call(c))) = &key(2).press else { panic!() };
+        assert_eq!(c.data.as_ref().unwrap()["rgb_color"], serde_json::json!([255, 0, 0]));
+        // Round trip.
+        let back = toml::to_string(&cfg).unwrap();
+        assert_eq!(Config::parse(&back, Path::new(".")).unwrap(), cfg);
+        // The same action as JSON (run_action, MCP).
+        let a: Action = serde_json::from_value(serde_json::json!({ "homeassistant": { "turn_off": "switch.fan" } })).unwrap();
+        assert_eq!(a, Action::HomeAssistant(HaAction::TurnOff("switch.fan".into())));
+
+        for bad in ["toggle = \"desk\"", "brightness = { entity = \"light.desk\", level = \"bright\" }", "call = { service = \"turn_on\" }", "dim = \"light.desk\""] {
+            let t = format!("[[profile]]\nname='A'\n[profile.dial]\npress = {{ homeassistant = {{ {bad} }} }}\n");
+            assert!(Config::parse(&t, Path::new(".")).is_err(), "{bad}");
+        }
+        let plain = Config::parse("[[profile]]\nname='A'\n", Path::new(".")).unwrap();
+        assert!(!plain.uses_homeassistant());
+    }
+
+    #[test]
+    fn homeassistant_urls() {
+        let url = |u: &str| HaSettings { url: Some(u.into()), token: None }.ws_url();
+        assert_eq!(HaSettings::default().ws_url(), "ws://homeassistant.local:8123/api/websocket");
+        assert_eq!(url("https://ha.example.com/"), "wss://ha.example.com/api/websocket");
+        assert_eq!(url("192.168.1.5:8123"), "ws://192.168.1.5:8123/api/websocket");
+        assert_eq!(url("ws://ha:8123/api/websocket"), "ws://ha:8123/api/websocket");
     }
 
     #[test]

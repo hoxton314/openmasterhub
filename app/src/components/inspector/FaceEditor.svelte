@@ -5,7 +5,7 @@
   import { invoke, pickImage } from '../../lib/backend';
   import { hasCapability } from '../../lib/hub.svelte';
   import { OBS_SHOWS } from '../../lib/obs';
-  import type { Face, ObsInfo, ObsShow, Widget } from '../../lib/types';
+  import type { Face, HaInfo, ObsInfo, ObsShow, Widget } from '../../lib/types';
   import Button from '../ui/Button.svelte';
   import IconPicker from './IconPicker.svelte';
   import ColorField from '../ui/ColorField.svelte';
@@ -19,6 +19,8 @@
   import TextField from '../ui/TextField.svelte';
   import { FACE_TEXT } from '../../lib/palette';
   import Hint from './Hint.svelte';
+  import EntityPicker from './EntityPicker.svelte';
+  import HaHint from './HaHint.svelte';
   import NamePicker from './NamePicker.svelte';
   import ObsHint from './ObsHint.svelte';
   import ToggleRow from './ToggleRow.svelte';
@@ -83,7 +85,7 @@
     if (t !== 'widget' && face.widget) onchange((f) => (f.widget = undefined));
   }
   const pickWidget = (kind: Widget['kind']) =>
-    onchange((f) => (f.widget = { kind, ...(kind === 'obs' ? { show: 'scene' } : {}), ...(f.widget?.refresh ? { refresh: f.widget.refresh } : {}) } as Widget));
+    onchange((f) => (f.widget = { kind, ...(kind === 'obs' ? { show: 'scene' } : kind === 'homeassistant' ? { entity: '' } : {}), ...(f.widget?.refresh ? { refresh: f.widget.refresh } : {}) } as Widget));
 
   // Widgets the service lacks are hidden, unless this face already uses one.
   const widgets = $derived(WIDGETS.filter((w) => !w.cap || hasCapability(w.cap) || face.widget?.kind === w.kind));
@@ -94,6 +96,12 @@
     if (face.widget?.kind === 'obs' && !obs) invoke<ObsInfo>('obs_info').then((i) => (obs = i)).catch(() => {});
   });
   const setTimer = (name: string | undefined, duration: number | undefined) => onchange((f) => (f.widget = { ...f.widget!, kind: 'timer', name, duration: duration || undefined } as Widget));
+  // Home Assistant widgets: entities from the connected Home Assistant.
+  let ha = $state<HaInfo | undefined>();
+  $effect(() => {
+    if (face.widget?.kind === 'homeassistant' && !ha) invoke<HaInfo>('homeassistant_info').then((i) => (ha = i)).catch(() => {});
+  });
+  const setHa = (entity: string) => onchange((f) => (f.widget = { ...f.widget!, kind: 'homeassistant', entity } as Widget));
   const setObs = (show: ObsShow, name?: string) => onchange((f) => (f.widget = { ...f.widget!, kind: 'obs', show, name: name || undefined } as Widget));
 </script>
 
@@ -198,9 +206,14 @@
             <Hint>Lights up while the {w.show === 'replay' ? 'replay buffer' : 'virtual camera'} is on.</Hint>
           {/if}
           <ObsHint info={obs} />
+        {:else if w.kind === 'homeassistant'}
+          <span class="t-label">Entity</span>
+          <EntityPicker value={w.entity} entities={ha?.entities ?? []} domains={['light', 'switch', 'sensor', 'binary_sensor', 'media_player', 'cover', 'lock', 'climate', 'fan', 'input_boolean']} placeholder="light.desk" onchange={setHa} />
+          <Hint warn={!w.entity}>{w.entity ? 'Lights up while it is on (a light in its own colour); a sensor shows its value. The caption is its name unless the key has a label.' : 'Name the entity to show.'}</Hint>
+          <HaHint info={ha} />
         {/if}
-        <!-- OBS widgets follow OBS's events, timers their own seconds. -->
-        {#if w.kind !== 'obs' && w.kind !== 'timer'}
+        <!-- OBS and Home Assistant widgets follow their events, timers their own seconds. -->
+        {#if w.kind !== 'obs' && w.kind !== 'timer' && w.kind !== 'homeassistant'}
         <div class="refresh">
           <span class="t-body">Refresh every</span>
           <Segmented

@@ -17,6 +17,7 @@
   import { KINDS, buildMedia, buildTimer, kindAvailable, kindIcon, kindLabel, kindOf, mediaParts, timerParts, type Kind } from './actions';
   import AudioEditor from './AudioEditor.svelte';
   import Hint from './Hint.svelte';
+  import HaEditor from './HaEditor.svelte';
   import ObsEditor from './ObsEditor.svelte';
   import RadioList from './RadioList.svelte';
 
@@ -80,6 +81,7 @@
       case 'session': return { session: 0 };
       case 'obs': return fader ? undefined : { obs: { record: 'toggle' } };
       case 'timer': return fader ? undefined : { timer: 'toggle' };
+      case 'homeassistant': return undefined;
       default: return undefined;
     }
   }
@@ -341,6 +343,8 @@
     </div>
   {:else if kind === 'obs'}
     <ObsEditor {value} defaultVolume={volumeDefault} {onchange} />
+  {:else if kind === 'homeassistant'}
+    <HaEditor {value} defaultLevel={fader ? '{value}' : '+10'} {onchange} />
   {:else if kind === 'session'}
     <div class="stack">
       <Segmented

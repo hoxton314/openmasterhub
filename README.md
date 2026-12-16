@@ -63,8 +63,9 @@ it does on press, release and hold:
 
 A key or the dial can have a **second look** while something holds: a mic key turns red with
 *Muted* while the microphone (or an app, or an audio group) is muted, a key lights up while OBS
-records, or while any shell command succeeds (`pgrep -x obs`). The Base light, knob rings and
-fader tracks can change colour or effect the same way, set under each light in the editor.
+records or a Home Assistant light is on, or while any shell command succeeds (`pgrep -x obs`).
+The Base light, knob rings and fader tracks can change colour or effect the same way, set under
+each light in the editor.
 
 Every edit reaches the hardware at once and can be undone (`Ctrl Z`). Badges on the canvas show
 which keys are pinned on every profile, drawn by another program, or inherited from a base
@@ -166,6 +167,13 @@ Switch scenes, start and stop recording or streaming, save replays, mute inputs,
 volume on a fader and show or hide sources, straight over OBS's own WebSocket server: no plugin
 and no hotkeys, so it works on Wayland too. Keys light up with the live scene, a recording
 timer or a muted mic. Setup and every action: [`docs/OBS.md`](docs/OBS.md).
+
+### Home Assistant
+
+Toggle lights and switches, run scenes and scripts, dim a light on the dial, raise and lower
+blinds on a knob or ride a speaker's volume on a fader, or call any service, over Home Assistant's own websocket API with a
+long-lived access token. Keys show an entity live: a lamp lit in its own colour, a temperature,
+an open door. Setup and every action: [`docs/HOMEASSISTANT.md`](docs/HOMEASSISTANT.md).
 
 ### Live surface for other programs
 

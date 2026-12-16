@@ -79,6 +79,8 @@ pub enum Msg {
     Backlight { claim: u64, level: Option<u8> },
     /// What OBS widgets show changed (see [`crate::obs`]).
     ObsChanged,
+    /// A watched Home Assistant entity or the connection changed (see [`crate::homeassistant`]).
+    HaChanged,
     /// An action from a client (`run_action`).
     RunAction { action: Action, value: Option<u8> },
     Frame { claim: u64, target: u8, jpeg: Arc<Vec<u8>> },
@@ -375,6 +377,7 @@ impl Controller {
         };
         c.configure_idle();
         crate::obs::configure(&c.config.obs, c.config.uses_obs());
+        crate::homeassistant::configure(&c.config.homeassistant, c.config.uses_homeassistant(), c.config.ha_entities());
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
         // manual setup's choice.
         if let Some((name, reason)) = c.engine.decide(&c.config, None) {
@@ -575,6 +578,17 @@ impl Controller {
                 for w in self.visible_widgets() {
                     if let Widget::Obs { show, name } = &w {
                         let live = crate::obs::live(*show, name.as_deref());
+                        self.live.insert(w, live);
+                    }
+                }
+                self.refresh_all();
+                self.flush_displays();
+            }
+            Msg::HaChanged => {
+                crate::conditions::poke();
+                for w in self.visible_widgets() {
+                    if let Widget::HomeAssistant { entity } = &w {
+                        let live = crate::homeassistant::live(entity);
                         self.live.insert(w, live);
                     }
                 }
@@ -783,6 +797,7 @@ impl Controller {
         let mut old_setup = self.engine.active(&self.config).name;
         let old_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         crate::obs::configure(&config.obs, config.uses_obs());
+        crate::homeassistant::configure(&config.homeassistant, config.uses_homeassistant(), config.ha_entities());
         self.config = config;
         self.configure_idle();
         // The active setup renamed (same place, a name that is new): keep it active.
@@ -1421,6 +1436,7 @@ impl Controller {
             | Action::Obs(_)
             | Action::Media(_)
             | Action::Timer(_) => return false,
+            | Action::HomeAssistant(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();

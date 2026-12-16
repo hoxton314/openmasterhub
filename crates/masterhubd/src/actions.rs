@@ -1,5 +1,6 @@
 //! Executes actions on a dedicated thread: shell commands, virtual key presses and volume
-//! (OBS actions go on to the OBS thread, media actions on Linux to the media thread).
+//! (OBS and Home Assistant actions go on to their own threads, media actions on Linux to the
+//! media thread).
 
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
@@ -91,6 +92,7 @@ fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, 
         },
         Action::Obs(o) => crate::obs::run_action(o, req.value),
         Action::Media(m) => media::run(m, keyboard),
+        Action::HomeAssistant(h) => crate::homeassistant::run_action(h, req.value),
         // Navigation and sessions are handled by the controller and never reach this thread.
         Action::Page(_)
         | Action::Folder(_)
