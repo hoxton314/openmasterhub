@@ -10,6 +10,7 @@ mod conditions;
 mod controller;
 mod focus;
 mod hid;
+mod homeassistant;
 mod ipc;
 mod keyboard;
 mod mcp;
@@ -154,6 +155,7 @@ fn main() -> Result<()> {
 
     let actions = actions::spawn();
     obs::spawn(ctl_tx.clone());
+    homeassistant::spawn(ctl_tx.clone());
     conditions::spawn(ctl_tx.clone());
     {
         let snapshot = snapshot.clone();

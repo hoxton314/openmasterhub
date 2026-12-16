@@ -1,13 +1,15 @@
-<!-- A `when` condition: while audio is muted, while OBS is in a state, or while a command succeeds. -->
+<!-- A `when` condition: while audio is muted, while OBS or a Home Assistant entity is in a state, or while a command succeeds. -->
 <script lang="ts">
   import { invoke } from '../../lib/backend';
   import { conditionKind, mutedMode, type ConditionKind, type MutedMode } from '../../lib/conditions';
-  import { hub } from '../../lib/hub.svelte';
+  import { hasCapability, hub } from '../../lib/hub.svelte';
   import { OBS_SHOWS } from '../../lib/obs';
-  import type { AudioInfo, AudioTarget, Condition, ObsInfo, ObsShow } from '../../lib/types';
+  import type { AudioInfo, AudioTarget, Condition, HaInfo, ObsInfo, ObsShow } from '../../lib/types';
   import Select from '../ui/Select.svelte';
   import TextField from '../ui/TextField.svelte';
   import Hint from './Hint.svelte';
+  import EntityPicker from './EntityPicker.svelte';
+  import HaHint from './HaHint.svelte';
   import NamePicker from './NamePicker.svelte';
   import ObsHint from './ObsHint.svelte';
 
@@ -32,7 +34,7 @@
     if (k === kind) return;
     if (k === 'none') return onchange(undefined);
     if (suggestion && conditionKind(suggestion) === k) return onchange(structuredClone(suggestion));
-    onchange(k === 'muted' ? { muted: { input: 'default' } } : k === 'obs' ? { obs: { show: 'record' } } : { command: '' });
+    onchange(k === 'muted' ? { muted: { input: 'default' } } : k === 'obs' ? { obs: { show: 'record' } } : k === 'homeassistant' ? { homeassistant: { entity: '' } } : { command: '' });
   }
 
   // Muted
@@ -84,6 +86,15 @@
     mute: 'An input is muted',
   };
 
+  // Home Assistant
+  const haCond = $derived(value && 'homeassistant' in value ? value.homeassistant : undefined);
+  let ha = $state<HaInfo | undefined>();
+  $effect(() => {
+    if (kind === 'homeassistant' && !ha) invoke<HaInfo>('homeassistant_info').then((i) => (ha = i)).catch(() => {});
+  });
+  const setHa = (entity: string, state?: string) => onchange({ homeassistant: { entity, ...(state ? { state } : {}) } });
+  const haState = $derived(haCond ? ha?.entities.find((e) => e.id === haCond.entity)?.state : undefined);
+
   const command = $derived(value && 'command' in value ? value.command : '');
 </script>
 
@@ -97,6 +108,7 @@
       { value: 'none', label: none },
       { value: 'muted', label: 'Audio is muted' },
       { value: 'obs', label: 'OBS is in a state' },
+      ...(hasCapability('homeassistant') || kind === 'homeassistant' ? [{ value: 'homeassistant' as const, label: 'Home Assistant entity' }] : []),
       { value: 'command', label: 'A command succeeds' },
     ]}
   />
@@ -118,6 +130,18 @@
       {#if !obsCond.name}<Hint warn>Name the audio input to watch.</Hint>{/if}
     {/if}
     <ObsHint info={obs} />
+  {:else if kind === 'homeassistant' && haCond}
+    <EntityPicker value={haCond.entity} entities={ha?.entities ?? []} placeholder="light.desk" onchange={(e) => setHa(e, haCond.state)} />
+    <TextField
+      label="State (optional)"
+      mono
+      size="sm"
+      value={haCond.state ?? ''}
+      placeholder={haState ? `e.g. ${haState}` : 'on, open, armed_away, ...'}
+      onchange={(e) => setHa(haCond.entity, e.currentTarget.value.trim() || undefined)}
+    />
+    <Hint warn={!haCond.entity}>{haCond.entity ? (haCond.state ? `While the state is exactly “${haCond.state}”.` : 'Without a state: while it is on, open, playing, home or unlocked.') : 'Name the entity to watch.'}</Hint>
+    <HaHint info={ha} />
   {:else if kind === 'command'}
     <TextField
       label="Command"

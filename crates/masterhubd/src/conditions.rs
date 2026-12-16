@@ -15,7 +15,7 @@ use masterhub_core::render::LiveData;
 use crate::audio;
 use crate::controller::Msg;
 
-/// How often mute and OBS states are read.
+/// How often mute, OBS and Home Assistant states are read.
 const EVERY: Duration = Duration::from_secs(1);
 /// After an action: read again now and once more a little later (commands it spawned).
 const AFTER_ACTION: Duration = Duration::from_millis(400);
@@ -103,6 +103,7 @@ fn run(rx: Receiver<Cmd>, wake: Sender<Msg>) {
             let on = match cond {
                 Condition::Muted(_) => target.as_ref().and_then(audio::muted).unwrap_or(false),
                 Condition::Obs { show, name } => matches!(crate::obs::live(*show, name.as_deref()), LiveData::Lamp { lit: Some(_), .. }),
+                Condition::HomeAssistant { entity, state } => crate::homeassistant::holds(entity, state.as_deref()),
                 Condition::Command(c) if c.trim().is_empty() => false,
                 Condition::Command(c) => {
                     let every = Duration::from_secs(Condition::COMMAND_EVERY_SECS);
