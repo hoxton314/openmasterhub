@@ -457,6 +457,7 @@ mod tests {
         let timeout = Duration::from_secs(3);
         let (mut peer, server) = UnixStream::pair().unwrap();
         peer.set_read_timeout(Some(timeout)).unwrap();
+        let writer = server.try_clone().unwrap();
         let stream = interprocess::os::unix::uds_local_socket::Stream::from(server).into();
         let (controller, requests) = std::sync::mpsc::channel();
         let handler = thread::spawn(move || client(stream, controller, Arc::default(), Arc::default()));
@@ -470,8 +471,9 @@ mod tests {
         BufReader::new(&peer).read_line(&mut line).unwrap();
         assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap()["result"]["lease"], 1);
 
-        // Keep sending requests, but refuse activation writes.
-        peer.shutdown(Shutdown::Read).unwrap();
+        // Force a write failure without EOF on the request side. On macOS shutting
+        // down the peer's read half can still allow a successful write.
+        writer.shutdown(Shutdown::Write).unwrap();
         events.send(masterhub_sessions::Activation { lease: 1, revision: 1, session_id: "s".into(), activation_id: 1 }).unwrap();
         assert!(matches!(requests.recv_timeout(timeout), Ok(Msg::SourceGone(id)) if id == owner));
         write_line(&mut peer, &register).unwrap();
