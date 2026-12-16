@@ -204,6 +204,8 @@ pub mod capability {
     pub const TIMER: &str = "timer";
     /// `long_press` on keys and `long_press_ms`.
     pub const KEY_LONG_PRESS: &str = "key_long_press";
+    /// Blank the hub after a configurable period without input.
+    pub const IDLE_MINUTES: &str = "idle_minutes";
     /// `[leds] knob_mute_red`.
     pub const KNOB_MUTE_RED: &str = "knob_mute_red";
     /// `[leds] knob_mute_color`.
