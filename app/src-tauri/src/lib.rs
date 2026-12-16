@@ -175,6 +175,10 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
             LiveData::Lamp { text: format!("{}:{:02}", s / 60, s % 60), caption: Some("Timer".into()), lit: None }
         }
         Widget::NowPlaying => LiveData::Media { title: "Song title".into(), artist: "Artist".into(), art: None },
+        Widget::AgentSession { slot, provider, .. } => LiveData::Text {
+            text: format!("Session {}", u16::from(*slot) + 1),
+            caption: provider.clone(),
+        },
         Widget::ClaudeSession { slot } => LiveData::Session {
             name: format!("Session {}", slot + 1),
             status: Status::Ready,

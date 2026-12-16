@@ -2488,6 +2488,14 @@ name = "masterhub-proto"
 version = "2.7.1"
 
 [[package]]
+name = "masterhub-sessions"
+version = "2.7.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "masterhubd"
 version = "2.7.1"
 dependencies = [
@@ -2504,6 +2512,7 @@ dependencies = [
  "log",
  "masterhub-core",
  "masterhub-proto",
+ "masterhub-sessions",
  "nvml-wrapper",
  "objc2-app-kit",
  "objc2-core-audio",

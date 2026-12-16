@@ -3,6 +3,7 @@
 <script lang="ts">
   import { CircleDot, Inbox, Keyboard, Search, Tally2 } from 'lucide-svelte';
   import { edit, hasCapability, hub } from '../../lib/hub.svelte';
+  import { reservesPress } from '../../lib/agentSession';
   import type { EffectiveSetup } from '../../lib/model';
   import type { Action, Config, Profile, Side } from '../../lib/types';
   import Chip from '../ui/Chip.svelte';
@@ -25,7 +26,8 @@
   const rollerOn = (side: Side) => members.length > 0 && members.every((p) => isAction(p.roller?.find((r) => r.side === side)?.away, NEXT));
   const dialOn = $derived(members.length > 0 && members.every((p) => isAction(p.dial?.long_press, PICK)));
   const canRoller = $derived(hasCapability('profile_cycle'));
-  const canDial = $derived(hasCapability('long_press') && hasCapability('profile_cycle'));
+  const sessionDial = $derived(members.find((p) => reservesPress(p.dial)));
+  const canDial = $derived(hasCapability('long_press') && hasCapability('profile_cycle') && (!sessionDial || dialOn));
 
   function setRoller(side: Side, on: boolean) {
     edit((c: Config) => {
@@ -126,9 +128,12 @@
         <span class="ic"><CircleDot size={16} /></span>
         <span class="text">
           <b>Dial long-press</b>
-          <span class="t-small muted">{kind === 'hybrid' ? 'Picks and pins' : 'Turn to choose, press to switch'} · pick on the dial</span>
+          <span class="t-small muted">
+            {#if sessionDial}Turn off dial session navigation in {sessionDial.name} to use long-press.
+            {:else}{kind === 'hybrid' ? 'Picks and pins' : 'Turn to choose, press to switch'} · pick on the dial{/if}
+          </span>
         </span>
-        <Toggle checked={dialOn} disabled={!canDial} title={canDial ? 'Dial long-press picks a profile' : missing('long_press')} onchange={(v) => { focus = 'dial'; setDial(v); }} />
+        <Toggle checked={dialOn} disabled={!canDial} title={sessionDial ? 'Dial reserved for session navigation' : canDial ? 'Dial long-press picks a profile' : missing('long_press')} onchange={(v) => { focus = 'dial'; setDial(v); }} />
       </div>
     </div>
 

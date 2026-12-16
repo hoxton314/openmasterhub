@@ -659,6 +659,9 @@ impl Backlight {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StatusLeds {
+    /// Include waiting sessions from connected providers in Base attention.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub source_attention: bool,
     pub enabled: bool,
     /// Something waits for an answer; flashes.
     pub attention: Color,
@@ -699,6 +702,7 @@ impl Default for StatusLeds {
     fn default() -> Self {
         Self {
             enabled: true,
+            source_attention: false,
             attention: Color(Rgb::new(0xff, 0x40, 0x00)),
             ready: Color(Rgb::new(0x00, 0xff, 0x40)),
             working: Color(Rgb::new(0x00, 0x60, 0xff)),
@@ -920,6 +924,25 @@ impl std::ops::Deref for FaceWidget {
     }
 }
 
+/// Which sessions occupy the slots of a provider widget.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionView {
+    #[default]
+    All,
+    Recent,
+    Attention,
+}
+
+fn check_session_press(face: &Face, active: Option<&Face>, bound: bool) -> Result<()> {
+    if bound && std::iter::once(face).chain(active).any(|f| {
+        matches!(f.widget.as_ref().map(|w| &w.widget), Some(Widget::AgentSession { navigate: true, .. }))
+    }) {
+        bail!("agent_session navigation requires unbound press, release and long press");
+    }
+    Ok(())
+}
+
 /// Live data drawn on a key or the dial.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -944,6 +967,19 @@ pub enum Widget {
         #[serde(default)]
         slot: u8,
     },
+    /// A session published on the local socket. Navigation is opt-in.
+    AgentSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+        #[serde(default)]
+        view: SessionView,
+        #[serde(default)]
+        slot: u8,
+        #[serde(default)]
+        navigate: bool,
+    },
     /// OBS Studio state over obs-websocket (see [`ObsShow`]). `name`: a scene or an input.
     Obs {
         show: ObsShow,
@@ -965,7 +1001,7 @@ pub enum Widget {
 }
 
 impl Widget {
-    pub const ALL: [Widget; 12] = [
+    pub const ALL: [Widget; 13] = [
         Widget::Clock { format: None },
         Widget::CpuUsage,
         Widget::CpuTemp,
@@ -975,6 +1011,7 @@ impl Widget {
         Widget::Volume,
         Widget::NowPlaying,
         Widget::ClaudeSession { slot: 0 },
+        Widget::AgentSession { provider: None, instance: None, view: SessionView::All, slot: 0, navigate: false },
         Widget::Obs { show: ObsShow::Scene, name: None },
         Widget::Timer { name: None, duration: None },
         Widget::HomeAssistant { entity: String::new() },
@@ -991,6 +1028,7 @@ impl Widget {
             Self::Volume => "Volume",
             Self::NowPlaying => "Now playing",
             Self::ClaudeSession { .. } => "Claude Code session",
+            Self::AgentSession { .. } => "Agent session",
             Self::Obs { .. } => "OBS",
             Self::Timer { .. } => "Timer",
             Self::HomeAssistant { .. } => "Home Assistant",
@@ -2213,9 +2251,13 @@ impl Config {
                     0 => p.name.clone(),
                     i => format!("{} (module {})", p.name, p.modules[i - 1].name.as_deref().unwrap_or(&p.modules[i - 1].serial)),
                 };
+                if let Some(d) = set.dial {
+                    check_session_press(&d.face, d.active.as_ref(), d.press.is_some() || d.release.is_some() || d.long_press.is_some())?;
+                }
                 for page in set.pages.iter().chain(set.folders) {
                     let mut seen = [false; 15];
                     for k in &page.keys {
+                        check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some() || k.long_press.is_some())?;
                         if k.index > 14 {
                             bail!("{who}/{}: key index {} out of range 0..=14", page.name, k.index);
                         }
@@ -2261,6 +2303,8 @@ impl Config {
         }
         let mut pinned = std::collections::HashSet::new();
         for p in &self.pinned {
+            let k = &p.key;
+            check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some() || k.long_press.is_some())?;
             if p.key.index > 14 {
                 bail!("pinned key index {} out of range 0..=14", p.key.index);
             }

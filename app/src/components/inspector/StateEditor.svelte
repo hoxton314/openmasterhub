@@ -3,7 +3,8 @@
 <script lang="ts">
   import { describeCondition, suggestCondition } from '../../lib/conditions';
   import { hasCapability } from '../../lib/hub.svelte';
-  import type { Action, Condition, Face, FaceState } from '../../lib/types';
+  import type { SessionControl } from '../../lib/agentSession';
+  import type { Action, Condition, FaceState } from '../../lib/types';
   import InspectorSection from '../ui/InspectorSection.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import FaceEditor from './FaceEditor.svelte';
@@ -20,7 +21,7 @@
     onchange,
   }: {
     /** The face's normal look. */
-    face: Face;
+    face: SessionControl;
     state: FaceState;
     /** The press action, to suggest a condition from (a mute key watches its own target). */
     action?: Action;
@@ -36,7 +37,7 @@
   const suggestion = $derived(suggestCondition(action));
   // What the face looks like while on: the active fields over the normal ones.
   // As the service does: an icon of its own takes the place of the picture underneath.
-  const merged = $derived<Face>({ ...face, ...(state.active?.icon ? { image: undefined } : {}), ...Object.fromEntries(Object.entries(state.active ?? {}).filter(([, v]) => v !== undefined)) });
+  const merged = $derived<SessionControl>({ ...face, ...(state.active?.icon ? { image: undefined } : {}), ...Object.fromEntries(Object.entries(state.active ?? {}).filter(([, v]) => v !== undefined)) });
 
   function setWhen(c: Condition | undefined) {
     onchange((s) => {
