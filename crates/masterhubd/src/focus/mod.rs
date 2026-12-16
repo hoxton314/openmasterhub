@@ -137,7 +137,7 @@ fn clean(mut classes: Vec<String>) -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn parent_pid(pid: u32) -> Option<u32> {
+pub(crate) fn parent_pid(pid: u32) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // "pid (comm) state ppid ...", where comm may itself contain parentheses.
     stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()

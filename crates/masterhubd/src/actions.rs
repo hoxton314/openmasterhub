@@ -1,5 +1,6 @@
 //! Executes actions on a dedicated thread: shell commands, virtual key presses and volume
-//! (OBS actions go on to the OBS thread, media actions on Linux to the media thread).
+//! (OBS and Home Assistant actions go on to their own threads, media actions on Linux to the
+//! media thread).
 
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
@@ -91,6 +92,7 @@ fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, 
         },
         Action::Obs(o) => crate::obs::run_action(o, req.value),
         Action::Media(m) => media::run(m, keyboard),
+        Action::HomeAssistant(h) => crate::homeassistant::run_action(h, req.value),
         // Navigation and sessions are handled by the controller and never reach this thread.
         Action::Page(_)
         | Action::Folder(_)
@@ -99,7 +101,8 @@ fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, 
         | Action::Setup(_)
         | Action::Pin(_)
         | Action::Session(_)
-        | Action::Sessions(_) => {}
+        | Action::Sessions(_)
+        | Action::Timer(_) => {}
         Action::Cmd(cmd) => {
             let cmd = match req.value {
                 Some(v) => cmd.replace("{value}", &v.to_string()),
@@ -185,6 +188,7 @@ pub fn binding_errors(config: &Config) -> Vec<String> {
 pub fn validate_config(config: &Config) -> Result<()> {
     config.validate()?;
     config.validate_holds()?;
+    config.validate_icons()?;
     let errors = binding_errors(config);
     if !errors.is_empty() {
         anyhow::bail!("{}", errors.join("; "));

@@ -14,6 +14,7 @@ mod themes;
 mod tray;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
@@ -27,6 +28,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState {
     client: Client,
+    /// The themes folder and its last observed contents, shared by both windows.
+    theme_dir: Mutex<Option<(PathBuf, themes::Stamp)>>,
     renderer: Renderer,
     /// TOML last sent to the service, to recognise our own ConfigChanged echoes.
     last_sent: Mutex<Option<String>>,
@@ -167,7 +170,15 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
     });
     let live = face.widget.as_ref().map(|w| match &w.widget {
         Widget::Clock { .. } => LiveData::Text { text: "12:34".into(), caption: Some("Mon 12".into()) },
+        Widget::Timer { duration, .. } => {
+            let s = duration.unwrap_or(0);
+            LiveData::Lamp { text: format!("{}:{:02}", s / 60, s % 60), caption: Some("Timer".into()), lit: None }
+        }
         Widget::NowPlaying => LiveData::Media { title: "Song title".into(), artist: "Artist".into(), art: None },
+        Widget::AgentSession { slot, provider, .. } => LiveData::Text {
+            text: format!("Session {}", u16::from(*slot) + 1),
+            caption: provider.clone(),
+        },
         Widget::ClaudeSession { slot } => LiveData::Session {
             name: format!("Session {}", slot + 1),
             status: Status::Ready,
@@ -176,6 +187,8 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
             checked: false,
             above: None,
             below: None,
+            doing: None,
+            progress: None,
         },
         other => LiveData::Gauge { fraction: 0.42, text: "42%".into(), caption: other.title().split(' ').next().unwrap_or("").to_owned() },
     });
@@ -198,6 +211,15 @@ fn open_window_classes(state: State<AppState>) -> Vec<String> {
 fn audio_info(state: State<AppState>) -> masterhub_core::ipc::AudioInfo {
     state.client.audio().unwrap_or_else(|e| {
         log::debug!("audio info: {e:#}");
+        Default::default()
+    })
+}
+
+/// The Home Assistant connection and its entities (services with capability `homeassistant`).
+#[tauri::command]
+fn homeassistant_info(state: State<AppState>) -> masterhub_core::ipc::HaInfo {
+    state.client.homeassistant().unwrap_or_else(|e| {
+        log::debug!("homeassistant info: {e:#}");
         Default::default()
     })
 }
@@ -361,6 +383,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             client,
+            theme_dir: Mutex::new(None),
             renderer: Renderer::new(None),
             last_sent: Mutex::new(None),
             live: Mutex::new(live::Live::default()),
@@ -395,6 +418,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             system::request_accessibility();
+            themes::watch(app.handle().clone());
             overlay::create(app.handle());
             forward_events(app.handle().clone(), rx);
             // Windows/macOS: the service is bundled with the app; start it if it isn't running
@@ -427,6 +451,7 @@ pub fn run() {
             open_window_classes,
             audio_info,
             obs_info,
+            homeassistant_info,
             start_service,
             restart_service,
             system::service_status,

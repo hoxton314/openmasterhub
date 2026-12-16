@@ -32,6 +32,12 @@
   <Row label="Flash the Base when Claude waits for you" help="Uses the status colours of the Claude Code page in Library">
     <Toggle title="Flash the Base when Claude waits" checked={c.status?.enabled ?? false} onchange={(v) => flag((cfg) => (cfg.status = { ...cfg.status, enabled: v }), 'status LED')} />
   </Row>
+  {#if hasCapability('session_sources_v1')}
+    <Row label="Flash the Base when an agent needs attention" help="Includes sessions from all connected providers">
+      <Toggle title="Agent session attention on the Base LED" checked={c.status?.source_attention ?? false}
+        onchange={(v) => flag((cfg) => (cfg.status = { ...cfg.status, source_attention: v }), 'agent session alerts')} />
+    </Row>
+  {/if}
   <Row label="Blink twice when the setup changes" help={hasCapability('blink_on_setup') ? undefined : 'Needs a newer service'}>
     <Toggle
       title="Blink twice when the setup changes"

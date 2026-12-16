@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use masterhub_core::config::{
-    Action, AudioTarget, Color, Condition, Config, DialConfig, Face, ImageFit, LedEffect, LedRule, Leds, ModuleConfig, OneOrMany,
+    Action, AudioTarget, LONG_PRESS_MS, Color, Condition, Config, DialConfig, Face, ImageFit, LedEffect, LedRule, Leds, ModuleConfig, OneOrMany,
     Page, PageView, PinAction, SessionSort, Setup, SetupMode, Side, Widget,
 };
 use masterhub_core::ipc::{
@@ -36,8 +36,17 @@ use crate::surface::{Claim, Claims, Control, LedState};
 use crate::worker::DeviceCmd;
 
 mod power;
+mod sources;
+mod timers;
 
 pub enum Msg {
+    Source {
+        owner: masterhub_sessions::Connection,
+        method: masterhub_sessions::Method,
+        events: std::sync::mpsc::SyncSender<masterhub_sessions::Activation>,
+        reply: std::sync::mpsc::SyncSender<Result<masterhub_sessions::Accepted, &'static str>>,
+    },
+    SourceGone(masterhub_sessions::Connection),
     #[cfg(target_os = "linux")]
     DisplaySleep(Option<std::sync::mpsc::SyncSender<()>>),
     /// `needs_replug`: it ignored the switch to software mode (firmware quirk).
@@ -72,12 +81,16 @@ pub enum Msg {
         background: bool,
         detail: Option<masterhub_core::ipc::SessionDetail>,
     },
+    /// An agent's own line for the session `source`; `None` clears it.
+    SetNote { source: String, note: Option<masterhub_core::ipc::SessionNote> },
     /// Live surface (see [`crate::surface`]).
     Claim { claim: u64, name: String, controls: Controls, apps: Vec<String>, priority: i32, pid: Option<u32>, program: Option<String> },
     Release { claim: u64 },
     Backlight { claim: u64, level: Option<u8> },
     /// What OBS widgets show changed (see [`crate::obs`]).
     ObsChanged,
+    /// A watched Home Assistant entity or the connection changed (see [`crate::homeassistant`]).
+    HaChanged,
     /// An action from a client (`run_action`).
     RunAction { action: Action, value: Option<u8> },
     Frame { claim: u64, target: u8, jpeg: Arc<Vec<u8>> },
@@ -108,6 +121,7 @@ struct Module {
     faders: Option<[u8; 5]>,
     /// What each display target currently shows.
     shown: HashMap<u8, Arc<Vec<u8>>>,
+    source_displays: HashMap<u8, masterhub_sessions::Display>,
     /// Where the module sits on its Base, once the Base is known.
     placement: Option<layout::Placement>,
     /// Serial of the Base the module sits on (a Base's own serial for a Base).
@@ -130,6 +144,19 @@ struct DialHold {
     serial: String,
     since: Instant,
     fired: bool,
+}
+
+/// A key held down while it has a `long_press` action, with what was bound when it went down:
+/// the page or profile may change before it comes up.
+struct KeyHold {
+    serial: String,
+    index: u8,
+    since: Instant,
+    /// The long press ran, or the hold was called off: the release does nothing.
+    fired: bool,
+    press: Option<Action>,
+    release: Option<Action>,
+    long: Action,
 }
 
 /// A module flashing for `identify`.
@@ -179,9 +206,12 @@ struct Reporter {
     reported: Instant,
     /// What it is doing (Claude Code sessions), from its last hook event that said so.
     detail: masterhub_core::ipc::SessionDetail,
+    /// The agent's own line (`set_note`), cleared when its turn ends.
+    note: Option<masterhub_core::ipc::SessionNote>,
 }
 
 pub struct Controller {
+    sources: sources::Sources,
     config: Config,
     config_path: PathBuf,
     config_mtime: Option<SystemTime>,
@@ -240,6 +270,11 @@ pub struct Controller {
     card: Option<(LiveData, Instant)>,
     picker: Option<Picker>,
     dial_hold: Option<DialHold>,
+    key_holds: Vec<KeyHold>,
+    /// Stopwatches and countdowns by name (`""`: the unnamed one).
+    timers: HashMap<String, timers::Timer>,
+    /// When a visible running timer next shows another second.
+    timer_due: Option<Instant>,
     /// The picker took the dial press; its release does nothing either.
     swallow_dial_up: bool,
     /// `pause`: controls run no actions.
@@ -256,8 +291,6 @@ pub struct Controller {
     conditions: HashMap<Condition, bool>,
 }
 
-/// Held this long, the dial runs its `long_press` action.
-const LONG_PRESS: Duration = Duration::from_millis(600);
 /// Dial cards on a profile and on a setup change.
 const PROFILE_CARD: Duration = Duration::from_millis(1500);
 const SETUP_CARD: Duration = Duration::from_secs(2);
@@ -304,6 +337,7 @@ impl Controller {
         }
         let engine = Engine::from_state(&state_path.as_deref().map(State::load).unwrap_or_default());
         let mut c = Self {
+            sources: sources::Sources::default(),
             renderer: Renderer::new(config.font.as_deref()),
             config_mtime: mtime(&config_path),
             config,
@@ -343,6 +377,9 @@ impl Controller {
             card: None,
             picker: None,
             dial_hold: None,
+            key_holds: Vec::new(),
+            timers: HashMap::new(),
+            timer_due: None,
             swallow_dial_up: false,
             paused: false,
             power: power::Power::default(),
@@ -353,7 +390,9 @@ impl Controller {
             watched: Vec::new(),
             conditions: HashMap::new(),
         };
+        c.configure_idle();
         crate::obs::configure(&c.config.obs, c.config.uses_obs());
+        crate::homeassistant::configure(&c.config.homeassistant, c.config.uses_homeassistant(), c.config.ha_entities());
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
         // manual setup's choice.
         if let Some((name, reason)) = c.engine.decide(&c.config, None) {
@@ -395,6 +434,22 @@ impl Controller {
 
     fn handle(&mut self, msg: Msg) {
         match msg {
+            Msg::Source { owner, method, events, reply } => {
+                let result = self.sources.registry.apply(owner, method);
+                if result.is_ok() {
+                    self.sources.events.insert(owner, events);
+                }
+                let changed = matches!(result, Ok(masterhub_sessions::Accepted::Replaced { .. }));
+                let _ = reply.send(result);
+                if changed {
+                    self.refresh_sources();
+                }
+            }
+            Msg::SourceGone(owner) => {
+                self.sources.events.remove(&owner);
+                self.sources.registry.disconnect(owner);
+                self.refresh_sources();
+            }
             #[cfg(target_os = "linux")]
             Msg::DisplaySleep(wake) => self.display_sleep(wake),
             Msg::Connected { info, firmware, commands, needs_replug } => {
@@ -409,6 +464,7 @@ impl Controller {
                         knob_buttons: KeyTracker::default(),
                         faders: None,
                         shown: HashMap::new(),
+                        source_displays: HashMap::new(),
                         placement: None,
                         base: None,
                         key_turn: 0,
@@ -419,6 +475,7 @@ impl Controller {
                 self.publish_modules();
             }
             Msg::Disconnected { serial } => {
+                self.key_holds.retain(|h| h.serial != serial);
                 self.power.disconnect(&serial);
                 if let Some(m) = self.modules.remove(&serial) {
                     log::info!("{serial} disconnected");
@@ -464,6 +521,7 @@ impl Controller {
                     log::info!("control actions {}", if paused { "paused" } else { "resumed" });
                     self.paused = paused;
                     self.dial_hold = None;
+                    self.call_off_key_holds();
                     self.publish_state();
                 }
             }
@@ -510,6 +568,19 @@ impl Controller {
                 self.refresh_sessions();
                 self.publish_sessions();
             }
+            Msg::SetNote { source, note } => {
+                let Some(r) = self.statuses.get_mut(&source) else {
+                    log::debug!("note for unknown session {source}");
+                    return;
+                };
+                if r.note == note {
+                    return;
+                }
+                log::debug!("session note changed for {source}");
+                r.note = note;
+                self.refresh_sessions();
+                self.publish_sessions();
+            }
             Msg::Claim { claim, name, controls, apps, priority, pid, program } => {
                 log::info!("{name} claims {controls:?} (apps {apps:?}, priority {priority}) as #{claim}");
                 let controls = crate::surface::expand(&controls);
@@ -552,6 +623,17 @@ impl Controller {
                 for w in self.visible_widgets() {
                     if let Widget::Obs { show, name } = &w {
                         let live = crate::obs::live(*show, name.as_deref());
+                        self.live.insert(w, live);
+                    }
+                }
+                self.refresh_all();
+                self.flush_displays();
+            }
+            Msg::HaChanged => {
+                crate::conditions::poke();
+                for w in self.visible_widgets() {
+                    if let Widget::HomeAssistant { entity } = &w {
+                        let live = crate::homeassistant::live(entity);
                         self.live.insert(w, live);
                     }
                 }
@@ -760,7 +842,10 @@ impl Controller {
         let mut old_setup = self.engine.active(&self.config).name;
         let old_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         crate::obs::configure(&config.obs, config.uses_obs());
+        crate::homeassistant::configure(&config.homeassistant, config.uses_homeassistant(), config.ha_entities());
         self.config = config;
+        self.sources.offsets.clear();
+        self.configure_idle();
         // The active setup renamed (same place, a name that is new): keep it active.
         let new_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         if !new_setups.contains(&old_setup)
@@ -785,6 +870,7 @@ impl Controller {
         self.anims.clear();
         self.picker = None;
         self.preview = None;
+        self.call_off_key_holds();
         // Keep the user where they were if that still exists (and the setup does); else what
         // the setup picks with nothing focused (the first profile of a legacy config).
         let setup_gone = self.engine.active(&self.config).name != old_setup;
@@ -1211,8 +1297,11 @@ impl Controller {
         [
             self.card.as_ref().map(|c| c.1),
             self.picker.as_ref().map(|p| p.until),
-            self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + LONG_PRESS),
+            self.dial_hold.as_ref().filter(|h| !h.fired).map(|h| h.since + self.long_press()),
+            self.key_holds.iter().filter(|h| !h.fired).map(|h| h.since + self.long_press()).min(),
             self.setup_blink.map(|b| b.2),
+            self.power.deadline,
+            self.timer_due,
             self.identify.as_ref().map(|i| i.due),
         ]
         .into_iter()
@@ -1221,6 +1310,7 @@ impl Controller {
     }
 
     fn advance_timers(&mut self, now: Instant) {
+        self.check_idle(now);
         if self.card.as_ref().is_some_and(|c| now >= c.1) {
             self.card = None;
             self.refresh_dials();
@@ -1232,7 +1322,12 @@ impl Controller {
         if self.claims.owner(Control::Dial).is_some() {
             self.dial_hold = None;
         }
-        if let Some(h) = self.dial_hold.as_mut().filter(|h| !h.fired && now >= h.since + LONG_PRESS) {
+        let long = self.long_press();
+        self.advance_key_holds(now, long);
+        if self.timer_due.is_some_and(|d| now >= d) {
+            self.refresh_timers(now);
+        }
+        if let Some(h) = self.dial_hold.as_mut().filter(|h| !h.fired && now >= h.since + long) {
             h.fired = true;
             let serial = h.serial.clone();
             if let Some(a) = self.dial_for(&serial).and_then(|d| d.long_press.clone()) {
@@ -1385,7 +1480,9 @@ impl Controller {
             | Action::Session(_)
             | Action::Sessions(_)
             | Action::Obs(_)
-            | Action::Media(_) => return false,
+            | Action::Media(_)
+            | Action::Timer(_) => return false,
+            | Action::HomeAssistant(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();
@@ -1398,6 +1495,7 @@ impl Controller {
     fn init_module(&mut self, serial: &str) {
         let Some(m) = self.modules.get_mut(serial) else { return };
         m.shown.clear();
+        m.source_displays.clear();
         let kind = m.info.kind;
         if matches!(kind, ModuleKind::Keypad | ModuleKind::Dial) {
             let level = self.backlight_of(kind);
@@ -1523,13 +1621,20 @@ impl Controller {
     /// Show the most urgent status of all sources on the Base, and flash while any source
     /// needs attention (the Base and session keys flash together).
     fn update_status(&mut self) {
-        let attention = self.statuses.values().any(|r| r.status == Status::Attention);
+        let external = self.sources.registry.needs_attention(self.config.status.enabled && self.config.status.source_attention);
+        let attention = external || self.statuses.values().any(|r| r.status == Status::Attention);
         // A finished session you have checked needs nothing from you.
         if attention != self.blink_due.is_some() {
             self.blink_on = true;
             self.blink_due = attention.then(|| Instant::now() + BLINK);
         }
-        let top = if self.config.status.enabled { self.statuses.values().filter(|r| !r.checked()).map(|r| r.status).max() } else { None };
+        let top = if external {
+            Some(Status::Attention)
+        } else if self.config.status.enabled {
+            self.statuses.values().filter(|r| !r.checked()).map(|r| r.status).max()
+        } else {
+            None
+        };
         if top == self.shown_status {
             return;
         }
@@ -1670,6 +1775,7 @@ impl Controller {
                     status: r.status,
                     since: r.changed_at,
                     detail: r.detail.clone(),
+                    note: r.note.clone(),
                 })
             })
             .collect();
@@ -1747,7 +1853,10 @@ impl Controller {
         let above = if slot == 0 { arrow(&sessions[..offset]) } else { None };
         let last = usize::from(slot) + 1 == slots;
         let below = if last { arrow(&sessions[(offset + slots).min(sessions.len())..]) } else { None };
-        Some(LiveData::Session { name, status: r.status, color: color.0, frame, checked: r.checked(), above, below })
+        // The dial shows what it is doing: the agent's own words, else its current tool.
+        let doing = r.note.as_ref().map(|n| n.text.clone()).or_else(|| r.detail.doing.clone());
+        let progress = r.note.as_ref().and_then(masterhub_core::ipc::SessionNote::fraction);
+        Some(LiveData::Session { name, status: r.status, color: color.0, frame, checked: r.checked(), above, below, doing, progress })
     }
 
     /// Redraw session keys after a status change or a flash, if any are on screen.
@@ -1879,7 +1988,7 @@ impl Controller {
                     rules.push(LedRule {
                         when: Condition::Muted(t),
                         led: OneOrMany::One(LedZone::Knob(i)),
-                        color: Color::parse("#ff0000"),
+                        color: leds.knob_mute_color.or_else(|| Color::parse("#ff0000")),
                         effect: None,
                         brightness: None,
                     });
@@ -2005,7 +2114,8 @@ impl Controller {
             }
             None => None,
         };
-        let live = face.widget.as_ref().and_then(|w| self.live.get(&w.widget));
+        let source = face.widget.as_ref().and_then(|w| self.sources.card(&w.widget, &self.config.status));
+        let live = source.as_ref().map(|(card, _)| card).or_else(|| face.widget.as_ref().and_then(|w| self.live.get(&w.widget)));
         let turn = self.turn_for(serial);
         let jpeg = match self.renderer.render(&face, size, frame, live, turn) {
             Ok(j) => Arc::new(j),
@@ -2014,19 +2124,27 @@ impl Controller {
                 return;
             }
         };
-        self.show(serial, target, jpeg, false);
+        self.show_source(serial, target, jpeg, false, source.and_then(|(_, binding)| binding));
     }
 
     /// Send an image to a display target if it changed. `throttle`: claimed frames, whose
     /// `display` events are rate-limited (see [`Controller::flush_displays`]).
     fn show(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool) {
+        self.show_source(serial, target, jpeg, throttle, None);
+    }
+
+    fn show_source(&mut self, serial: &str, target: u8, jpeg: Arc<Vec<u8>>, throttle: bool, binding: Option<masterhub_sessions::Binding>) {
         let Some(m) = self.modules.get_mut(serial) else { return };
-        if m.shown.get(&target).is_some_and(|old| *old == jpeg) {
+        if m.shown.get(&target).is_some_and(|old| *old == jpeg)
+            && m.source_displays.get(&target).and_then(|d| d.binding()) == binding.as_ref()
+        {
             return;
         }
         m.shown.insert(target, jpeg.clone());
         let it = if target == TARGET_DIAL { ImageTarget::Dial } else { ImageTarget::Key(target) };
-        let _ = m.tx.send(DeviceCmd::Image { target: it, jpeg: jpeg.clone() });
+        m.source_displays.remove(&target);
+        let written = binding.map(|b| m.source_displays.entry(target).or_default().begin(b));
+        let _ = m.tx.send(DeviceCmd::Image { target: it, jpeg: jpeg.clone(), written });
         let key = (serial.to_owned(), target);
         self.snapshot.lock().unwrap().displays.insert(key.clone(), jpeg.clone());
         if throttle && self.display_sent.get(&key).is_some_and(|t| t.elapsed() < DISPLAY_EVERY) {
@@ -2107,6 +2225,10 @@ impl Controller {
         self.sampled.retain(|w, _| needed.contains(w));
         self.live = live;
         let slots = self.session_slots();
+        for w in &needed {
+            self.set_timer_live(w, now);
+        }
+        self.schedule_timers(&needed, now);
         for w in needed {
             self.set_session_live(w, slots);
         }
@@ -2218,7 +2340,7 @@ impl Controller {
         for (control, index, event, value) in events {
             log::debug!("{control} {index} {event} {value:?}");
             let Some(target) = Control::of_input(control, index) else { continue };
-            if self.power.consume(serial, target, event, at, initial) {
+            if self.consume_wake(serial, target, event, at, initial) {
                 continue;
             }
             let claim = self.claims.owner(target);
@@ -2234,16 +2356,77 @@ impl Controller {
             if claim.is_some() || self.paused {
                 continue;
             }
+            if self.source_input(serial, control, index, event, at) {
+                continue;
+            }
             if control == "dial" && self.dial_input(serial, event) {
                 continue;
             }
-            if let Some(action) = self.binding(serial, control, index, event) {
-                if self.navigate_lane(serial, &action) {
-                    continue;
-                }
-                let coalesce = (control == "fader").then(|| format!("{serial}/fader{index}"));
-                self.run_action(action, value, coalesce);
+            if control == "key" && self.key_input(serial, index, event) {
+                continue;
             }
+            if let Some(action) = self.binding(serial, control, index, event) {
+                let coalesce = (control == "fader").then(|| format!("{serial}/fader{index}"));
+                self.run_bound(serial, action, value, coalesce);
+            }
+        }
+    }
+
+    /// How long a key or the dial is held before `long_press` runs.
+    fn long_press(&self) -> Duration {
+        Duration::from_millis(self.config.long_press_ms.unwrap_or(LONG_PRESS_MS))
+    }
+
+    /// Keys with a `long_press`; whether this took the event.
+    fn key_input(&mut self, serial: &str, index: u8, event: &str) -> bool {
+        let held = self.key_holds.iter().position(|h| h.serial == serial && h.index == index);
+        let held = held.map(|i| self.key_holds.remove(i));
+        match event {
+            "down" => {
+                let Some(k) = self.key_ref(serial, index) else { return false };
+                let Some(long) = k.long_press.clone() else { return false };
+                let (press, release) = (k.press.clone(), k.release.clone());
+                let serial = serial.to_owned();
+                self.key_holds.push(KeyHold { serial, index, since: Instant::now(), fired: false, press, release, long });
+                true
+            }
+            "up" => {
+                let Some(h) = held else { return false };
+                if !h.fired {
+                    for action in [h.press, h.release].into_iter().flatten() {
+                        self.run_bound(serial, action, None, None);
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Run the long press of every key held long enough.
+    fn advance_key_holds(&mut self, now: Instant, long: Duration) {
+        let claims = &self.claims;
+        self.key_holds.retain(|h| claims.owner(Control::Key(h.index)).is_none());
+        let mut due = Vec::new();
+        for h in self.key_holds.iter_mut().filter(|h| !h.fired && now >= h.since + long) {
+            h.fired = true;
+            due.push((h.serial.clone(), h.long.clone()));
+        }
+        for (serial, action) in due {
+            self.run_bound(&serial, action, None, None);
+        }
+    }
+
+    /// Keys still down run nothing more: their bindings are stale.
+    fn call_off_key_holds(&mut self) {
+        self.key_holds.iter_mut().for_each(|h| h.fired = true);
+    }
+
+    /// Run the action bound to a control of module `serial`: paging stays on a keypad with pages
+    /// of its own.
+    fn run_bound(&mut self, serial: &str, action: Action, value: Option<u8>, coalesce: Option<String>) {
+        if !self.navigate_lane(serial, &action) {
+            self.run_action(action, value, coalesce);
         }
     }
 
@@ -2327,6 +2510,7 @@ impl Controller {
         match &action {
             Action::Session(slot) => self.bring_up(*slot),
             Action::Sessions(dir) => self.scroll_sessions(dir),
+            Action::Timer(t) => self.run_timer(t, Instant::now()),
             _ if self.navigate(&action) => {}
             _ => {
                 let audio = match &action {
@@ -2558,15 +2742,19 @@ impl Reporter {
             remote: false,
             reported: Instant::now(),
             detail: Default::default(),
+            note: None,
         };
         *seq += 1;
         r
     }
 
     /// Set the status; whether it changed. `seq` stamps the change (`Controller::reports`).
+    /// Ready ends the turn on every path (hook, session file, timeout), and with it what the
+    /// agent said it was doing.
     fn set(&mut self, status: Status, seq: &mut u64) -> bool {
+        let cleared = status == Status::Ready && self.note.take().is_some();
         if self.status == status {
-            return false;
+            return cleared;
         }
         self.status = status;
         self.changed = *seq;
@@ -2931,6 +3119,42 @@ press = { page = "One" }
     }
 
     #[test]
+    fn agent_notes_last_until_the_turn_ends() {
+        use masterhub_core::ipc::SessionNote;
+        let mut c = controller("[[profile]]\nname = \"A\"\n");
+        let status = |c: &mut Controller, s: Status| {
+            c.handle(Msg::SetStatus { source: "claude:a".into(), status: Some(s), pid: None, background: false, detail: None })
+        };
+        let note = |c: &Controller| c.snapshot.lock().unwrap().sessions.first().and_then(|s| s.note.clone());
+        // A note for a session the service does not know is dropped.
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(SessionNote { text: "x".into(), ..Default::default() }) });
+        assert!(c.statuses.is_empty());
+        status(&mut c, Status::Working);
+        let fixing = SessionNote { text: "Fixing the tilt test".into(), done: Some(1), total: Some(3) };
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(fixing.clone()) });
+        assert_eq!(note(&c), Some(fixing.clone()));
+        // Tool calls and questions keep it; the end of the turn clears it.
+        status(&mut c, Status::Working);
+        status(&mut c, Status::Attention);
+        assert_eq!(note(&c), Some(fixing));
+        status(&mut c, Status::Ready);
+        assert_eq!(note(&c), None);
+        // A late note must also disappear on a repeated Ready event.
+        let r = c.statuses.get_mut("claude:a").unwrap();
+        r.note = Some(SessionNote::default());
+        assert!(r.set(Status::Ready, &mut 0));
+        assert!(!r.set(Status::Ready, &mut 0));
+        assert!(r.note.is_none());
+        // Ready without a hook (the session file went idle, or a timeout) ends the turn too.
+        c.handle(Msg::SetNote { source: "claude:a".into(), note: Some(SessionNote { text: "x".into(), ..Default::default() }) });
+        let r = c.statuses.get_mut("claude:a").unwrap();
+        r.set(Status::Working, &mut 0);
+        assert!(r.note.is_some());
+        r.set(Status::Ready, &mut 0);
+        assert!(r.note.is_none());
+    }
+
+    #[test]
     fn session_pages() {
         // 13 keys a page.
         assert_eq!(page_start(0, 30, 13), 0);
@@ -3089,6 +3313,64 @@ apps = ["*ghostty"]
     }
 
     #[test]
+    fn key_long_press() {
+        let toml = r#"
+long_press_ms = 900
+[[profile]]
+name = "One"
+[[profile.page]]
+name = "Main"
+[[profile.page.key]]
+index = 0
+press = { profile = "Two" }
+long_press = { profile = "Three" }
+[[profile.page.key]]
+index = 1
+long_press = { profile = "Three" }
+[[profile.page.key]]
+index = 2
+press = { profile = "Two" }
+[[profile]]
+name = "Two"
+[[profile]]
+name = "Three"
+"#;
+        let mut c = controller(toml);
+        // Tapped: nothing on the way down, the press on release.
+        assert!(c.key_input("", 0, "down"));
+        assert_eq!(c.profile_name(), Some("One"));
+        assert!(c.key_input("", 0, "up"));
+        assert_eq!(c.profile_name(), Some("Two"));
+
+        // Held, with a second key down at the same time: each long press runs once, after
+        // `long_press_ms`, and the releases do nothing.
+        c.run_action(Action::Profile("One".into()), None, None);
+        assert!(c.key_input("", 0, "down"));
+        assert!(c.key_input("", 1, "down"));
+        let since = c.key_holds[1].since;
+        c.advance_timers(since + Duration::from_millis(LONG_PRESS_MS));
+        assert_eq!(c.profile_name(), Some("One"));
+        c.advance_timers(since + Duration::from_millis(900));
+        assert_eq!(c.profile_name(), Some("Three"));
+        assert!(c.key_holds.iter().all(|h| h.fired));
+        assert!(c.key_input("", 0, "up"));
+        assert!(c.key_input("", 1, "up"));
+        assert_eq!(c.profile_name(), Some("Three"));
+        assert!(c.key_holds.is_empty());
+
+        // Paused while held: called off.
+        c.run_action(Action::Profile("One".into()), None, None);
+        assert!(c.key_input("", 0, "down"));
+        c.call_off_key_holds();
+        assert!(c.key_input("", 0, "up"));
+        assert_eq!(c.profile_name(), Some("One"));
+
+        // Without a long press a key is left to the usual bindings.
+        assert!(!c.key_input("", 2, "down"));
+        assert!(!c.key_input("", 2, "up"));
+    }
+
+    #[test]
     fn dial_long_press() {
         let toml = r#"
 [[setup]]
@@ -3112,7 +3394,7 @@ dial = { press = { page = "next" } }
         let since = c.dial_hold.as_ref().unwrap().since;
         c.advance_timers(since + Duration::from_millis(599));
         assert_eq!(c.active_setup().name, "A");
-        c.advance_timers(since + LONG_PRESS);
+        c.advance_timers(since + Duration::from_millis(LONG_PRESS_MS));
         assert_eq!((c.active_setup().name.as_str(), c.profile_name()), ("B", Some("Two")));
         assert!(c.dial_input("", "up"));
         assert_eq!(c.profile_name(), Some("Two"));
@@ -3246,6 +3528,13 @@ cw = { volume = { level = "+2", app = "discord" } }
         c.handle(Msg::Conditions(HashMap::from([(discord, true)])));
         assert_eq!(c.active_rule(&rules, LedZone::Knob(0)).unwrap().color, Color::parse("#ff0000"));
         assert!(c.active_rule(&rules, LedZone::Knob(1)).is_none());
+
+        let mut leds = c.leds_for("");
+        leds.knob_mute_color = Color::parse("#ff8080");
+        let custom = c.led_rules(&leds, "");
+        assert_eq!(c.active_rule(&custom, LedZone::Knob(0)).unwrap().color, leds.knob_mute_color);
+        leds.knob_mute_red = Some(false);
+        assert!(c.active_rule(&c.led_rules(&leds, ""), LedZone::Knob(0)).is_none());
     }
 
     #[test]

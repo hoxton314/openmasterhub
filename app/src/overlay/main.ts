@@ -3,11 +3,11 @@
 
 import { mount } from 'svelte';
 import '../app.css';
-import { applyCached, initTheme, loadUserThemes } from '../lib/theme/theme.svelte';
+import { applyCached, initTheme, followUserThemes } from '../lib/theme/theme.svelte';
 import Overlay from './Overlay.svelte';
 
 applyCached();
 initTheme();
-void loadUserThemes();
+void followUserThemes();
 
 export default mount(Overlay, { target: document.getElementById('app')! });

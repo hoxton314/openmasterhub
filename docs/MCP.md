@@ -79,7 +79,7 @@ Edit (each change is saved at once):
 | `put_setup`, `delete_setup` | Add, replace or (with `merge`) update a setup; remove one |
 | `put_config` | Replace the whole config (the structured tools are preferred) |
 
-`set_*` and `put_setup` replace the piece they name; with `merge: true` they lay the given
+The configuration tools `set_*` and `put_setup` replace the piece they name; with `merge: true` they lay the given
 fields over the current ones and a `null` field removes it. Controls and actions use the same
 shapes as the config file ([`examples/config.toml`](../examples/config.toml)), as JSON, e.g.
 `{"label": "Mute", "press": {"keys": "ctrl+shift+m"}}`; the tool schemas list every field.
@@ -104,6 +104,18 @@ Live (change what the hub shows, not the config): `switch_setup`, `switch_profil
   set up, as you would a script it wrote: `get_profile` and the app's editor show every binding.
 - Saving rewrites the file the same way the app does: comments in a hand-edited config are not
   kept. Back it up first (Settings › Config file › Back up now) if they matter.
+
+## Session progress
+
+Call `set_status` with a short note such as
+`{"text":"Testing profiles","done":3,"total":5}`. Omit both counts for text
+alone. Keep the note to one line of at most 160 characters.
+The note clears when the turn ends or when you send `{"text":null}`.
+
+The service must recognize the session that launched this MCP server.
+Currently [Claude Code](CLAUDE_CODE.md#a-session-on-the-dial) provides that
+identity through its session files.
+The agent cannot choose a target session or change permission state.
 
 ## How it works
 

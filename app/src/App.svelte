@@ -18,13 +18,13 @@
   import ServiceState from './components/status/ServiceState.svelte';
   import UpdateNotice from './components/updates/UpdateNotice.svelte';
   import { connect, handleUndoKeys, hub } from './lib/hub.svelte';
-  import { loadUserThemes } from './lib/theme/theme.svelte';
+  import { followUserThemes } from './lib/theme/theme.svelte';
   import { loadCachedLibrary, syncLibrary } from './lib/templates/sync.svelte';
   import { ui } from './lib/ui.svelte';
   import { checkForUpdates } from './lib/updates.svelte';
 
   connect();
-  loadUserThemes();
+  followUserThemes();
   // Templates merged since this build: the remembered set at once, then a fresh check.
   loadCachedLibrary();
   void syncLibrary();

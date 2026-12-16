@@ -335,10 +335,8 @@ fn game_pid(exe: &str) -> Option<u32> {
 /// The running game's process id, by its exe name (`tasklist`).
 #[cfg(windows)]
 fn game_pid(exe: &str) -> Option<u32> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let filter = format!("IMAGENAME eq {exe}");
-    let out = std::process::Command::new("tasklist").args(["/FI", &filter, "/FO", "CSV", "/NH"]).creation_flags(CREATE_NO_WINDOW).output().ok()?;
+    let out = crate::process::command("tasklist").args(["/FI", &filter, "/FO", "CSV", "/NH"]).output().ok()?;
     // "deadlock.exe","1234","Console","1","1,234 K"
     String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.split('"').nth(3)?.parse().ok())
 }

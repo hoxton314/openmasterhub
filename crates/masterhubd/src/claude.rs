@@ -238,6 +238,36 @@ fn claude_pid() -> Option<u32> {
     None
 }
 
+pub fn own_session_source() -> Option<String> {
+    let mut pid = std::process::id();
+    for _ in 0..8 {
+        pid = parent_of(pid)?;
+        if let Some(file) = SessionFile::of(pid)
+            && file.pid.is_none_or(|owner| owner == pid)
+            && same_process(pid, file.proc_start.as_deref())
+            && let Some(id) = file.session_id
+        {
+            return Some(format!("claude:{id}"));
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn parent_of(pid: u32) -> Option<u32> {
+    process_table().get(&pid).map(|(parent, _)| *parent).filter(|&p| p != 0)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn parent_of(pid: u32) -> Option<u32> {
+    crate::focus::parent_pid(pid).filter(|&p| p > 1)
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+fn parent_of(_pid: u32) -> Option<u32> {
+    None
+}
+
 /// What Claude Code writes about a running session to `~/.claude/sessions/<pid>.json`. Not a
 /// documented format, so every field is optional.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize)]

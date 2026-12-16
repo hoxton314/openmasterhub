@@ -19,9 +19,16 @@ pub struct Config {
     /// LCD backlight, 0..=100: one level for keypad and dial, or `{ keypad, dial }`.
     #[serde(default)]
     pub backlight: Backlight,
+    /// Blank displays and LEDs after this many minutes without hub input (unset or zero disables).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_minutes: Option<u16>,
     /// Follow Hyprland monitor power and let hub input wake the monitors.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hyprland_dpms: bool,
+    /// How long a key or the dial is held before its `long_press` action runs, in ms
+    /// ([`LONG_PRESS_MS`] when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_press_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Leds::is_empty")]
     pub leds: Leds,
     /// Base LED colours for tool status, such as Claude Code sessions (`masterhubd claude-hook`).
@@ -56,6 +63,9 @@ pub struct Config {
     /// OBS Studio's websocket server, for `obs` actions and widgets.
     #[serde(default, skip_serializing_if = "ObsSettings::is_empty")]
     pub obs: ObsSettings,
+    /// Home Assistant's websocket API, for `homeassistant` actions, widgets and conditions.
+    #[serde(default, skip_serializing_if = "HaSettings::is_empty")]
+    pub homeassistant: HaSettings,
 }
 
 impl Default for Config {
@@ -64,7 +74,9 @@ impl Default for Config {
             app: AppSettings::default(),
             font: None,
             backlight: Backlight::default(),
+            idle_minutes: None,
             hyprland_dpms: false,
+            long_press_ms: None,
             leds: Leds::default(),
             status: StatusLeds::default(),
             orientation: Orientation::Auto,
@@ -75,6 +87,7 @@ impl Default for Config {
             profiles: Vec::new(),
             audio_groups: Vec::new(),
             obs: ObsSettings::default(),
+            homeassistant: HaSettings::default(),
         }
     }
 }
@@ -422,7 +435,7 @@ impl<'a> Controls<'a> {
 
     pub fn actions(&self) -> impl Iterator<Item = &'a Action> + use<'a> {
         self.keys()
-            .flat_map(|k| [&k.press, &k.release])
+            .flat_map(|k| [&k.press, &k.release, &k.long_press])
             .chain(self.dial.into_iter().flat_map(|d| [&d.cw, &d.ccw, &d.press, &d.release, &d.long_press]))
             .chain(self.faders.iter().map(|f| &f.change))
             .chain(self.knobs.iter().flat_map(|k| [&k.cw, &k.ccw, &k.press, &k.release]))
@@ -462,9 +475,12 @@ pub struct Leds {
     /// Knob rings show the volume level of their turn action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob_volume: Option<bool>,
-    /// Knob rings turn red while their volume target is muted.
+    /// Knob rings change colour while their volume target is muted (default red).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knob_mute_red: Option<bool>,
+    /// Override the colour used by knob_mute_red.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knob_mute_color: Option<Color>,
     /// `[[leds.rule]]`: LEDs that change while a condition holds. A profile's list replaces
     /// the global one; for the same LED a later rule wins.
     #[serde(default, rename = "rule", skip_serializing_if = "Option::is_none")]
@@ -529,6 +545,7 @@ impl Leds {
         };
         self.knob_volume = o.knob_volume.or(self.knob_volume);
         self.knob_mute_red = o.knob_mute_red.or(self.knob_mute_red);
+        self.knob_mute_color = o.knob_mute_color.or(self.knob_mute_color);
         self.rules = o.rules.clone().or(self.rules.take());
     }
 }
@@ -642,6 +659,9 @@ impl Backlight {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StatusLeds {
+    /// Include waiting sessions from connected providers in Base attention.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub source_attention: bool,
     pub enabled: bool,
     /// Something waits for an answer; flashes.
     pub attention: Color,
@@ -682,6 +702,7 @@ impl Default for StatusLeds {
     fn default() -> Self {
         Self {
             enabled: true,
+            source_attention: false,
             attention: Color(Rgb::new(0xff, 0x40, 0x00)),
             ready: Color(Rgb::new(0x00, 0xff, 0x40)),
             working: Color(Rgb::new(0x00, 0x60, 0xff)),
@@ -720,6 +741,10 @@ impl<T: Clone> OneOrMany<T> {
 pub struct Face {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// A built-in icon by its Lucide name (see [`crate::icons`]), drawn in `text_color` when
+    /// there is no image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// PNG/JPEG, or a GIF which is animated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<PathBuf>,
@@ -742,7 +767,9 @@ impl Face {
     pub fn over(&self, base: &Face) -> Face {
         Face {
             label: self.label.clone().or_else(|| base.label.clone()),
-            image: self.image.clone().or_else(|| base.image.clone()),
+            icon: self.icon.clone().or_else(|| base.icon.clone()),
+            // An icon of its own replaces the picture underneath, which would hide it.
+            image: self.image.clone().or_else(|| base.image.clone().filter(|_| self.icon.is_none())),
             background: self.background.or(base.background),
             text_color: self.text_color.or(base.text_color),
             widget: self.widget.clone().or_else(|| base.widget.clone()),
@@ -760,8 +787,8 @@ fn face_now(face: &Face, when: Option<&Condition>, active: Option<&Face>, on: im
 }
 
 /// When a key's or the dial's `active` face, or an LED rule, applies:
-/// `{ muted = { input = "default" } }`, `{ obs = { show = "record" } }` or
-/// `{ command = "pgrep -x obs" }`.
+/// `{ muted = { input = "default" } }`, `{ obs = { show = "record" } }`,
+/// `{ homeassistant = { entity = "light.desk" } }` or `{ command = "pgrep -x obs" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "ConditionRepr", into = "ConditionRepr")]
 pub enum Condition {
@@ -770,6 +797,9 @@ pub enum Condition {
     Muted(AudioTarget),
     /// While an `obs` widget with the same `show` and `name` would light up.
     Obs { show: ObsShow, name: Option<String> },
+    /// While a Home Assistant entity is in `state`, or without one, while a `homeassistant`
+    /// widget for it would light up (on, open, playing, home, ...).
+    HomeAssistant { entity: String, state: Option<String> },
     /// While a shell command exits with 0, checked every [`Condition::COMMAND_EVERY_SECS`].
     Command(String),
 }
@@ -795,6 +825,8 @@ struct ConditionRepr {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     obs: Option<ObsConditionRepr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    homeassistant: Option<HaConditionRepr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     command: Option<String>,
 }
 
@@ -819,15 +851,24 @@ struct ObsConditionRepr {
     name: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HaConditionRepr {
+    entity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
+}
+
 impl TryFrom<ConditionRepr> for Condition {
     type Error = String;
     fn try_from(r: ConditionRepr) -> Result<Self, String> {
         let muted = r.muted.map(|m| TargetKeys { output: m.output, input: m.input, app: m.app, group: m.group }.try_into().map(Self::Muted));
         let obs = r.obs.map(|o| Ok(Self::Obs { show: o.show, name: o.name.filter(|n| !n.is_empty()) }));
-        let mut all = [muted, obs, r.command.map(|c| Ok(Self::Command(c)))].into_iter().flatten();
-        let first = all.next().ok_or("when: set one of muted, obs and command")?;
+        let ha = r.homeassistant.map(|h| Ok(Self::HomeAssistant { entity: h.entity, state: h.state.filter(|s| !s.is_empty()) }));
+        let mut all = [muted, obs, ha, r.command.map(|c| Ok(Self::Command(c)))].into_iter().flatten();
+        let first = all.next().ok_or("when: set one of muted, obs, homeassistant and command")?;
         if all.next().is_some() {
-            return Err("when: use only one of muted, obs and command".into());
+            return Err("when: use only one of muted, obs, homeassistant and command".into());
         }
         first
     }
@@ -841,6 +882,7 @@ impl From<Condition> for ConditionRepr {
                 Self { muted: Some(MutedRepr { output: k.output, input: k.input, app: k.app, group: k.group }), ..Self::default() }
             }
             Condition::Obs { show, name } => Self { obs: Some(ObsConditionRepr { show, name }), ..Self::default() },
+            Condition::HomeAssistant { entity, state } => Self { homeassistant: Some(HaConditionRepr { entity, state }), ..Self::default() },
             Condition::Command(c) => Self { command: Some(c), ..Self::default() },
         }
     }
@@ -882,6 +924,25 @@ impl std::ops::Deref for FaceWidget {
     }
 }
 
+/// Which sessions occupy the slots of a provider widget.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionView {
+    #[default]
+    All,
+    Recent,
+    Attention,
+}
+
+fn check_session_press(face: &Face, active: Option<&Face>, bound: bool) -> Result<()> {
+    if bound && std::iter::once(face).chain(active).any(|f| {
+        matches!(f.widget.as_ref().map(|w| &w.widget), Some(Widget::AgentSession { navigate: true, .. }))
+    }) {
+        bail!("agent_session navigation requires unbound press, release and long press");
+    }
+    Ok(())
+}
+
 /// Live data drawn on a key or the dial.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -906,16 +967,41 @@ pub enum Widget {
         #[serde(default)]
         slot: u8,
     },
+    /// A session published on the local socket. Navigation is opt-in.
+    AgentSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+        #[serde(default)]
+        view: SessionView,
+        #[serde(default)]
+        slot: u8,
+        #[serde(default)]
+        navigate: bool,
+    },
     /// OBS Studio state over obs-websocket (see [`ObsShow`]). `name`: a scene or an input.
     Obs {
         show: ObsShow,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// A stopwatch, or with `duration` (seconds) a countdown, run by `timer` actions. Widgets
+    /// and actions with the same `name` share one timer.
+    Timer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration: Option<u32>,
+    },
+    /// A Home Assistant entity's state: lit while on (a light in its own colour), a sensor's
+    /// value with its unit. The caption is the entity's friendly name.
+    #[serde(rename = "homeassistant")]
+    HomeAssistant { entity: String },
 }
 
 impl Widget {
-    pub const ALL: [Widget; 10] = [
+    pub const ALL: [Widget; 13] = [
         Widget::Clock { format: None },
         Widget::CpuUsage,
         Widget::CpuTemp,
@@ -925,7 +1011,10 @@ impl Widget {
         Widget::Volume,
         Widget::NowPlaying,
         Widget::ClaudeSession { slot: 0 },
+        Widget::AgentSession { provider: None, instance: None, view: SessionView::All, slot: 0, navigate: false },
         Widget::Obs { show: ObsShow::Scene, name: None },
+        Widget::Timer { name: None, duration: None },
+        Widget::HomeAssistant { entity: String::new() },
     ];
 
     pub fn title(&self) -> &'static str {
@@ -939,7 +1028,10 @@ impl Widget {
             Self::Volume => "Volume",
             Self::NowPlaying => "Now playing",
             Self::ClaudeSession { .. } => "Claude Code session",
+            Self::AgentSession { .. } => "Agent session",
             Self::Obs { .. } => "OBS",
+            Self::Timer { .. } => "Timer",
+            Self::HomeAssistant { .. } => "Home Assistant",
         }
     }
 }
@@ -955,6 +1047,10 @@ pub struct KeyConfig {
     pub press: Option<Action>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<Action>,
+    /// Runs when the key is held for `long_press_ms`. With it set, `press` and `release` wait
+    /// for the key to come up and run only if it was let go sooner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_press: Option<Action>,
     /// While this holds, the fields `active` sets replace the face's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<Condition>,
@@ -964,8 +1060,13 @@ pub struct KeyConfig {
 
 impl KeyConfig {
     pub fn new(index: u8) -> Self {
-        Self { index, face: Face::default(), press: None, release: None, when: None, active: None }
+        Self { index, face: Face::default(), press: None, release: None, long_press: None, when: None, active: None }
     }
+}
+
+/// A timer widget with a duration outside what is accepted.
+fn bad_countdown(face: &Face) -> bool {
+    matches!(face.widget.as_ref().map(|w| &w.widget), Some(Widget::Timer { duration: Some(d), .. }) if *d == 0 || *d > MAX_TIMER_SECS)
 }
 
 /// A key on every page (`Config::pinned`).
@@ -1034,6 +1135,7 @@ impl Face {
     /// Any field set (an empty label counts as unset).
     pub fn is_set(&self) -> bool {
         self.label.as_deref().is_some_and(|l| !l.is_empty())
+            || self.icon.is_some()
             || self.image.is_some()
             || self.background.is_some()
             || self.text_color.is_some()
@@ -1046,7 +1148,7 @@ impl Face {
 impl KeyConfig {
     /// Sets anything beyond its index; an entry that does not falls through to the base.
     pub fn is_set(&self) -> bool {
-        self.press.is_some() || self.release.is_some() || self.face.is_set() || self.when.is_some()
+        self.press.is_some() || self.release.is_some() || self.long_press.is_some() || self.face.is_set() || self.when.is_some()
     }
 
     /// The face to draw: `active` over the face while `when` holds (`on` tells).
@@ -1321,6 +1423,11 @@ pub enum Action {
     /// Media player: `"playpause"`, `"play"`, `"pause"`, `"stop"`, `"next"` or `"prev"`, or
     /// `{ command, player }` to pick the player (see [`MediaAction`]).
     Media(MediaAction),
+    /// Stopwatch or countdown: `"toggle"` (start or pause) or `"reset"`, or
+    /// `{ command, name }` for a named timer (see `Widget::Timer`).
+    Timer(TimerAction),
+    /// Control Home Assistant over its websocket API (see [`HaAction`] and [`HaSettings`]).
+    HomeAssistant(HaAction),
 }
 
 /// A `keys` action: a combination tapped (`"ctrl+c"`, `"o@700"`) or held (`{ combo, hold }`).
@@ -1495,6 +1602,131 @@ impl ObsSettings {
     }
 }
 
+/// How long `long_press` waits when `long_press_ms` is unset.
+pub const LONG_PRESS_MS: u64 = 600;
+/// What `long_press_ms` accepts.
+pub const LONG_PRESS_RANGE_MS: std::ops::RangeInclusive<u64> = 200..=5000;
+/// A `homeassistant` action: one service call to Home Assistant over its websocket API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum HaAction {
+    /// Toggle an entity (`homeassistant.toggle`): a light, switch, fan, cover, script, ...
+    Toggle(String),
+    /// Turn an entity on (`homeassistant.turn_on`); also activates scenes and runs scripts.
+    TurnOn(String),
+    /// Turn an entity off (`homeassistant.turn_off`).
+    TurnOff(String),
+    /// A light's brightness: `"+10"`/`"-10"` steps, `"40"` sets it, `"{value}"` follows a fader.
+    Brightness(HaLevel),
+    /// A media player's volume, with `level` as for `brightness`.
+    Volume(HaLevel),
+    /// A cover's position (blinds, shades, garage doors): 100 is open, 0 closed; `level` as
+    /// for `brightness`.
+    Position(HaLevel),
+    /// Stop a moving cover (`cover.stop_cover`).
+    Stop(String),
+    /// Any service, e.g. `{ service = "media_player.media_next_track", entity = "media_player.tv" }`.
+    Call(HaCall),
+}
+
+impl HaAction {
+    /// Entities and services must look like `domain.name`, levels must parse.
+    pub fn validate(&self) -> Result<()> {
+        let entity = |what: &str, e: &str| {
+            if !is_ha_id(e) {
+                bail!("homeassistant {what}: {e:?} is not an entity id like \"light.desk\"");
+            }
+            Ok(())
+        };
+        let level = |what: &str, l: &HaLevel| {
+            entity(what, &l.entity)?;
+            if VolumeChange::parse(&l.level, None).is_none() {
+                bail!("homeassistant {what} {:?} must be like \"+10\", \"-10\", \"40\" or \"{{value}}\"", l.level);
+            }
+            Ok(())
+        };
+        match self {
+            Self::Toggle(e) => entity("toggle", e),
+            Self::TurnOn(e) => entity("turn_on", e),
+            Self::TurnOff(e) => entity("turn_off", e),
+            Self::Brightness(l) => level("brightness", l),
+            Self::Volume(l) => level("volume", l),
+            Self::Position(l) => level("position", l),
+            Self::Stop(e) => entity("stop", e),
+            Self::Call(c) => {
+                if !is_ha_id(&c.service) {
+                    bail!("homeassistant call: {:?} is not a service like \"light.turn_on\"", c.service);
+                }
+                match &c.entity {
+                    Some(e) => entity("call", e),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+}
+
+/// `domain.object_id`: Home Assistant entity ids and services.
+fn is_ha_id(s: &str) -> bool {
+    let Some((domain, rest)) = s.split_once('.') else { return false };
+    let ok = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ok(domain) && ok(rest)
+}
+
+/// An entity and a `level` as for `volume`: `"+10"`/`"-10"`, `"40"` or `"{value}"` (a fader).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HaLevel {
+    pub entity: String,
+    pub level: String,
+}
+
+/// A service call: `service` is `domain.service`; `data` goes into the call as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HaCall {
+    pub service: String,
+    /// The target entity, if the service takes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// Where Home Assistant listens, and a long-lived access token (Profile → Security).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HaSettings {
+    /// Home Assistant's address: `http://host:8123` or the websocket URL
+    /// `ws://host:8123/api/websocket`. Default `http://homeassistant.local:8123`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+impl HaSettings {
+    pub const DEFAULT_URL: &str = "http://homeassistant.local:8123";
+
+    pub fn is_empty(&self) -> bool {
+        self.url.is_none() && self.token.is_none()
+    }
+
+    /// The websocket URL: `http(s)://` becomes `ws(s)://`, and `/api/websocket` is added to
+    /// an address without a path.
+    pub fn ws_url(&self) -> String {
+        let url = self.url.as_deref().map(str::trim).filter(|u| !u.is_empty()).unwrap_or(Self::DEFAULT_URL);
+        let url = url.trim_end_matches('/');
+        let (scheme, rest) = match url.split_once("://") {
+            Some(("http", r)) => ("ws", r),
+            Some(("https", r)) => ("wss", r),
+            Some((s, r)) => (s, r),
+            None => ("ws", url),
+        };
+        if rest.contains('/') { format!("{scheme}://{rest}") } else { format!("{scheme}://{rest}/api/websocket") }
+    }
+}
+
 /// The longest `keys` hold accepted (ms): the service waits it out on its actions thread.
 pub const MAX_HOLD_MS: u64 = 3000;
 
@@ -1531,6 +1763,66 @@ impl From<String> for KeysAction {
         Self::Tap(combo)
     }
 }
+
+/// What a `timer` action does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimerCommand {
+    /// Start, or pause a running timer. A finished countdown goes back to its full time.
+    Toggle,
+    /// Stop and go back to the start.
+    Reset,
+}
+
+/// A `timer` action: a command for the timer called `name` (none: the unnamed one).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "TimerRepr", into = "TimerRepr")]
+pub struct TimerAction {
+    pub command: TimerCommand,
+    pub name: Option<String>,
+}
+
+impl From<TimerCommand> for TimerAction {
+    fn from(command: TimerCommand) -> Self {
+        Self { command, name: None }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum TimerRepr {
+    Short(TimerCommand),
+    Long(TimerTable),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimerTable {
+    command: TimerCommand,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+impl From<TimerRepr> for TimerAction {
+    fn from(r: TimerRepr) -> Self {
+        match r {
+            TimerRepr::Short(command) => command.into(),
+            TimerRepr::Long(t) => Self { command: t.command, name: t.name },
+        }
+    }
+}
+
+impl From<TimerAction> for TimerRepr {
+    fn from(a: TimerAction) -> Self {
+        match a.name {
+            None => Self::Short(a.command),
+            name => Self::Long(TimerTable { command: a.command, name }),
+        }
+    }
+}
+
+/// The longest countdown, seconds (99:59:59).
+pub const MAX_TIMER_SECS: u32 = 359_999;
 
 /// A `pin` action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1959,9 +2251,13 @@ impl Config {
                     0 => p.name.clone(),
                     i => format!("{} (module {})", p.name, p.modules[i - 1].name.as_deref().unwrap_or(&p.modules[i - 1].serial)),
                 };
+                if let Some(d) = set.dial {
+                    check_session_press(&d.face, d.active.as_ref(), d.press.is_some() || d.release.is_some() || d.long_press.is_some())?;
+                }
                 for page in set.pages.iter().chain(set.folders) {
                     let mut seen = [false; 15];
                     for k in &page.keys {
+                        check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some() || k.long_press.is_some())?;
                         if k.index > 14 {
                             bail!("{who}/{}: key index {} out of range 0..=14", page.name, k.index);
                         }
@@ -2007,6 +2303,8 @@ impl Config {
         }
         let mut pinned = std::collections::HashSet::new();
         for p in &self.pinned {
+            let k = &p.key;
+            check_session_press(&k.face, k.active.as_ref(), k.press.is_some() || k.release.is_some() || k.long_press.is_some())?;
             if p.key.index > 14 {
                 bail!("pinned key index {} out of range 0..=14", p.key.index);
             }
@@ -2016,13 +2314,13 @@ impl Config {
             if let Some(e) = p.except.iter().find(|e| !self.profiles.iter().any(|x| &x.name == *e)) {
                 bail!("pinned key {}: profile {e:?} does not exist", p.key.index);
             }
-            for action in [&p.key.press, &p.key.release].into_iter().flatten() {
+            for action in [&p.key.press, &p.key.release, &p.key.long_press].into_iter().flatten() {
                 if matches!(action, Action::Folder(_) | Action::Page(_)) {
                     bail!("pinned key {}: folder and page actions differ per profile; use profile, back or session", p.key.index);
                 }
             }
         }
-        let pinned_actions = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release]).flatten();
+        let pinned_actions = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release, &p.key.long_press]).flatten();
         let setups = self.effective_setups();
         for action in self.profiles.iter().flat_map(Profile::actions).chain(pinned_actions) {
             if let Action::Profile(name) = action
@@ -2046,6 +2344,9 @@ impl Config {
             if let Action::Obs(o) = action {
                 o.validate()?;
             }
+            if let Action::HomeAssistant(h) = action {
+                h.validate()?;
+            }
             let target = match action {
                 Action::Volume(v) => &v.target,
                 Action::Mute(m) => &m.target,
@@ -2056,6 +2357,11 @@ impl Config {
             {
                 bail!("audio group {g:?} does not exist");
             }
+        }
+        if let Some(ms) = self.long_press_ms
+            && !LONG_PRESS_RANGE_MS.contains(&ms)
+        {
+            bail!("long_press_ms {ms} out of range {}..={}", LONG_PRESS_RANGE_MS.start(), LONG_PRESS_RANGE_MS.end());
         }
         self.validate_setups()?;
         for p in &self.pinned {
@@ -2068,9 +2374,34 @@ impl Config {
             if faces.any(|f| f.widget.as_ref().is_some_and(|w| w.refresh == Some(0))) {
                 bail!("{}: widget refresh must be at least 1 second", p.name);
             }
+            if p.control_sets().flat_map(|c| c.faces()).any(bad_countdown) {
+                bail!("{}: timer duration must be 1..={MAX_TIMER_SECS} seconds", p.name);
+            }
         }
         if self.pinned.iter().filter_map(|p| p.key.face.widget.as_ref()).any(|w| w.refresh == Some(0)) {
             bail!("pinned key: widget refresh must be at least 1 second");
+        }
+        if self.pinned.iter().map(|p| &p.key.face).any(bad_countdown) {
+            bail!("pinned key: timer duration must be 1..={MAX_TIMER_SECS} seconds");
+        }
+        Ok(())
+    }
+
+    /// Every `icon` names a built-in one. Kept apart from [`Config::validate`], as
+    /// [`Config::validate_holds`] is: a name a newer set dropped must not stop the service.
+    pub fn validate_icons(&self) -> Result<()> {
+        let profiles = self.profiles.iter().flat_map(|p| {
+            let dials = p.control_sets().filter_map(|c| c.dial).flat_map(|d| [Some(&d.face), d.active.as_ref()]);
+            let keys = p.control_sets().flat_map(|c| c.keys()).flat_map(|k| [Some(&k.face), k.active.as_ref()]);
+            keys.chain(dials).flatten().map(move |f| (p.name.as_str(), f))
+        });
+        let pinned = self.pinned.iter().flat_map(|p| [Some(&p.key.face), p.key.active.as_ref()]).flatten().map(|f| ("pinned key", f));
+        for (place, face) in profiles.chain(pinned) {
+            if let Some(name) = face.icon.as_deref()
+                && !crate::icons::exists(name)
+            {
+                bail!("{place}: no icon called {name:?} (Lucide names, e.g. \"mic\", \"volume-2\")");
+            }
         }
         Ok(())
     }
@@ -2087,7 +2418,7 @@ impl Config {
             }
         }
         for p in &self.pinned {
-            for action in [&p.key.press, &p.key.release].into_iter().flatten() {
+            for action in [&p.key.press, &p.key.release, &p.key.long_press].into_iter().flatten() {
                 if let Action::Keys(k) = action {
                     split_hold(&k.combo()).with_context(|| format!("pinned key {}: keys action", p.key.index))?;
                 }
@@ -2200,11 +2531,43 @@ impl Config {
     pub fn uses_obs(&self) -> bool {
         let pinned = self.pinned.iter().map(|p| &p.key);
         let faces = self.profiles.iter().flat_map(Profile::control_sets).flat_map(|c| c.faces()).chain(pinned.clone().map(|k| &k.face));
-        let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release]).flatten());
+        let actions = self.profiles.iter().flat_map(Profile::actions).chain(pinned.flat_map(|k| [&k.press, &k.release, &k.long_press]).flatten());
         !self.obs.is_empty()
             || self.conditions().any(|c| matches!(c, Condition::Obs { .. }))
             || actions.into_iter().any(|a| matches!(a, Action::Obs(_)))
             || faces.into_iter().any(|f| matches!(f.widget.as_ref().map(|w| &w.widget), Some(Widget::Obs { .. })))
+    }
+}
+
+impl Config {
+    /// Whether anything talks to Home Assistant: a `[homeassistant]` section, a
+    /// `homeassistant` action, widget or condition.
+    pub fn uses_homeassistant(&self) -> bool {
+        !self.homeassistant.is_empty() || !self.ha_entities().is_empty() || self.all_actions().any(|a| matches!(a, Action::HomeAssistant(_)))
+    }
+
+    /// The entities that `homeassistant` widgets and conditions show, sorted, without repeats.
+    pub fn ha_entities(&self) -> Vec<String> {
+        let pinned = self.pinned.iter().map(|p| &p.key);
+        let faces = self.profiles.iter().flat_map(Profile::control_sets).flat_map(|c| c.faces()).chain(pinned.map(|k| &k.face));
+        let widgets = faces.filter_map(|f| match f.widget.as_ref().map(|w| &w.widget) {
+            Some(Widget::HomeAssistant { entity }) => Some(entity),
+            _ => None,
+        });
+        let conditions = self.conditions().filter_map(|c| match c {
+            Condition::HomeAssistant { entity, .. } => Some(entity),
+            _ => None,
+        });
+        let mut all: Vec<String> = widgets.chain(conditions).filter(|e| !e.trim().is_empty()).cloned().collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// Every action: of profiles and pinned keys.
+    fn all_actions(&self) -> impl Iterator<Item = &Action> {
+        let pinned = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release]).flatten();
+        self.profiles.iter().flat_map(Profile::actions).chain(pinned)
     }
 }
 
@@ -2555,6 +2918,19 @@ mod tests {
     }
 
     #[test]
+    fn idle_minutes_is_opt_in() {
+        let parse = |t: &str| Config::parse(t, Path::new("/x"));
+        assert!(!parse("").unwrap().to_toml().unwrap().contains("idle_minutes"));
+        for n in [0, 1, 60, 65535] {
+            let config = parse(&format!("idle_minutes = {n}")).unwrap();
+            assert_eq!(parse(&config.to_toml().unwrap()).unwrap().idle_minutes, Some(n));
+        }
+        for invalid in ["-1", "65536", "1.5", "true"] {
+            assert!(parse(&format!("idle_minutes = {invalid}")).is_err());
+        }
+    }
+
+    #[test]
     fn hyprland_dpms_is_opt_in() {
         let parse = |t: &str| Config::parse(t, Path::new("/x"));
         let default = parse("").unwrap();
@@ -2591,7 +2967,7 @@ mod tests {
         for text in [include_str!("../../../examples/config.toml"), include_str!("../../../examples/starter.toml")] {
             let cfg = Config::parse(text, Path::new("/x")).unwrap();
             let toml = cfg.to_toml().unwrap();
-            for key in ["[app", "[[setup]]", "about =", "except_setups", "blink_on_setup", "knob_volume", "knob_mute_red", "long_press", "fit =", "label_over_image", "refresh ="] {
+            for key in ["[app", "[[setup]]", "about =", "except_setups", "blink_on_setup", "knob_volume", "knob_mute_red", "knob_mute_color", "long_press", "fit =", "label_over_image", "refresh ="] {
                 assert!(!toml.contains(key), "{key} in\n{toml}");
             }
             assert_eq!(Config::parse(&toml, Path::new("/x")).unwrap(), cfg);
@@ -2763,6 +3139,54 @@ mod tests {
 
     /// Without `[[setup]]` the implicit setup picks exactly what `profile_for_app` picks.
     #[test]
+    fn icons() {
+        let toml = |face: &str, active: &str| format!("[[profile]]\nname='A'\n[[profile.page]]\nname='P'\n[[profile.page.key]]\nindex=0\n{face}\nwhen={{command='true'}}\nactive={{{active}}}\n");
+        let cfg = Config::parse(&toml("icon='mic'\nimage='a.png'", "icon='mic-off'"), Path::new(".")).unwrap();
+        assert!(cfg.validate_icons().is_ok());
+        let key = &cfg.profiles[0].pages[0].keys[0];
+        // The second look's icon takes the place of the picture underneath.
+        let on = key.face_now(|_| true);
+        assert_eq!((on.icon.as_deref(), on.image), (Some("mic-off"), None));
+        assert!(key.face_now(|_| false).image.is_some());
+        for (face, active) in [("icon='nope'", "label='x'"), ("icon='mic'", "icon='nope'")] {
+            let cfg = Config::parse(&toml(face, active), Path::new(".")).unwrap();
+            assert!(cfg.validate_icons().is_err(), "{face} {active}");
+        }
+    }
+
+    #[test]
+    fn timers() {
+        let toml = |duration: u32| {
+            format!("[[profile]]\nname='A'\n[[profile.page]]\nname='P'\n[[profile.page.key]]\nindex=0\nwidget={{kind='timer', name='tea', duration={duration}}}\npress={{timer={{command='toggle', name='tea'}}}}\nlong_press={{timer='reset'}}\n")
+        };
+        let cfg = Config::parse(&toml(180), Path::new(".")).unwrap();
+        let key = &cfg.profiles[0].pages[0].keys[0];
+        assert_eq!(key.press, Some(Action::Timer(TimerAction { command: TimerCommand::Toggle, name: Some("tea".into()) })));
+        assert_eq!(key.long_press, Some(Action::Timer(TimerCommand::Reset.into())));
+        // Saved in the form it was written, and read back the same.
+        let saved = cfg.to_toml().unwrap();
+        assert!(saved.contains("timer = \"reset\""), "{saved}");
+        assert_eq!(Config::parse(&saved, Path::new(".")).unwrap(), cfg);
+        assert!(Config::parse(&toml(0), Path::new(".")).is_err());
+        assert!(Config::parse(&toml(MAX_TIMER_SECS + 1), Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn long_press_on_keys() {
+        let toml = |ms: &str, pinned: &str| {
+            format!("{ms}\n[[profile]]\nname='A'\n[[profile.page]]\nname='Main'\n[[profile.page.key]]\nindex=0\nlong_press={{keys='a'}}\n{pinned}")
+        };
+        let cfg = Config::parse(&toml("long_press_ms = 900", ""), Path::new(".")).unwrap();
+        assert_eq!(cfg.long_press_ms, Some(900));
+        // A key with only a long press is set, and the action is counted like the others.
+        assert!(cfg.profiles[0].pages[0].keys[0].is_set());
+        assert_eq!(cfg.profiles[0].actions().count(), 1);
+        assert!(Config::parse(&toml("long_press_ms = 50", ""), Path::new(".")).is_err());
+        assert!(Config::parse(&toml("long_press_ms = 60000", ""), Path::new(".")).is_err());
+        assert!(Config::parse(&toml("", "[[pinned]]\nindex=1\nlong_press={profile='Gone'}\n"), Path::new(".")).is_err());
+    }
+
+    #[test]
     fn holds_are_limited() {
         assert_eq!(split_hold("o").unwrap(), ("o", 0));
         assert_eq!(split_hold("o@700").unwrap(), ("o", 700));
@@ -2801,6 +3225,76 @@ mod tests {
         assert_eq!(Config::default().effective_setups()[0].fallback, None);
         // An implicit setup's name works in setup actions and except_setups.
         assert!(Config::parse("[[pinned]]\nindex=0\npress={setup='Default'}\nexcept_setups=['Default']\n", Path::new("/")).is_ok());
+    }
+
+    #[test]
+    fn homeassistant_actions_widgets_and_conditions() {
+        let text = r##"
+[homeassistant]
+url = "http://ha.lan:8123"
+token = "abc"
+
+[[profile]]
+name = "Home"
+[[profile.page]]
+name = "P"
+[[profile.page.key]]
+index = 0
+widget = { kind = "homeassistant", entity = "light.desk" }
+press = { homeassistant = { toggle = "light.desk" } }
+[[profile.page.key]]
+index = 1
+press = { homeassistant = { turn_on = "scene.movie" } }
+when = { homeassistant = { entity = "alarm_control_panel.home", state = "armed_away" } }
+active = { background = "#ff0000" }
+[[profile.page.key]]
+index = 2
+press = { homeassistant = { call = { service = "light.turn_on", entity = "light.desk", data = { rgb_color = [255, 0, 0], transition = 2 } } } }
+[profile.dial]
+cw = { homeassistant = { brightness = { entity = "light.desk", level = "+10" } } }
+[[profile.fader]]
+index = 0
+change = { homeassistant = { volume = { entity = "media_player.tv", level = "{value}" } } }
+[[profile.knob]]
+index = 0
+cw = { homeassistant = { position = { entity = "cover.office_blind", level = "+5" } } }
+press = { homeassistant = { stop = "cover.office_blind" } }
+"##;
+        let cfg = Config::parse(text, Path::new(".")).unwrap();
+        assert!(cfg.uses_homeassistant());
+        assert_eq!(cfg.homeassistant.ws_url(), "ws://ha.lan:8123/api/websocket");
+        assert_eq!(cfg.ha_entities(), vec!["alarm_control_panel.home".to_owned(), "light.desk".to_owned()]);
+        let key = |i: u8| cfg.profiles[0].pages[0].key(i).unwrap();
+        assert_eq!(key(0).press, Some(Action::HomeAssistant(HaAction::Toggle("light.desk".into()))));
+        assert_eq!(key(0).face.widget.as_ref().unwrap().widget, Widget::HomeAssistant { entity: "light.desk".into() });
+        assert_eq!(key(1).when, Some(Condition::HomeAssistant { entity: "alarm_control_panel.home".into(), state: Some("armed_away".into()) }));
+        let knob = &cfg.profiles[0].knobs[0];
+        assert_eq!(knob.cw, Some(Action::HomeAssistant(HaAction::Position(HaLevel { entity: "cover.office_blind".into(), level: "+5".into() }))));
+        assert_eq!(knob.press, Some(Action::HomeAssistant(HaAction::Stop("cover.office_blind".into()))));
+        let Some(Action::HomeAssistant(HaAction::Call(c))) = &key(2).press else { panic!() };
+        assert_eq!(c.data.as_ref().unwrap()["rgb_color"], serde_json::json!([255, 0, 0]));
+        // Round trip.
+        let back = toml::to_string(&cfg).unwrap();
+        assert_eq!(Config::parse(&back, Path::new(".")).unwrap(), cfg);
+        // The same action as JSON (run_action, MCP).
+        let a: Action = serde_json::from_value(serde_json::json!({ "homeassistant": { "turn_off": "switch.fan" } })).unwrap();
+        assert_eq!(a, Action::HomeAssistant(HaAction::TurnOff("switch.fan".into())));
+
+        for bad in ["toggle = \"desk\"", "brightness = { entity = \"light.desk\", level = \"bright\" }", "call = { service = \"turn_on\" }", "dim = \"light.desk\""] {
+            let t = format!("[[profile]]\nname='A'\n[profile.dial]\npress = {{ homeassistant = {{ {bad} }} }}\n");
+            assert!(Config::parse(&t, Path::new(".")).is_err(), "{bad}");
+        }
+        let plain = Config::parse("[[profile]]\nname='A'\n", Path::new(".")).unwrap();
+        assert!(!plain.uses_homeassistant());
+    }
+
+    #[test]
+    fn homeassistant_urls() {
+        let url = |u: &str| HaSettings { url: Some(u.into()), token: None }.ws_url();
+        assert_eq!(HaSettings::default().ws_url(), "ws://homeassistant.local:8123/api/websocket");
+        assert_eq!(url("https://ha.example.com/"), "wss://ha.example.com/api/websocket");
+        assert_eq!(url("192.168.1.5:8123"), "ws://192.168.1.5:8123/api/websocket");
+        assert_eq!(url("ws://ha:8123/api/websocket"), "ws://ha:8123/api/websocket");
     }
 
     #[test]
@@ -2932,6 +3426,26 @@ active = { label = "Games muted" }
             assert!(Config::parse(&rule(b), Path::new(".")).is_err(), "{b}");
         }
         assert!(Config::parse(&rule("when={muted={}}\nled='base'\ncolor='#ff0000'"), Path::new(".")).is_ok());
+    }
+
+    #[test]
+    fn knob_lights_inherit_the_mute_colour_unless_overridden() {
+        let mut c = Config::parse(r##"
+[leds]
+knob_mute_color = "#ff8080"
+[[profile]]
+name = "A"
+[[profile.module]]
+serial = "K1"
+leds = { knob = "#ffffff" }
+[[profile.module]]
+serial = "K2"
+leds = { knob_mute_color = "#ffaa00" }
+"##, Path::new(".")).unwrap();
+        assert_eq!(c.leds_for("A", "K1").knob_mute_color, Color::parse("#ff8080"));
+        c.leds.knob_mute_color = Color::parse("#aa0000");
+        assert_eq!(c.leds_for("A", "K1").knob_mute_color, c.leds.knob_mute_color);
+        assert_eq!(c.leds_for("A", "K2").knob_mute_color, Color::parse("#ffaa00"));
     }
 
     #[test]

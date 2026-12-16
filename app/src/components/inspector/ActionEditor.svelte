@@ -14,9 +14,10 @@
   import Segmented from '../ui/Segmented.svelte';
   import Select from '../ui/Select.svelte';
   import TextField from '../ui/TextField.svelte';
-  import { KINDS, buildMedia, kindAvailable, kindIcon, kindLabel, kindOf, mediaParts, type Kind } from './actions';
+  import { KINDS, buildMedia, buildTimer, kindAvailable, kindIcon, kindLabel, kindOf, mediaParts, timerParts, type Kind } from './actions';
   import AudioEditor from './AudioEditor.svelte';
   import Hint from './Hint.svelte';
+  import HaEditor from './HaEditor.svelte';
   import ObsEditor from './ObsEditor.svelte';
   import RadioList from './RadioList.svelte';
 
@@ -79,6 +80,8 @@
       case 'setup': return setupAction ? { setup: 'next' } : pin ? { pin: 'toggle' } : undefined;
       case 'session': return { session: 0 };
       case 'obs': return fader ? undefined : { obs: { record: 'toggle' } };
+      case 'timer': return fader ? undefined : { timer: 'toggle' };
+      case 'homeassistant': return undefined;
       default: return undefined;
     }
   }
@@ -325,8 +328,23 @@
         <Hint>Sends the media key to the player that has it.</Hint>
       {/if}
     </div>
+  {:else if kind === 'timer'}
+    {@const t = timerParts(value)}
+    <div class="stack">
+      <Segmented
+        full
+        label="Timer action"
+        value={t.command}
+        onchange={(c) => onchange(buildTimer(c, t.name))}
+        options={[{ value: 'toggle', label: 'Start / pause' }, { value: 'reset', label: 'Reset' }]}
+      />
+      <TextField label="Timer name" size="sm" value={t.name ?? ''} placeholder="Unnamed" onchange={(ev) => onchange(buildTimer(t.command, ev.currentTarget.value))} />
+      <Hint>Runs the Timer widget with the same name. To use one key, set Press to Start / pause and Long-press to Reset.</Hint>
+    </div>
   {:else if kind === 'obs'}
     <ObsEditor {value} defaultVolume={volumeDefault} {onchange} />
+  {:else if kind === 'homeassistant'}
+    <HaEditor {value} defaultLevel={fader ? '{value}' : '+10'} {onchange} />
   {:else if kind === 'session'}
     <div class="stack">
       <Segmented

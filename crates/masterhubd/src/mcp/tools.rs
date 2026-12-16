@@ -170,7 +170,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "set_key",
         title: "Set a key",
-        description: "Set or clear a keypad key on a page or folder of a profile: its face (label, image, colours, widget) and its press/release actions. `key: null` clears it (a base profile's key then shows through).",
+        description: "Set or clear a keypad key on a page or folder of a profile: its face (label, image, colours, widget) and its press, release and long_press actions. `key: null` clears it (a base profile's key then shows through).",
         kind: Kind::Edit,
         params: || {
             (
@@ -179,7 +179,7 @@ const TOOLS: &[Tool] = &[
                     "page": { "type": "string", "description": "Page (or folder) name; default the first page" },
                     "folder": folder(),
                     "index": { "type": "integer", "minimum": 0, "maximum": 14, "description": "0..=14, row-major from the top-left (5 columns × 3 rows)" },
-                    "key": nullable(object(face_and(&[("press", action()), ("release", action())]))),
+                    "key": nullable(object(face_and(&[("press", action()), ("release", action()), ("long_press", action())]))),
                     "merge": merge(),
                 }),
                 &["profile", "index", "key"],
@@ -254,7 +254,7 @@ const TOOLS: &[Tool] = &[
         description: "Set or clear a key shown on every page of every profile (except those in `except` or the profiles of `except_setups`). Pinned keys cannot use page or folder actions. `key: null` clears it.",
         kind: Kind::Edit,
         params: || {
-            let mut key = face_and(&[("press", action()), ("release", action())]);
+            let mut key = face_and(&[("press", action()), ("release", action()), ("long_press", action())]);
             key.insert("except".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Profiles that show their own key here" }));
             key.insert("except_setups".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Setups whose profiles show their own key here" }));
             (
@@ -287,6 +287,22 @@ const TOOLS: &[Tool] = &[
         description: "Replace the whole config with TOML text, after the same checks as saving in the app. The [app] table (app settings) is kept as it is. Prefer the structured tools.",
         kind: Kind::Remove,
         params: || (json!({ "toml": { "type": "string", "description": "Config TOML" } }), &["toml"]),
+    },
+    Tool {
+        name: "set_status",
+        title: "Say what you are doing, on the dial",
+        description: "Show a short progress note on the dial for the session that launched this server. Requires a recognized session. Send done and total together for a progress ring. Pass null for text to clear the note. It clears automatically when the turn ends.",
+        kind: Kind::Live,
+        params: || {
+            (
+                json!({
+                    "text": { "type": ["string", "null"], "maxLength": 160, "description": "What you are doing, about 30 characters; null clears it" },
+                    "done": { "type": "integer", "minimum": 0, "description": "Items finished, with total: drawn as a ring" },
+                    "total": { "type": "integer", "minimum": 1, "description": "Items in all" },
+                }),
+                &["text"],
+            )
+        },
     },
     Tool {
         name: "switch_setup",
@@ -510,6 +526,7 @@ pub fn call(hub: &dyn Hub, name: &str, args: &Value) -> Result<Value> {
             save(hub, &config)?;
             Ok(json!("saved the config"))
         }
+        "set_status" => set_status(hub, &a),
         "switch_setup" => live(hub, Request::SetSetup { name: a.str("name")? }),
         "switch_profile" => live(hub, Request::SetProfile { name: a.str("name")? }),
         "show_page" => live(hub, Request::ShowPage { name: a.str("name")? }),
@@ -677,6 +694,44 @@ fn live(hub: &dyn Hub, request: Request) -> Result<Value> {
 }
 
 // ───────────────────────────── tools ─────────────────────────────
+
+fn set_status(hub: &dyn Hub, a: &Args) -> Result<Value> {
+    let source = hub.session_source().ok_or_else(|| anyhow!("set_status requires a recognized agent session"))?;
+    a.value("text")?;
+    let note = match a.opt_str("text")? {
+        None => None,
+        Some(text) => {
+            let text = text.trim().to_owned();
+            ensure!(!text.is_empty(), "text is empty; pass null to clear it");
+            ensure!(text.chars().count() <= 160 && !text.chars().any(char::is_control), "use one line of at most 160 characters");
+            let count = |k: &str| -> Result<Option<u32>> {
+                match a.0.get(k) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(v) => Ok(Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| anyhow!("{k:?} must be a whole number"))?)),
+                }
+            };
+            let (done, total) = (count("done")?, count("total")?);
+            ensure!(done.is_some() == total.is_some(), "give done and total together");
+            ensure!(total != Some(0), "total must be at least 1");
+            ensure!(done <= total, "done cannot exceed total");
+            Some(masterhub_core::ipc::SessionNote { text, done, total })
+        }
+    };
+    let caps: Vec<String> = hub.call(Request::GetCapabilities).ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    ensure!(
+        caps.iter().any(|c| c == masterhub_core::ipc::capability::SESSION_NOTE),
+        "the running masterhubd is too old to show this; update OpenMasterHUB"
+    );
+    let sessions: Vec<masterhub_core::ipc::SessionInfo> =
+        serde_json::from_value(hub.call(Request::GetSessions)?).context("reading the open sessions")?;
+    ensure!(
+        sessions.iter().any(|x| x.source == source),
+        "the hub does not know this session yet; try again in a few seconds"
+    );
+    let shown = note.is_some();
+    hub.call(Request::SetNote { source, note })?;
+    Ok(json!(if shown { "shown until your turn ends" } else { "cleared" }))
+}
 
 fn get_hub(hub: &dyn Hub) -> Result<Value> {
     let state = hub.call(Request::GetState)?;
@@ -933,16 +988,23 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
             "type": "object",
             "description": "Live data drawn on the face",
             "properties": {
-                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "obs"] },
+                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "agent_session", "obs", "timer", "homeassistant"] },
                 "format": { "type": "string", "description": "clock: strftime format, default %H:%M" },
-                "slot": { "type": "integer", "minimum": 0, "description": "claude_session: session slot, 0 = first" },
+                "slot": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Session slot, 0 = first" },
+                "provider": { "type": "string" },
+                "instance": { "type": "string" },
+                "view": { "enum": ["all", "recent", "attention"] },
+                "navigate": { "type": "boolean", "description": "agent_session: press to navigate with the publishing client" },
                 "show": { "type": "string", "enum": ["scene", "record", "stream", "replay", "virtualcam", "mute"], "description": "obs: what to show; lit while on. scene: the program scene, or with name lit while that scene is live" },
-                "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute)" },
+                "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute); timer: which timer" },
+                "duration": { "type": "integer", "minimum": 1, "maximum": 359999, "description": "timer: countdown seconds; without it a stopwatch" },
+                "entity": { "type": "string", "description": "homeassistant: an entity id, e.g. light.desk or sensor.outside_temperature; lit while on, a sensor shows its value" },
                 "refresh": { "type": "integer", "minimum": 1, "description": "Seconds between updates" },
             },
             "required": ["kind"],
             "additionalProperties": false,
         },
+        "icon": { "type": "string", "description": "Built-in Lucide icon by name, e.g. \"mic\", \"volume-2\", \"play\"; drawn in text_color, hidden by image" },
         "fit": { "type": "string", "enum": ["fit", "fill", "center"] },
         "label_over_image": { "type": "boolean" },
     })
@@ -962,11 +1024,11 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
     m
 }
 
-/// A `when` condition: exactly one of `muted`, `obs`, `command`.
+/// A `when` condition: exactly one of `muted`, `obs`, `homeassistant`, `command`.
 fn condition() -> Value {
     json!({
         "type": "object",
-        "description": "When the active face applies: exactly one of muted, obs, command",
+        "description": "When the active face applies: exactly one of muted, obs, homeassistant, command",
         "properties": {
             "muted": {
                 "type": "object",
@@ -987,6 +1049,16 @@ fn condition() -> Value {
                     "name": { "type": "string", "description": "A scene (show = scene) or an audio input (show = mute, required)" },
                 },
                 "required": ["show"],
+                "additionalProperties": false,
+            },
+            "homeassistant": {
+                "type": "object",
+                "description": "While a Home Assistant entity is in state, or without state, while it is on (on, open, playing, home, ...)",
+                "properties": {
+                    "entity": { "type": "string", "description": "Entity id, e.g. light.desk" },
+                    "state": { "type": "string", "description": "e.g. armed_away; case-insensitive" },
+                },
+                "required": ["entity"],
                 "additionalProperties": false,
             },
             "command": { "type": "string", "description": "Shell command, checked every 2 s; on while it exits with 0" },
@@ -1018,7 +1090,7 @@ fn action() -> Value {
     };
     json!({
         "type": "object",
-        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys; obs: OBS Studio over its WebSocket server ([obs] url/password in the config); media: the media player (MPRIS on Linux, no playerctl needed).",
+        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys; obs: OBS Studio over its WebSocket server ([obs] url/password in the config); media: the media player (MPRIS on Linux, no playerctl needed); homeassistant: Home Assistant over its websocket API ([homeassistant] url/token in the config).",
         "minProperties": 1,
         "maxProperties": 1,
         "properties": {
@@ -1040,12 +1112,25 @@ fn action() -> Value {
             "session": { "type": "integer", "minimum": 0, "description": "Bring up the Claude Code session in this slot" },
             "sessions": { "type": "string", "enum": ["next", "prev"], "description": "Scroll the Claude Code session keys" },
             "obs": obs_action(),
+            "timer": {
+                "description": "Stopwatch or countdown (see the timer widget): toggle starts or pauses, reset goes back",
+                "anyOf": [
+                    { "type": "string", "enum": ["toggle", "reset"] },
+                    {
+                        "type": "object",
+                        "properties": { "command": { "type": "string", "enum": ["toggle", "reset"] }, "name": { "type": "string" } },
+                        "required": ["command"],
+                        "additionalProperties": false,
+                    },
+                ],
+            },
             "media": {
                 "anyOf": [
                     { "type": "string", "enum": MEDIA_COMMANDS, "description": "Sent to the player that is playing, else a paused one. play and pause work on Linux only, stop on Linux and Windows. Not on faders" },
                     { "type": "object", "properties": { "command": { "type": "string", "enum": MEDIA_COMMANDS }, "player": { "type": "string", "description": "Player name, e.g. \"spotify\", \"firefox\", or a display name such as \"Mozilla Firefox\"; * wildcards; Linux only" } }, "required": ["command"], "additionalProperties": false },
                 ],
             },
+            "homeassistant": ha_action(),
         },
         "additionalProperties": false,
     })
@@ -1073,6 +1158,41 @@ fn obs_action() -> Value {
             "volume": { "type": "object", "properties": { "input": { "type": "string" }, "level": { "type": "string", "description": "\"+2\"/\"-2\", \"40\" or \"{value}\" (as OBS's mixer slider)" } }, "required": ["input", "level"], "additionalProperties": false },
             "source": { "type": "object", "description": "Show or hide a source", "properties": { "name": { "type": "string" }, "scene": { "type": "string", "description": "Default: the program scene" }, "state": state }, "required": ["name"], "additionalProperties": false },
             "hotkey": { "type": "string", "description": "OBS hotkey name, e.g. OBSBasic.Screenshot" },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// A `homeassistant` action: exactly one key.
+fn ha_action() -> Value {
+    let entity = json!({ "type": "string", "description": "Entity id, e.g. light.desk" });
+    let level = |what: &str| {
+        json!({ "type": "object", "description": what, "properties": { "entity": entity.clone(), "level": { "type": "string", "description": "\"+10\"/\"-10\" step by points, \"40\" sets, \"{value}\" follows a fader" } }, "required": ["entity", "level"], "additionalProperties": false })
+    };
+    json!({
+        "type": "object",
+        "description": "Exactly one key, e.g. {\"toggle\": \"light.desk\"}, {\"turn_on\": \"scene.movie\"}, {\"brightness\": {\"entity\": \"light.desk\", \"level\": \"+10\"}}",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "properties": {
+            "toggle": entity.clone(),
+            "turn_on": { "type": "string", "description": "Entity id; also activates a scene or runs a script" },
+            "turn_off": entity.clone(),
+            "brightness": level("A light's brightness in percent"),
+            "volume": level("A media player's volume in percent"),
+            "position": level("A cover's position in percent: 100 open, 0 closed (blinds, shades)"),
+            "stop": { "type": "string", "description": "Cover entity id: stop it moving" },
+            "call": {
+                "type": "object",
+                "description": "Any service",
+                "properties": {
+                    "service": { "type": "string", "description": "domain.service, e.g. media_player.media_next_track" },
+                    "entity": entity,
+                    "data": { "type": "object", "description": "Service data, e.g. {\"rgb_color\": [255, 0, 0]}" },
+                },
+                "required": ["service"],
+                "additionalProperties": false,
+            },
         },
         "additionalProperties": false,
     })
