@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
@@ -48,7 +48,10 @@ test('press opens only an acknowledged T3 route once and disconnect clears it', 
   const connected = once(server, 'connection');
   server.listen(path);
   await once(server, 'listening');
-  const bridge = start('/private/project', {
+  symlinkSync(dir, dir + '/alias');
+  const alias = start(dir + '/alias', { path: dir + '/unused.sock' });
+  alias.stop();
+  const bridge = start(dir, {
     path, list: async () => [row('a')], activate: link => opened.push(link), pollMs: 20,
   });
   t.after(() => {
@@ -65,7 +68,11 @@ test('press opens only an acknowledged T3 route once and disconnect clears it', 
   reply((await next()).id, ['session_sources_v1']);
   const reg = await next();
   assert.equal(reg.params.provider, 't3');
-  assert.doesNotMatch(JSON.stringify(reg), /private/);
+  assert.match(bridge.instance, /^[a-f0-9]{32}$/);
+  assert.equal(bridge.instance, alias.instance);
+  assert.equal(reg.params.instance, bridge.instance);
+  assert.equal(reg.params.label, 'T3 Code ' + bridge.instance.slice(0, 6));
+  assert.ok(!JSON.stringify(reg).includes(dir));
   reply(reg.id, { version: 1, lease: 5 });
   const replacement = await next();
   const session_id = replacement.params.sessions[0].id;

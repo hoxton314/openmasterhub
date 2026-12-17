@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { startSource } from '../session-source.mjs';
 
@@ -39,15 +39,39 @@ export function projectRows(rows, titles = false) {
 }
 
 export function start(project, {
-  titles = false,
-  list = async signal => JSON.parse((await run('t3', ['thread', 'list', '--project', resolve(project), '--json'],
+  titles = false, warn = console.error,
+  list = async signal => JSON.parse((await run('t3', ['thread', 'list', '--project', project, '--json'],
     { signal, timeout: 10000, maxBuffer: 8 * 1024 * 1024 })).stdout),
   activate = link => run(process.platform === 'darwin' ? 'open' : 'xdg-open', [link], { timeout: 5000 }),
   ...options
 } = {}) {
-  return startSource({
-    provider: 't3', instance: opaque(resolve(project)), label: 'T3 Code',
-    snapshot: async signal => projectRows(await list(signal), titles),
-    activate,
+  project = realpathSync(project);
+  const instance = opaque(project);
+  let failed = false;
+  const source = startSource({
+    provider: 't3', instance, label: 'T3 Code ' + instance.slice(0, 6),
+    async snapshot(signal) {
+      try {
+        const result = projectRows(await list(signal), titles);
+        failed = false;
+        return result;
+      } catch (error) {
+        // CLI errors can include the project path, stderr or private thread data.
+        if (!signal.aborted && !failed) {
+          failed = true;
+          warn(error?.code === 'ENOENT' ? 'T3 Code: t3 missing from PATH, retrying.'
+            : 'T3 Code: cannot list threads, check t3 thread list --project DIRECTORY --json. Retrying.');
+        }
+        throw error;
+      }
+    },
+    async activate(link) {
+      try {
+        await activate(link);
+      } catch {
+        warn('T3 Code: cannot open thread, check the desktop t3code:// handler.');
+      }
+    },
   }, { pollMs: 5000, retryMs: 5000, ...options });
+  return { instance, stop: source.stop };
 }
