@@ -28,6 +28,28 @@ export function insertProfile(c: Config, profile: Profile, setups: string[], pos
   for (const s of setups) addToSetup(c, profile.name, s, position);
 }
 
+/** Add profiles from a file to the config and to `setup` (when it exists), renaming any whose
+ * name is taken ("Name 2"). Bases between them follow the renames; a base the config lacks is
+ * dropped. Returns the names they got. */
+export function importProfiles(c: Config, profiles: Profile[], setup: string | undefined): string[] {
+  c.profile ??= [];
+  const taken = new Set(c.profile.map((p) => p.name));
+  const renamed = new Map<string, string>();
+  const added = profiles.map((p) => {
+    const q = copy(p);
+    q.name = uniqueName(taken, p.name);
+    taken.add(q.name);
+    renamed.set(p.name, q.name);
+    return q;
+  });
+  for (const q of added) {
+    if (q.base) q.base = renamed.get(q.base) ?? q.base;
+    if (q.base && !taken.has(q.base)) delete q.base;
+    insertProfile(c, q, setup ? [setup] : []);
+  }
+  return added.map((q) => q.name);
+}
+
 /** Remove a profile from the config and every setup; profiles based on it lose their base. */
 export function deleteProfile(c: Config, name: string) {
   materialiseSetups(c);

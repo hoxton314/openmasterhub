@@ -93,6 +93,21 @@ fn export(path: &Path, profile: Profile) -> Result<()> {
     std::fs::write(path, cfg.to_toml()?).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Save the whole config, as written (comments included), as a TOML file chosen in a save
+/// dialog; the path written (`None`: cancelled).
+#[tauri::command]
+pub async fn export_config(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let text = current_config(&state.client).map_err(err)?;
+    let dialog = app.dialog().file().add_filter("TOML", &["toml"]).set_file_name("openmasterhub-config.toml");
+    let Some(path) = dialog.blocking_save_file() else { return Ok(None) };
+    let mut path = path.into_path().map_err(err)?;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml")) {
+        path.set_extension("toml");
+    }
+    std::fs::write(&path, text).with_context(|| format!("writing {}", path.display())).map_err(err)?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// `<config dir>/templates`.
 fn templates_dir(client: &Client) -> PathBuf {
     config_dir(client).join("templates")
@@ -140,14 +155,18 @@ pub fn backup_config(state: State<AppState>) -> Result<String, String> {
 }
 
 fn backup(client: &Client) -> Result<PathBuf> {
-    let text = match client.config() {
-        Ok(text) => text,
+    write_backup(&backups_dir(client), &current_config(client)?, unix_now())
+}
+
+/// The config's text: from the service, or the file when the service is not running.
+fn current_config(client: &Client) -> Result<String> {
+    match client.config() {
+        Ok(text) => Ok(text),
         Err(_) => {
             let path = config_path(client);
-            std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
+            std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
         }
-    };
-    write_backup(&backups_dir(client), &text, unix_now())
+    }
 }
 
 fn write_backup(dir: &Path, text: &str, now: u64) -> Result<PathBuf> {
@@ -187,11 +206,24 @@ fn list_backups(dir: &Path) -> Vec<Backup> {
     v
 }
 
-/// Replace the config with a TOML file (e.g. a backup), keeping its text as written. The
-/// current config is backed up first; returns that backup's path.
+/// Replace the config with a TOML file (e.g. a backup), keeping its text as written. Without
+/// `path`, a file is picked in a dialog that opens in the backups folder. The current config is
+/// backed up first; returns that backup's path (`None`: cancelled).
 #[tauri::command]
-pub fn restore_config(state: State<AppState>, path: String) -> Result<String, String> {
-    restore(&state.client, Path::new(&path)).map_err(err)
+pub async fn restore_config(app: AppHandle, state: State<'_, AppState>, path: Option<String>) -> Result<Option<String>, String> {
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let mut dialog = app.dialog().file().add_filter("TOML", &["toml"]);
+            let dir = backups_dir(&state.client);
+            if dir.is_dir() {
+                dialog = dialog.set_directory(dir);
+            }
+            let Some(p) = dialog.blocking_pick_file() else { return Ok(None) };
+            p.into_path().map_err(err)?
+        }
+    };
+    restore(&state.client, &path).map(Some).map_err(err)
 }
 
 fn restore(client: &Client, path: &Path) -> Result<String> {

@@ -484,6 +484,7 @@ pub fn run() {
             files::open_path,
             files::import_toml,
             files::export_toml,
+            files::export_config,
             files::template_save,
             files::templates_list,
             files::backup_config,
