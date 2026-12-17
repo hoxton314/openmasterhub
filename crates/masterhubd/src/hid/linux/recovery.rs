@@ -16,7 +16,7 @@ static STARTUP: OnceLock<Startup> = OnceLock::new();
 struct Startup {
     start: Instant,
     shutdown: Arc<AtomicBool>,
-    attempts: Mutex<HashMap<String, Attempt>>,
+    attempts: Mutex<HashMap<(ModuleKind, String), Attempt>>,
 }
 
 #[derive(Default)]
@@ -48,7 +48,11 @@ impl Attempt {
 
 pub fn enable_startup_recovery(shutdown: Arc<AtomicBool>) {
     if std::env::var("MASTERHUB_USB_RECOVERY").as_deref() == Ok("1") {
-        STARTUP.get_or_init(|| Startup { start: Instant::now(), shutdown, attempts: Mutex::default() });
+        STARTUP.get_or_init(|| Startup {
+            start: Instant::now(),
+            shutdown,
+            attempts: Mutex::default(),
+        });
         log::info!("USB display startup recovery enabled for 90 seconds");
     }
 }
@@ -62,22 +66,39 @@ impl Startup {
         {
             return false;
         }
-        self.attempts.lock().unwrap().entry(info.serial.clone()).or_default().observe(errno)
+        self.attempts
+            .lock()
+            .unwrap()
+            .entry((info.kind, info.serial.clone()))
+            .or_default()
+            .observe(errno)
     }
 }
 
 pub(super) fn observe(info: &ModuleInfo, cmd: &FeatureCommand, errno: Option<i32>) {
-    if STARTUP.get().is_some_and(|s| s.should_reset(info, cmd, errno)) {
+    if STARTUP
+        .get()
+        .is_some_and(|s| s.should_reset(info, cmd, errno))
+    {
         match reset(info) {
-            Ok(()) => log::warn!("{}: USB reset after two startup timeouts, retrying discovery", info.kind.name()),
-            Err(e) => log::warn!("{}: USB reset failed: {e:#}. Replug the hub if the display stays blank", info.kind.name()),
+            Ok(()) => log::warn!(
+                "{}: USB reset after two startup timeouts, retrying discovery",
+                info.kind.name()
+            ),
+            Err(e) => log::warn!(
+                "{}: USB reset failed: {e:#}. Replug the hub if the display stays blank",
+                info.kind.name()
+            ),
         }
     }
 }
 
 fn matches_display(info: &ModuleInfo, vendor: u16, product: u16, serial: &str) -> bool {
     vendor == VENDOR_ID
-        && matches!((info.kind, product), (ModuleKind::Keypad, 0x01fe) | (ModuleKind::Dial, 0x0206))
+        && matches!(
+            (info.kind, product),
+            (ModuleKind::Keypad, 0x01fe) | (ModuleKind::Dial, 0x0206)
+        )
         && !serial.is_empty()
         && serial == info.serial
 }
@@ -85,19 +106,33 @@ fn matches_display(info: &ModuleInfo, vendor: u16, product: u16, serial: &str) -
 /// Resolve the individual module, never its parent hub. Check the opened descriptor's
 /// sysfs identity as well, in case a hidraw or USB device number has been reused.
 fn open_display(info: &ModuleInfo) -> Result<File> {
-    let node = Path::new(&info.path).file_name().context("missing hidraw node")?;
-    let name = usb_name(&Path::new("/sys/class/hidraw").join(node)).context("missing USB parent")?;
-    let dir = Path::new("/sys/bus/usb/devices").join(name).canonicalize()?;
+    let node = Path::new(&info.path)
+        .file_name()
+        .context("missing hidraw node")?;
+    let name =
+        usb_name(&Path::new("/sys/class/hidraw").join(node)).context("missing USB parent")?;
+    let dir = Path::new("/sys/bus/usb/devices")
+        .join(name)
+        .canonicalize()?;
     let attr = |key: &str| std::fs::read_to_string(dir.join(key));
     let bus: u16 = attr("busnum")?.trim().parse()?;
     let dev: u16 = attr("devnum")?.trim().parse()?;
-    let file = OpenOptions::new().write(true).open(format!("/dev/bus/usb/{bus:03}/{dev:03}"))?;
+    let file = OpenOptions::new()
+        .write(true)
+        .open(format!("/dev/bus/usb/{bus:03}/{dev:03}"))?;
     let id = file.metadata()?.rdev();
-    let actual = std::fs::canonicalize(format!("/sys/dev/char/{}:{}", libc::major(id), libc::minor(id)))?;
+    let actual = std::fs::canonicalize(format!(
+        "/sys/dev/char/{}:{}",
+        libc::major(id),
+        libc::minor(id)
+    ))?;
     ensure!(actual == dir, "USB path changed");
     let vendor = u16::from_str_radix(attr("idVendor")?.trim(), 16)?;
     let product = u16::from_str_radix(attr("idProduct")?.trim(), 16)?;
-    ensure!(matches_display(info, vendor, product, attr("serial")?.trim()), "USB identity changed");
+    ensure!(
+        matches_display(info, vendor, product, attr("serial")?.trim()),
+        "USB identity changed"
+    );
     Ok(file)
 }
 
@@ -116,15 +151,29 @@ mod tests {
     use super::*;
 
     fn startup() -> Startup {
-        Startup { start: Instant::now(), shutdown: Arc::default(), attempts: Mutex::default() }
+        Startup {
+            start: Instant::now(),
+            shutdown: Arc::default(),
+            attempts: Mutex::default(),
+        }
     }
 
     fn display(kind: ModuleKind, serial: &str) -> ModuleInfo {
-        ModuleInfo { kind, serial: serial.into(), path: String::new(), usb_bus: None, usb_ports: None }
+        ModuleInfo {
+            kind,
+            serial: serial.into(),
+            path: String::new(),
+            usb_bus: None,
+            usb_ports: None,
+        }
     }
 
     fn timeout(s: &Startup, d: &ModuleInfo) -> bool {
-        s.should_reset(d, &FeatureCommand::sw_mode(d.kind, true).unwrap(), Some(libc::ETIMEDOUT))
+        s.should_reset(
+            d,
+            &FeatureCommand::sw_mode(d.kind, true).unwrap(),
+            Some(libc::ETIMEDOUT),
+        )
     }
 
     #[test]
@@ -142,6 +191,34 @@ mod tests {
                 assert!(!timeout(&s, d));
             }
         }
+    }
+
+    #[test]
+    fn matching_serials_do_not_share_timeouts_across_display_kinds() {
+        let s = startup();
+        let keypad = display(ModuleKind::Keypad, "shared");
+        let dial = display(ModuleKind::Dial, "shared");
+        assert!(!timeout(&s, &keypad));
+        assert!(!timeout(&s, &dial));
+        assert!(timeout(&s, &keypad));
+        assert!(timeout(&s, &dial));
+    }
+
+    #[test]
+    fn concurrent_workers_can_claim_only_one_reset() {
+        let s = startup();
+        let d = display(ModuleKind::Dial, "dial");
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| timeout(&s, &d))).collect();
+            assert_eq!(
+                workers
+                    .into_iter()
+                    .map(|w| w.join().unwrap())
+                    .filter(|&reset| reset)
+                    .count(),
+                1
+            );
+        });
     }
 
     #[test]
@@ -177,12 +254,27 @@ mod tests {
     fn rejects_wrong_device_or_reused_paths() {
         let d = display(ModuleKind::Dial, "b");
         assert!(matches_display(&d, VENDOR_ID, 0x0206, "b"));
-        assert!(matches_display(&display(ModuleKind::Keypad, "a"), VENDOR_ID, 0x01fe, "a"));
+        assert!(matches_display(
+            &display(ModuleKind::Keypad, "a"),
+            VENDOR_ID,
+            0x01fe,
+            "a"
+        ));
         assert!(!matches_display(&d, VENDOR_ID, 0x0206, "c"));
         assert!(!matches_display(&d, VENDOR_ID, 0x01fe, "b"));
         assert!(!matches_display(&d, 0x1234, 0x0206, "b"));
-        assert!(!matches_display(&display(ModuleKind::Base, "b"), VENDOR_ID, 0x01f6, "b"));
-        assert!(!matches_display(&display(ModuleKind::Dial, ""), VENDOR_ID, 0x0206, ""));
+        assert!(!matches_display(
+            &display(ModuleKind::Base, "b"),
+            VENDOR_ID,
+            0x01f6,
+            "b"
+        ));
+        assert!(!matches_display(
+            &display(ModuleKind::Dial, ""),
+            VENDOR_ID,
+            0x0206,
+            ""
+        ));
     }
 
     #[test]
