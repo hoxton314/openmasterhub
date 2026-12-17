@@ -5,6 +5,7 @@
 Use **Agent session** on keys and the dial to browse sessions from a connected adapter.
 Choose a provider and instance to narrow the list, or leave both blank for all sources.
 Navigation and Base LED attention are off by default. Existing Claude hooks keep working.
+See the [T3 Code](../integrations/t3/README.md) and [OpenCode](../integrations/opencode/README.md) adapters.
 
 ```toml
 # In [status], optionally set source_attention = true.
