@@ -333,6 +333,7 @@ fn handle(
                 bail!("claim names a control that does not exist");
             }
             let claim = NEXT_CLAIM.fetch_add(1, Ordering::Relaxed);
+            let priority = crate::mcp::claim_priority(&name, program.as_deref(), priority, claim);
             claims.push(claim);
             let program = program.or_else(|| peer.program.clone());
             controller.send(Msg::Claim { claim, name, controls, apps, priority, pid: peer.pid, program })?;
