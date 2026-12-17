@@ -366,6 +366,11 @@ Protocol documentation: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (verified on hard
 
 ## Notes
 
+- On Linux, if the keypad or dial stays blank after a warm reboot and the service logs
+  repeated software-mode SET timeouts (error 110), set `Environment=MASTERHUB_USB_RECOVERY=1`
+  in a `[Service]` drop-in for `masterhubd`. During the first 90 seconds, two consecutive
+  timeouts trigger one USB reset attempt per affected display. A successful SET ends recovery
+  for that display. The service needs write access to the individual USB device node.
 - After the vendor app (or anything else) switches the keypad/dial to hardware mode, they
   ignore software mode until the MasterHUB is unplugged and replugged. `masterhubd` never sends
   hardware mode and tells you in its log when a replug is needed.

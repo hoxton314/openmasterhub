@@ -6,7 +6,7 @@ use masterhub_proto::ModuleKind;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{HidDevice, enumerate};
+pub use linux::{HidDevice, enable_startup_recovery, enumerate};
 
 #[cfg(any(windows, target_os = "macos"))]
 mod hidapi;

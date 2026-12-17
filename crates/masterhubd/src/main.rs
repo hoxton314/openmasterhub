@@ -182,6 +182,8 @@ fn main() -> Result<()> {
     audio::spawn_watcher();
 
     log::info!("masterhubd started, config {}", path.display());
+    #[cfg(target_os = "linux")]
+    hid::enable_startup_recovery(shutdown.clone());
     let mut workers: Vec<Worker> = Vec::new();
     // Bumped after each resume from suspend; workers then reconnect to re-initialise their module.
     let resumes = Arc::new(AtomicU64::new(0));
