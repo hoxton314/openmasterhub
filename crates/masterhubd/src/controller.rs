@@ -36,6 +36,8 @@ use crate::surface::{Claim, Claims, Control, LedState};
 use crate::worker::DeviceCmd;
 
 mod power;
+#[cfg(all(test, target_os = "linux"))]
+mod reliability;
 mod sources;
 mod timers;
 
