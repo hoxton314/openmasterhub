@@ -168,6 +168,8 @@ export interface Face {
   image?: string;
   background?: Color;
   text_color?: Color;
+  /** Outline for now-playing text over cover art (default black; capability `face_outline`). */
+  outline_color?: Color;
   widget?: Widget;
   /** Image placement (capability `face_fit`). */
   fit?: ImageFit;
@@ -493,6 +495,7 @@ export type Capability =
   | 'blink_on_setup'
   | 'knob_volume'
   | 'face_fit'
+  | 'face_outline'
   | 'widget_refresh'
   | 'identify'
   | 'needs_replug'
