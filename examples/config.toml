@@ -87,7 +87,8 @@
 # { keys = { combo = "o", hold = 700 } }; dial and key `long_press`, `long_press_ms`; `idle_minutes`;
 # widget { kind = "timer", name = "tea", duration = 180 } (seconds; without duration a stopwatch)
 # with actions { timer = "toggle" | "reset" } or { timer = { command = "reset", name = "tea" } };
-# faces `icon = "mic"` (a built-in Lucide icon, https://lucide.dev/icons, drawn in text_color),
+# faces `outline_color = "#101010"` (now-playing text over cover art, default black, capability `face_outline`),
+# `icon = "mic"` (a built-in Lucide icon, https://lucide.dev/icons, drawn in text_color),
 # `fit = "fit" | "fill" | "center"`, `label_over_image`, widget `refresh = <seconds>`; [status] `blink_on_setup`;
 # [leds] `knob_volume`, `knob_mute_red`, `knob_mute_color`; and [app] for the app's own settings (theme, …).
 
