@@ -175,6 +175,8 @@ pub mod capability {
     pub const BLINK_ON_SETUP: &str = "blink_on_setup";
     pub const KNOB_VOLUME: &str = "knob_volume";
     pub const FACE_FIT: &str = "face_fit";
+    /// Optional `outline_color` for now-playing text on cover art.
+    pub const FACE_OUTLINE: &str = "face_outline";
     pub const WIDGET_REFRESH: &str = "widget_refresh";
     pub const IDENTIFY: &str = "identify";
     pub const NEEDS_REPLUG: &str = "needs_replug";

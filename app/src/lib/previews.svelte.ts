@@ -12,8 +12,8 @@ const pending = new Set<string>();
 /** Only the fields the renderer reads (a key's actions are not part of its picture). */
 export function faceOf(f: Face | undefined): Face | undefined {
   if (!f) return undefined;
-  const { label, image, background, text_color, widget, fit, label_over_image } = f;
-  const face: Face = { label, image, background, text_color, widget, fit, label_over_image };
+  const { label, image, background, text_color, outline_color, widget, fit, label_over_image } = f;
+  const face: Face = { label, image, background, text_color, outline_color, widget, fit, label_over_image };
   for (const k of Object.keys(face) as (keyof Face)[]) if (face[k] === undefined || face[k] === '') delete face[k];
   return Object.keys(face).length ? face : undefined;
 }
