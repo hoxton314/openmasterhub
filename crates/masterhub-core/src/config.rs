@@ -752,6 +752,9 @@ pub struct Face {
     pub background: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_color: Option<Color>,
+    /// Outline for now-playing text over cover art (default black).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_color: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widget: Option<FaceWidget>,
     /// How the image is placed on the screen (default: fit).
@@ -772,6 +775,7 @@ impl Face {
             image: self.image.clone().or_else(|| base.image.clone().filter(|_| self.icon.is_none())),
             background: self.background.or(base.background),
             text_color: self.text_color.or(base.text_color),
+            outline_color: self.outline_color.or(base.outline_color),
             widget: self.widget.clone().or_else(|| base.widget.clone()),
             fit: self.fit.or(base.fit),
             label_over_image: self.label_over_image.or(base.label_over_image),
@@ -1139,6 +1143,7 @@ impl Face {
             || self.image.is_some()
             || self.background.is_some()
             || self.text_color.is_some()
+            || self.outline_color.is_some()
             || self.widget.is_some()
             || self.fit.is_some()
             || self.label_over_image.is_some()

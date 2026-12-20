@@ -171,16 +171,17 @@ impl Renderer {
                     blend_over(&mut img, &cover, 0, 0, 1.0);
                     darken_bottom(&mut img, block.as_ref().map(|(_, px, top, _)| (top - px, px * 0.5)));
                 }
+                let edge = |radius| art.as_ref().map(|_| (face.outline_color.map_or(Color::new(0, 0, 0), |c| c.0), radius));
                 if size == DIAL_SIZE {
                     if let Some((lines, px, top, step)) = &block {
                         for (i, line) in lines.iter().enumerate() {
-                            self.text(&mut img, line, top + step * i as f32, *px, s * 0.9, fg);
+                            self.text_with_edge(&mut img, line, top + step * i as f32, *px, s * 0.9, fg, edge(2));
                         }
                     }
-                    self.text(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg));
+                    self.text_with_edge(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg), edge(1));
                 } else {
-                    self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
-                    self.text(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg));
+                    self.text_with_edge(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg, edge(1));
+                    self.text_with_edge(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg), edge(1));
                 }
             }
             Some(LiveData::Session { name, status, color, frame, checked, doing, progress, .. }) if size >= DIAL_SIZE => {
@@ -446,7 +447,12 @@ impl Renderer {
         })
     }
 
-    fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, mut px: f32, max_width: f32, fg: Color) {
+    fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, px: f32, max_width: f32, fg: Color) {
+        self.text_with_edge(img, text, center_y, px, max_width, fg, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text_with_edge(&self, img: &mut RgbImage, text: &str, center_y: f32, mut px: f32, max_width: f32, fg: Color, edge: Option<(Color, i32)>) {
         if self.font.is_none() || text.is_empty() {
             return;
         }
@@ -459,18 +465,33 @@ impl Renderer {
             }
             px -= 1.0;
         }
-        for outline in self.glyphs(text, center_y, px, img.width() as f32) {
-            let b = outline.px_bounds();
-            outline.draw(|gx, gy, cov| {
-                let (ix, iy) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
-                if ix < 0 || iy < 0 || ix as u32 >= img.width() || iy as u32 >= img.height() {
-                    return;
-                }
-                let d = img.get_pixel_mut(ix as u32, iy as u32);
-                let a = cov.clamp(0.0, 1.0);
-                for (ch, v) in [fg.r, fg.g, fg.b].into_iter().enumerate() {
-                    d[ch] = (v as f32 * a + d[ch] as f32 * (1.0 - a)) as u8;
-                }
+        let width = img.width() as f32;
+        let mut paint = |x: i32, y: i32, color: Color, coverage: f32| {
+            let Some(pixel) = img.get_pixel_mut_checked(x as u32, y as u32) else { return };
+            let a = coverage.clamp(0.0, 1.0);
+            for (ch, v) in [color.r, color.g, color.b].into_iter().enumerate() {
+                pixel[ch] = (v as f32 * a + pixel[ch] as f32 * (1.0 - a)) as u8;
+            }
+        };
+        // Paint all edges first so neighbouring letters cannot obscure each other.
+        if let Some((color, radius)) = edge {
+            for glyph in self.glyphs(text, center_y, px, width) {
+                let origin = glyph.px_bounds().min;
+                glyph.draw(|gx, gy, coverage| {
+                    for dy in -radius..=radius {
+                        for dx in -radius..=radius {
+                            if dx * dx + dy * dy <= radius * radius + 1 {
+                                paint(origin.x as i32 + gx as i32 + dx, origin.y as i32 + gy as i32 + dy, color, coverage);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        for glyph in self.glyphs(text, center_y, px, width) {
+            let origin = glyph.px_bounds().min;
+            glyph.draw(|gx, gy, coverage| {
+                paint(origin.x as i32 + gx as i32, origin.y as i32 + gy as i32, fg, coverage);
             });
         }
     }
@@ -981,6 +1002,26 @@ mod tests {
             let img = renderer.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&live));
             assert_inside(&img, 0..180);
             assert_inside(&img, 180..DIAL_SIZE);
+        }
+    }
+
+    #[test]
+    fn media_outline_only_colours_text_over_cover_art() {
+        let renderer = dial_renderer();
+        let base: Face = serde_json::from_str(r##"{"outline_color":"#ff0000"}"##).unwrap();
+        let inherited = Face::default().over(&base);
+        let plain = Face::default();
+        let art = RgbaImage::from_pixel(16, 16, image::Rgba([255, 255, 255, 255]));
+        for size in [KEY_SIZE, DIAL_SIZE] {
+            for (title, artist) in [("Title", ""), ("", "Artist")] {
+                let media = |art| LiveData::Media { title: title.into(), artist: artist.into(), art };
+                let draw = |face, art| renderer.render_rgb(face, size, None, Some(&media(art)));
+                let custom = draw(&inherited, Some(art.clone()));
+                assert!(custom.pixels().any(|p| p[0] > 200 && p[1] < 50 && p[2] < 50));
+                let default = draw(&plain, Some(art.clone()));
+                assert!(default.pixels().any(|p| p.0.iter().all(|&v| v < 20)));
+                assert_eq!(draw(&plain, None), draw(&inherited, None));
+            }
         }
     }
 

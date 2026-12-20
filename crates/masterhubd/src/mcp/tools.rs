@@ -1061,6 +1061,7 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
         "icon": { "type": "string", "description": "Built-in Lucide icon by name, e.g. \"mic\", \"volume-2\", \"play\"; drawn in text_color, hidden by image" },
         "fit": { "type": "string", "enum": ["fit", "fill", "center"] },
         "label_over_image": { "type": "boolean" },
+        "outline_color": color("Outline for now-playing text over cover art (default black)"),
     })
     .as_object()
     .cloned()
