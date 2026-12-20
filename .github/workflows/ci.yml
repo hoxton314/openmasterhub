@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   check:
+    name: ci-linux
     runs-on: ubuntu-latest
     # Arch: matches what the AUR package is built and used on.
     container: archlinux:base-devel
@@ -48,6 +49,7 @@ jobs:
           MASTERHUBD_TEST_BIN=target/debug/masterhubd node --test integrations/t3/*.test.mjs integrations/opencode/*.test.js
 
   windows:
+    name: ci-windows
     runs-on: windows-latest
 
     steps:
@@ -85,6 +87,7 @@ jobs:
         run: cargo test --locked
 
   macos:
+    name: ci-macos
     # Apple silicon; the Intel target is checked with clippy only.
     runs-on: macos-latest
 
