@@ -22,6 +22,7 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
+#[cfg_attr(all(test, target_os = "linux"), derive(Default))]
 pub struct Stats {
     cpu_prev: Option<(u64, u64)>,
     nvml: Option<Nvml>,

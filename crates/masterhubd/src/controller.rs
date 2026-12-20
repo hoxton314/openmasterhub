@@ -38,6 +38,8 @@ use crate::worker::DeviceCmd;
 mod power;
 #[cfg(all(test, target_os = "linux"))]
 mod reliability;
+#[cfg(all(test, target_os = "linux"))]
+mod simulator;
 mod sources;
 mod timers;
 
@@ -217,6 +219,8 @@ struct Reporter {
 }
 
 pub struct Controller {
+    #[cfg(all(test, target_os = "linux"))]
+    simulated_time: Option<Instant>,
     sources: sources::Sources,
     config: Config,
     config_path: PathBuf,
@@ -318,6 +322,14 @@ const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const BLINK: Duration = Duration::from_millis(500);
 
 impl Controller {
+    fn gesture_time(&self) -> Instant {
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(now) = self.simulated_time {
+            return now;
+        }
+        Instant::now()
+    }
+
     pub fn new(
         config: Config,
         config_text: String,
@@ -360,6 +372,11 @@ impl Controller {
             active_app: None,
             active_title: None,
             anims: HashMap::new(),
+            #[cfg(all(test, target_os = "linux"))]
+            simulated_time: None,
+            #[cfg(all(test, target_os = "linux"))]
+            stats: Stats::default(),
+            #[cfg(not(all(test, target_os = "linux")))]
             stats: Stats::new(),
             live: HashMap::new(),
             actions,
@@ -2423,7 +2440,7 @@ impl Controller {
                 let Some(long) = k.long_press.clone() else { return false };
                 let (press, release) = (k.press.clone(), k.release.clone());
                 let serial = serial.to_owned();
-                self.key_holds.push(KeyHold { serial, index, since: Instant::now(), fired: false, press, release, long });
+                self.key_holds.push(KeyHold { serial, index, since: self.gesture_time(), fired: false, press, release, long });
                 true
             }
             "up" => {
@@ -2481,7 +2498,7 @@ impl Controller {
         match event {
             "down" if has_long => {
                 // Press waits for the release, to tell it from a long press.
-                self.dial_hold = Some(DialHold { serial: serial.to_owned(), since: Instant::now(), fired: false });
+                self.dial_hold = Some(DialHold { serial: serial.to_owned(), since: self.gesture_time(), fired: false });
                 true
             }
             "up" => match self.dial_hold.take() {

@@ -1,0 +1,17 @@
+[
+  {"connect":"keys"},
+  {"connect":"dial"},
+  {"wait":60000},
+  {"turn":{"clockwise":true}},
+  {"wait":1000},
+  {"turn":{"clockwise":false}},
+  {"sleep":true},
+  {"disconnect":"dial"},
+  {"connect":"dial"},
+  {"button":{"pressed":true}},
+  {"sleep":false},
+  {"wait":500},
+  {"button":{"pressed":false}},
+  {"keys":{"down":[0]}},
+  {"keys":{"down":[]}}
+]

@@ -75,7 +75,7 @@ impl Controller {
         let sleeping = wake.is_some();
         self.power.wake = wake;
         self.power.idle = false;
-        self.set_display_power(sleeping, Instant::now());
+        self.set_display_power(sleeping, self.gesture_time());
     }
 
     pub(super) fn check_idle(&mut self, now: Instant) {
@@ -90,9 +90,9 @@ impl Controller {
         let consumed = self.power.consume(serial, control, event, at, initial);
         if !initial && event != "up" && self.power.idle {
             self.power.idle = false;
-            self.set_display_power(false, Instant::now().max(at));
+            self.set_display_power(false, self.gesture_time().max(at));
         } else if !initial && !self.power.asleep() {
-            self.power.arm(Instant::now().max(at));
+            self.power.arm(self.gesture_time().max(at));
         }
         consumed
     }

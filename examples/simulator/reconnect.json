@@ -1,0 +1,22 @@
+[
+  {"connect":"keys"},
+  {"connect":"dial"},
+  {"question":7},
+  {"disconnect":"keys"},
+  {"keys":{"down":[5]}},
+  {"connect":"keys"},
+  {"complete":1},
+  {"complete":2},
+  {"wait":500},
+  {"keys":{"down":[5]}},
+  {"keys":{"down":[]}},
+  {"complete":3},
+  {"wait":180},
+  {"keys":{"down":[5],"age_ms":1}},
+  {"keys":{"down":[]}},
+  {"keys":{"down":[5]}},
+  {"keys":{"down":[]}},
+  {"button":{"pressed":true}},
+  {"button":{"pressed":false}},
+  {"release":7}
+]

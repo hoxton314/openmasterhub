@@ -46,7 +46,7 @@ fn unplug(hub: &mut Controller) {
     });
 }
 
-fn question(hub: &mut Controller, claim: u64, jpeg: Arc<Vec<u8>>) {
+pub(super) fn question(hub: &mut Controller, claim: u64, jpeg: Arc<Vec<u8>>) {
     hub.handle(Msg::Claim {
         claim,
         name: "Agent question".into(),
