@@ -34,6 +34,9 @@ snapshot has not succeeded. Check the path, capability and duplicate instances.
 
 ## Load in OpenCode
 
+Load the plugin in place or copy `integrations/session-source.mjs` alongside
+the `opencode/` directory. The plugin imports `../session-source.mjs`.
+
 For a one-off launch from the repository root with a V2 CLI that supports
 directory plugins, use the following command. If you already set
 `OPENCODE_CLI_CONFIG_CONTENT`, merge the absolute directory into its

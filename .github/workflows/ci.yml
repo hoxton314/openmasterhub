@@ -42,6 +42,11 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
+      - name: Session source tests
+        run: |
+          cargo build --locked -p masterhubd
+          MASTERHUBD_TEST_BIN=target/debug/masterhubd node --test integrations/t3/*.test.mjs integrations/opencode/*.test.js
+
   windows:
     runs-on: windows-latest
 
