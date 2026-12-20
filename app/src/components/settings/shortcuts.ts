@@ -1,5 +1,5 @@
-// The app's own keyboard shortcuts, for Settings › Keyboard shortcuts. Keys use the service's
-// key syntax (`ctrl+k`), which `KeyCombo` renders as caps.
+// Display combos for Settings › Keyboard shortcuts, rendered as caps by KeyCombo.
+import { appShortcut } from '../../lib/appShortcuts';
 
 export interface Shortcut {
   combo: string;
@@ -10,9 +10,9 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
   {
     title: 'Everywhere',
     items: [
-      { combo: 'ctrl+k', label: 'Search profiles, controls, actions and settings' },
-      { combo: 'ctrl+z', label: 'Undo the last change' },
-      { combo: 'ctrl+shift+z', label: 'Redo' },
+      { combo: appShortcut('search', 'combo'), label: 'Search profiles, controls, actions and settings' },
+      { combo: appShortcut('undo', 'combo'), label: 'Undo the last change' },
+      { combo: appShortcut('redo', 'combo'), label: 'Redo' },
       { combo: 'esc', label: 'Close a dialog or the search, or clear the selection' },
     ],
   },

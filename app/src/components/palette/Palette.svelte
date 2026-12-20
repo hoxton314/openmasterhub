@@ -1,6 +1,7 @@
 <!-- Command palette (S07), mounted by App while `ui.palette` is true (Ctrl K). Fuzzy search over
   profiles, controls, actions and settings; `>` limits it to commands. Keyboard only: ↑↓ Enter Esc. -->
 <script lang="ts">
+  import { appModifier, appShortcut } from '../../lib/appShortcuts';
   import { Bot, CornerDownLeft, Globe, House, Keyboard, LayoutGrid, Layers, Palette as PaletteIcon, Play, Plus, Power, Radio, Redo2, Search, Settings, Undo2, Users } from 'lucide-svelte';
   import { tick } from 'svelte';
   import { invoke } from '../../lib/backend';
@@ -86,8 +87,8 @@
       out.push({ id: `show:${p.name}`, group: 'Actions', label: `Show ${p.name} on the hub`, icon: Play, command: true, run: go(() => void setProfile(p.name)) });
     out.push(
       { id: 'new-profile', group: 'Actions', label: 'New profile', icon: Plus, run: go(() => ui.openNewProfile({})) },
-      { id: 'undo', group: 'Actions', label: undoState.canUndo ? `Undo ${undoState.undoLabel}` : 'Undo', hint: 'Ctrl Z', icon: Undo2, command: true, run: go(() => void (undo() ?? toast('Nothing to undo'))) },
-      { id: 'redo', group: 'Actions', label: 'Redo', hint: 'Ctrl Shift Z', icon: Redo2, command: true, run: go(() => void (redo() ?? toast('Nothing to redo'))) },
+      { id: 'undo', group: 'Actions', label: undoState.canUndo ? `Undo ${undoState.undoLabel}` : 'Undo', hint: appShortcut('undo'), icon: Undo2, command: true, run: go(() => void (undo() ?? toast('Nothing to undo'))) },
+      { id: 'redo', group: 'Actions', label: 'Redo', hint: appShortcut('redo'), icon: Redo2, command: true, run: go(() => void (redo() ?? toast('Nothing to redo'))) },
       { id: 'restart', group: 'Actions', label: 'Restart service', icon: Power, command: true, run: go(() => void invoke('restart_service').then(() => toast('Restarting the service')).catch((e) => toast({ text: `${e}`, kind: 'danger' }))) },
       { id: 'area:setups', group: 'Actions', label: 'Open Setups', icon: Layers, command: true, run: go(() => ui.go('setups')) },
       { id: 'area:global', group: 'Actions', label: 'Open Global', icon: Globe, command: true, run: go(() => ui.go('global')) },
@@ -160,7 +161,7 @@
         placeholder={commandMode ? 'Run a command…' : 'Search profiles, controls, actions, settings'}
         autocomplete="off"
         spellcheck="false" />
-      <Kbd>Ctrl</Kbd><Kbd>K</Kbd>
+      <Kbd>{appModifier}</Kbd><Kbd>K</Kbd>
     </div>
     <div class="results" id="palette-results" role="listbox" bind:this={list}>
       {#each rows as { e, header, i } (e.id)}
