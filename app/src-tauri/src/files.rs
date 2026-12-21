@@ -104,7 +104,7 @@ pub async fn export_config(app: AppHandle, state: State<'_, AppState>) -> Result
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml")) {
         path.set_extension("toml");
     }
-    std::fs::write(&path, text).with_context(|| format!("writing {}", path.display())).map_err(err)?;
+    write_private(&path, &text).map_err(err)?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -179,8 +179,24 @@ fn write_backup(dir: &Path, text: &str, now: u64) -> Result<PathBuf> {
         }
         path = dir.join(format!("config-{stamp}-{n}.toml"));
     }
-    std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+    write_private(&path, text)?;
     Ok(path)
+}
+
+/// Write a file that may hold secrets (OBS password, Home Assistant token): on Unix, readable
+/// by the user only (0600), also when it replaces an existing file.
+fn write_private(path: &Path, text: &str) -> Result<()> {
+    let ctx = || format!("writing {}", path.display());
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path).with_context(ctx)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600)).with_context(ctx)?;
+        f.write_all(text.as_bytes()).with_context(ctx)
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, text).with_context(ctx)
 }
 
 /// Backups of the config, newest first.
@@ -265,6 +281,21 @@ mod tests {
         assert_eq!(utc_stamp(0), "19700101-000000");
         assert_eq!(utc_stamp(951_782_400), "20000229-000000");
         assert_eq!(utc_stamp(1_795_703_553), "20261126-143233");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("omh-private-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("export.toml");
+        std::fs::write(&path, "old, longer text\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, "backlight = 1\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "backlight = 1\n");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

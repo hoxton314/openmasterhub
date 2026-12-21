@@ -23,3 +23,22 @@ describe('importProfiles', () => {
     expect(given[0].name).toBe('A');
   });
 });
+
+describe('importProfiles references', () => {
+  const key = (press: unknown) => ({ page: [{ name: 'Main', key: [{ index: 0, press }] }] });
+  const at = (c: Config, name: string) => c.profile!.find((p) => p.name === name)!.page![0].key![0].press;
+
+  it('retargets profile actions to renamed copies', () => {
+    const c = { profile: [profile('Desktop')] } as unknown as Config;
+    importProfiles(c, [profile('Desktop'), { name: 'Blender', ...key({ profile: 'Desktop' }) } as Profile], undefined);
+    expect(at(c, 'Blender')).toEqual({ profile: 'Desktop 2' });
+  });
+  it('drops actions whose profile or setup the config lacks, and keeps steps', () => {
+    const c = { profile: [profile('Desktop')], setup: [{ name: 'Work', profiles: ['Desktop'] }] } as unknown as Config;
+    const dial = { cw: { setup: 'Gaming' }, ccw: { setup: 'next' }, press: { profile: 'pick' }, release: { setup: 'Work' } };
+    importProfiles(c, [{ name: 'A', ...key({ profile: 'Missing' }), dial } as unknown as Profile], undefined);
+    const a = c.profile!.find((p) => p.name === 'A')!;
+    expect(a.page![0].key![0].press).toBeUndefined();
+    expect(a.dial).toEqual({ ccw: { setup: 'next' }, press: { profile: 'pick' }, release: { setup: 'Work' } });
+  });
+});

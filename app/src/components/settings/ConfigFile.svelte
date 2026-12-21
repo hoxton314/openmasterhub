@@ -2,7 +2,7 @@
 <script lang="ts">
   import { Archive, Download, FileText, RefreshCw, Upload } from 'lucide-svelte';
   import { invoke } from '../../lib/backend';
-  import { edit, editor, hub, reload, toast } from '../../lib/hub.svelte';
+  import { edit, editor, hub, reload, toast, undo } from '../../lib/hub.svelte';
   import type { Profile } from '../../lib/types';
   import { importProfiles } from '../profiles/profileOps';
   import { ui } from '../../lib/ui.svelte';
@@ -49,7 +49,11 @@
     let names: string[] = [];
     edit((c) => (names = importProfiles(c, found, setup)), { label: `Import ${found.length === 1 ? found[0].name : `${found.length} profiles`}` });
     const where = setup ? ` into ${setup}` : '';
-    toast({ text: names.length === 1 ? `Imported “${names[0]}”${where}` : `Imported ${names.length} profiles${where}: ${names.join(', ')}`, kind: 'success' });
+    toast({
+      text: names.length === 1 ? `Imported “${names[0]}”${where}` : `Imported ${names.length} profiles${where}: ${names.join(', ')}`,
+      kind: 'success',
+      action: { label: 'Undo', run: () => undo() },
+    });
   }
 </script>
 
@@ -72,7 +76,7 @@
       <Button icon={Archive} onclick={backUp}>Back up now</Button>
       <Button variant="ghost" onclick={restore}>Restore…</Button>
     </Row>
-    <Row label="Move to another computer" help="Export the whole config as one .toml (Restore it on the other computer), or import the profiles of a .toml into the current setup">
+    <Row label="Move to another computer" help="Export the whole config as one .toml (Restore it on the other computer), or import the profiles of a .toml into the current setup. An export includes the OBS password and Home Assistant token: keep it private">
       <Button icon={Download} onclick={exportAll}>Export all</Button>
       <Button icon={Upload} onclick={importFile}>Import</Button>
     </Row>

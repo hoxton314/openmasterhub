@@ -8,11 +8,11 @@
   import { games } from '../../lib/games.svelte';
   import { currentProfile, edit, hub, profileMut, undo } from '../../lib/hub.svelte';
   import { integrationEntries, refreshIntegrations, type IntegrationEntry } from '../../lib/integrations.svelte';
-  import { applyControls, commandsOf, instantiate, isCommunity, LIBRARY_URL, listTemplates, moduleWarning, needsLabels, previewOf, uniqueName, type Author, type Template } from '../../lib/templates';
+  import { applyControls, commandsOf, instantiate, isCommunity, LIBRARY_URL, listTemplates, moduleWarning, needsLabels, previewOf, type Author, type Template } from '../../lib/templates';
   import { library, syncLibrary } from '../../lib/templates/sync.svelte';
   import type { ModuleKind, Profile } from '../../lib/types';
   import { ui } from '../../lib/ui.svelte';
-  import { insertProfile } from '../profiles/profileOps';
+  import { importProfiles } from '../profiles/profileOps';
   import { openPath } from '../settings/actions';
   import { createFromTemplate } from '../setups/ops';
   import Layout from '../shell/Layout.svelte';
@@ -131,23 +131,16 @@
     ui.toast({ text: `Applied ${t.name} to ${target}`, kind: 'success', action: { label: 'Undo', run: () => undo() } });
   }
 
-  /** Adds the profiles of a chosen `.toml` file to the config (outside every setup), with Undo. */
+  /** Adds the profiles of a chosen `.toml` file to the config (outside every setup), with Undo.
+   * Same rules as Settings › Import: taken names are renamed and references follow. */
   async function importToml() {
     try {
       const found = await invoke<Profile[] | null>('import_toml');
       if (!found) return;
       if (!found.length) return ui.toast({ text: 'No profiles in that file.', kind: 'warning' });
-      edit(
-        (c) => {
-          for (const p of found) {
-            const made = JSON.parse(JSON.stringify(p)) as Profile;
-            made.name = uniqueName((c.profile ?? []).map((x) => x.name), p.name);
-            insertProfile(c, made, []);
-          }
-        },
-        { label: `Import ${found.length === 1 ? found[0].name : `${found.length} profiles`}` },
-      );
-      ui.toast({ text: found.length === 1 ? `Imported the profile ${found[0].name}` : `Imported ${found.length} profiles`, kind: 'success', action: { label: 'Undo', run: () => undo() } });
+      let names: string[] = [];
+      edit((c) => (names = importProfiles(c, found, undefined)), { label: `Import ${found.length === 1 ? found[0].name : `${found.length} profiles`}` });
+      ui.toast({ text: names.length === 1 ? `Imported the profile ${names[0]}` : `Imported ${names.length} profiles`, kind: 'success', action: { label: 'Undo', run: () => undo() } });
     } catch (e) {
       ui.toast({ text: `Could not import: ${e}`, kind: 'danger' });
     }
