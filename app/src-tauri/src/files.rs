@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use masterhub_core::config::{self, Config, Profile};
 use masterhub_core::ipc::Client;
+use masterhub_core::secrets;
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -93,11 +94,13 @@ fn export(path: &Path, profile: Profile) -> Result<()> {
     std::fs::write(path, cfg.to_toml()?).with_context(|| format!("writing {}", path.display()))
 }
 
-/// Save the whole config, as written (comments included), as a TOML file chosen in a save
-/// dialog; the path written (`None`: cancelled).
+/// Save the whole config, as written (comments included) but without its secrets (the OBS
+/// password, the Home Assistant token), as a TOML file chosen in a save dialog; the path written
+/// (`None`: cancelled). Exports are what people share, so they are safe to share; Restore puts
+/// the secrets back from the config it replaces.
 #[tauri::command]
 pub async fn export_config(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
-    let text = current_config(&state.client).map_err(err)?;
+    let text = current_config(&state.client).and_then(|t| secrets::redact(&t)).map_err(err)?;
     let dialog = app.dialog().file().add_filter("TOML", &["toml"]).set_file_name("openmasterhub-config.toml");
     let Some(path) = dialog.blocking_save_file() else { return Ok(None) };
     let mut path = path.into_path().map_err(err)?;
@@ -183,8 +186,8 @@ fn write_backup(dir: &Path, text: &str, now: u64) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Write a file that may hold secrets (OBS password, Home Assistant token): on Unix, readable
-/// by the user only (0600), also when it replaces an existing file.
+/// Write a file that may hold secrets (backups keep the OBS password and Home Assistant token):
+/// on Unix, readable by the user only (0600), also when it replaces an existing file.
 fn write_private(path: &Path, text: &str) -> Result<()> {
     let ctx = || format!("writing {}", path.display());
     #[cfg(unix)]
@@ -244,6 +247,11 @@ pub async fn restore_config(app: AppHandle, state: State<'_, AppState>, path: Op
 
 fn restore(client: &Client, path: &Path) -> Result<String> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    // An export leaves the secrets out: keep the ones this config has.
+    let text = match current_config(client) {
+        Ok(current) => secrets::fill(&text, &current).with_context(|| format!("in {}", path.display()))?,
+        Err(_) => text,
+    };
     // Relative paths in the file are meant relative to the config folder it is restored to.
     let config = Config::parse(&text, &config_dir(client)).with_context(|| format!("in {}", path.display()))?;
     config.validate_holds().with_context(|| format!("in {}", path.display()))?;

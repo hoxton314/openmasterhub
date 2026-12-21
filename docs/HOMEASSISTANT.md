@@ -26,7 +26,10 @@ token = "eyJhbGciOi..."
 `/api/websocket` is added. A full websocket URL (`ws://host:8123/api/websocket`) works too.
 
 The token is kept in the config in plain text and can do anything your Home Assistant user can.
-Consider a separate, non-administrator Home Assistant user for the hub.
+Consider a separate, non-administrator Home Assistant user for the hub. It is left out of what
+the config shares: **Settings › Config file › Export all** (Restore keeps the token already set)
+and the MCP server's `get_config`. Backups keep it, and on Linux and macOS they are readable
+by your user only.
 
 Only plain `http://` (`ws://`) is supported for now. If Home Assistant is only reachable over
 `https://` (Nabu Casa, a reverse proxy with TLS), use its local `http://` address on your

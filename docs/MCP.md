@@ -61,7 +61,7 @@ Read:
 | `get_profile` | One profile exactly as stored |
 | `get_controls` | Every control of a profile on one page after pinned keys and base profiles, with where each comes from |
 | `list_setups` | The setups (or the implicit "Default") and the active one |
-| `get_config` | The whole config as TOML |
+| `get_config` | The whole config as TOML, without the OBS password and Home Assistant token |
 | `validate_config` | `{valid, error}` for a TOML text, without saving it |
 | `list_open_apps` | Window classes of open windows, for a profile's `apps` |
 
@@ -77,7 +77,7 @@ Edit (each change is saved at once):
 | `set_dial`, `set_knob`, `set_fader`, `set_roller` | The other controls of a profile |
 | `set_pinned_key` | A key on every page of every profile, with exceptions |
 | `put_setup`, `delete_setup` | Add, replace or (with `merge`) update a setup; remove one |
-| `put_config` | Replace the whole config (the structured tools are preferred) |
+| `put_config` | Replace the whole config (the structured tools are preferred); keeps the `[app]` table, and the OBS password and Home Assistant token when the text leaves them out |
 
 The configuration tools `set_*` and `put_setup` replace the piece they name; with `merge: true` they lay the given
 fields over the current ones and a `null` field removes it. Controls and actions use the same

@@ -76,7 +76,7 @@
       <Button icon={Archive} onclick={backUp}>Back up now</Button>
       <Button variant="ghost" onclick={restore}>Restore…</Button>
     </Row>
-    <Row label="Move to another computer" help="Export the whole config as one .toml (Restore it on the other computer), or import the profiles of a .toml into the current setup. An export includes the OBS password and Home Assistant token: keep it private">
+    <Row label="Move to another computer" help="Export the whole config as one .toml (Restore it on the other computer), or import the profiles of a .toml into the current setup. The export leaves out the OBS password and Home Assistant token, so it is safe to share; Restore keeps the ones already set">
       <Button icon={Download} onclick={exportAll}>Export all</Button>
       <Button icon={Upload} onclick={importFile}>Import</Button>
     </Row>
