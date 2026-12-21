@@ -4,6 +4,7 @@
   being edited).
 -->
 <script lang="ts">
+  import { appShortcut } from '../../lib/appShortcuts';
   import { ArrowLeft, Copy, FileDown, LayoutTemplate, Link2, Plus, Trash2 } from 'lucide-svelte';
   import { invoke } from '../../lib/backend';
   import { edit, editProfile, editor, hub, toastUndo } from '../../lib/hub.svelte';
@@ -181,7 +182,7 @@
     if (refs.actions) parts.push(`${refs.actions} key${refs.actions > 1 ? 's switch' : ' switches'} to it.`);
     ui.confirm({
       title: `Delete ${name}?`,
-      body: `${parts.join(' ')} Ctrl+Z brings it back.`.trim(),
+      body: `${parts.join(' ')} ${appShortcut('undo', 'inline')} brings it back.`.trim(),
       ok: `Delete ${name}`,
       done: () => {
         const rest = (config.profile ?? []).filter((p) => p.name !== name);
@@ -291,7 +292,7 @@
         <div class="danger">
           <div class="grow">
             <b>Delete {name}</b>
-            <p class="muted t-small">{uses.length ? `Removes it from ${joinNames(usedBy)}.` : 'Removes it from the config.'} Ctrl+Z restores it.</p>
+            <p class="muted t-small">{uses.length ? `Removes it from ${joinNames(usedBy)}.` : 'Removes it from the config.'} {appShortcut('undo', 'inline')} restores it.</p>
           </div>
           <Button variant="danger" icon={Trash2} onclick={remove}>Delete {name}</Button>
         </div>

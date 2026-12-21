@@ -1,5 +1,6 @@
 <!-- "Setup triggers": the global shortcut that switches to each setup, and the other ways in. -->
 <script lang="ts">
+  import { appShortcut } from '../../lib/appShortcuts';
   import { effectiveSetups } from '../../lib/model';
   import { hub } from '../../lib/hub.svelte';
   import Button from '../ui/Button.svelte';
@@ -20,7 +21,7 @@
       {#if s.shortcut}<Button size="sm" variant="ghost" onclick={() => set(s.name, undefined)}>Remove</Button>{/if}
     </div>
   {/each}
-  <p class="t-chip faint">The tray menu and the command palette (Ctrl K) always list every setup. Global shortcuts work on X11 and Windows; on Wayland, bind a key to <code>masterhubd ctl setup</code>.</p>
+  <p class="t-chip faint">The tray menu and the command palette ({appShortcut('search')}) always list every setup. Global shortcuts work on X11 and Windows; on Wayland, bind a key to <code>masterhubd ctl setup</code>.</p>
   {#snippet footer()}<Button variant="primary" onclick={onclose}>Done</Button>{/snippet}
 </Dialog>
 

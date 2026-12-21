@@ -48,7 +48,8 @@ const own: MockHandlers = {
   identify: () => undefined,
   open_path: (a) => console.info('[mock] open_path', a?.path),
   backup_config: () => '/home/you/.config/openmasterhub/backups/config-2026-11-26.toml',
-  restore_config: () => undefined,
+  restore_config: () => '/home/you/.config/openmasterhub/backups/config-2026-11-26.toml',
+  export_config: () => '/home/you/Documents/openmasterhub-config.toml',
 };
 
 /** Applies the URL switches to the shared snapshot before the app asks for it. */
