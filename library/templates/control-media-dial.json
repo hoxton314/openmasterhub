@@ -11,7 +11,8 @@
     "name": "OpenMasterHUB",
     "github": "hoxton314"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "min_app": "2.6.0",
   "controls": {
     "dial": {
       "widget": {
@@ -24,7 +25,7 @@
         "volume": "-2"
       },
       "press": {
-        "keys": "playpause"
+        "media": "playpause"
       }
     }
   }
