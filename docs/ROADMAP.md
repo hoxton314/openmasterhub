@@ -36,7 +36,10 @@ identical while other platforms are added.
 
 - **Resume from suspend** (released by 2.1.0, issue 32): on Linux the service notices a resume
   (`CLOCK_BOOTTIME` vs `CLOCK_MONOTONIC`) and 2 s later reconnects every module, because the
-  kernel may reset the keypad without disconnecting it. Not detected on Windows yet.
+  kernel may reset the keypad without disconnecting it. On Windows (issue 120: the dial and roller
+  stay connected but drop back to the boot animation) the same comes from the interrupt time vs
+  the unbiased interrupt time, plus a suspend/resume notification for Modern Standby. Not
+  detected on macOS yet.
 
 - **Claude Code session keys** (released by 2.1.0): `claude_session` widget and `session` action, a
   Claude profile in `examples/config.toml`. `[status] sort` (`urgent` by default, `changed`, `started`)
