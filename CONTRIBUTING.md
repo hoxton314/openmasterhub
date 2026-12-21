@@ -51,6 +51,30 @@ with `npx tauri dev`, the service sidecar file must exist, even empty:
 details and the per-OS notes. Without a MasterHUB you can still work on the UI, templates, config
 and rendering.
 
+### Display regression tests
+
+Run `cargo test --locked -p masterhub-core display_pixels` to check the 72×72 keys and
+240×240 dial without hardware or a simulator. The normal test suite includes this check.
+It compares every RGB pixel from `Renderer::render_rgb` before rotation and JPEG encoding
+with the PNGs in `crates/masterhub-core/tests/display/`. The test embeds the repository's
+[Chakra Petch Bold](crates/masterhub-games-render/fonts/CREDITS.md) (SIL OFL 1.1)
+so installed fonts and `PREVIEW_FONT` have no effect.
+
+For each failure, open `target/display-regressions/<case>-actual.png` beside the baseline.
+For matching dimensions, `<case>-diff.png` highlights changed pixels in magenta.
+Check the cases named in the latest failure because older artifacts may remain.
+
+After an intentional rendering change, review the differences first. To regenerate
+all seven baselines from the repository root and then verify them, run in a POSIX shell
+
+```sh
+OMH_REFRESH_DISPLAY=1 cargo test --locked -p masterhub-core display_pixels
+cargo test --locked -p masterhub-core display_pixels
+git status --short crates/masterhub-core/tests/display
+```
+
+Inspect the updated PNGs and commit only intended changes alongside the renderer edit.
+
 ## Add a stat widget
 
 A widget is a live value drawn on a key or the dial, such as `ram_usage`. The easiest one to

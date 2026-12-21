@@ -1269,3 +1269,6 @@ mod dial_session_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod display_regressions;
