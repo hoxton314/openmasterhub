@@ -198,6 +198,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::EXCEPT_SETUPS,
     capability::BLINK_ON_SETUP,
     capability::FACE_FIT,
+    capability::FACE_OUTLINE,
     capability::WIDGET_REFRESH,
     capability::IDENTIFY,
     capability::NEEDS_REPLUG,
@@ -333,6 +334,7 @@ fn handle(
                 bail!("claim names a control that does not exist");
             }
             let claim = NEXT_CLAIM.fetch_add(1, Ordering::Relaxed);
+            let priority = crate::mcp::claim_priority(&name, program.as_deref(), priority, claim);
             claims.push(claim);
             let program = program.or_else(|| peer.program.clone());
             controller.send(Msg::Claim { claim, name, controls, apps, priority, pid: peer.pid, program })?;
@@ -554,7 +556,7 @@ mod tests {
         let known = [
             capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::KEY_LONG_PRESS, capability::IDLE_MINUTES, capability::TIMER, capability::ICONS, capability::SETUP_ACTION,
             capability::PROFILE_CYCLE, capability::PIN, capability::EXCEPT_SETUPS, capability::BLINK_ON_SETUP,
-            capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
+            capability::KNOB_VOLUME, capability::FACE_FIT, capability::FACE_OUTLINE, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
             capability::FIRMWARE_UPDATE, capability::OBS, capability::HOMEASSISTANT, capability::CONDITIONS, capability::KNOB_MUTE_RED,

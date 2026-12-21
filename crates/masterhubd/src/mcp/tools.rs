@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use masterhub_core::config::{
-    Config, ControlRef, DialConfig, FaderConfig, KeyConfig, KnobConfig, Page, PageView, PinnedKey, Profile, RollerConfig, Setup, Side,
+    Color, Config, ControlRef, DialConfig, FaderConfig, KeyConfig, KnobConfig, Page, PageView, PinnedKey, Profile, RollerConfig, Setup, Side,
     Source,
 };
 use masterhub_core::ipc::{HubState, ModuleState, Request};
@@ -333,6 +333,28 @@ const TOOLS: &[Tool] = &[
         params: || (json!({ "profile": { "type": "string", "description": "Profile name; default the live profile" } }), &[]),
     },
     Tool {
+        name: "ask",
+        title: "Ask the user on the keys",
+        description: "Show a question on the dial and 1 to 5 choices on the top row of keys, in front of everything, and wait until the user presses one. Use it whenever you need the user to pick from a short fixed set of options. Keep labels short (about 10 characters, a key is 72 px). If your client shows forms, the same question appears there too and the first answer wins, so the user can answer from wherever they are. It waits while the keypad and dial or a client form are available. Otherwise ask in chat. Returns the chosen label, or says the user chose to answer in the chat instead (the dial, or declining the form): then ask in the chat. The keys go back to the profile as soon as it returns or the call is cancelled.",
+        kind: Kind::Live,
+        params: || {
+            (
+                json!({
+                    "question": { "type": "string", "maxLength": 300, "description": "Short question, shown on the round dial screen" },
+                    "choices": {
+                        "type": "array", "minItems": 1, "maxItems": 5,
+                        "description": "Top-row keys from the left: a label, or {label, color}",
+                        "items": { "anyOf": [
+                            { "type": "string" },
+                            { "type": "object", "properties": { "label": { "type": "string" }, "color": { "type": "string", "description": "#rrggbb key colour" } }, "required": ["label"], "additionalProperties": false },
+                        ] },
+                    },
+                }),
+                &["question", "choices"],
+            )
+        },
+    },
+    Tool {
         name: "release_pin",
         title: "Release the pin",
         description: "Hybrid setups: end the pin, so the profile follows the focused app again.",
@@ -531,6 +553,7 @@ pub fn call(hub: &dyn Hub, name: &str, args: &Value) -> Result<Value> {
         "switch_profile" => live(hub, Request::SetProfile { name: a.str("name")? }),
         "show_page" => live(hub, Request::ShowPage { name: a.str("name")? }),
         "pin_profile" => live(hub, Request::Pin { profile: a.opt_str("profile")? }),
+        "ask" => ask(hub, &a),
         "release_pin" => live(hub, Request::ReleasePin),
         _ => bail!("unknown tool {name:?}"),
     }
@@ -840,6 +863,37 @@ fn val<T: Serialize>(v: T) -> Value {
     serde_json::to_value(v).unwrap_or_default()
 }
 
+fn ask(hub: &dyn Hub, a: &Args) -> Result<Value> {
+    use super::ask::{Answer, Ask};
+    let choices = a
+        .value("choices")?
+        .as_array()
+        .ok_or_else(|| anyhow!("choices must be an array"))?
+        .iter()
+        .map(|c| {
+            let (label, color) = match c {
+                Value::String(s) => (s.clone(), None),
+                Value::Object(o) => (
+                    o.get("label").and_then(Value::as_str).ok_or_else(|| anyhow!("a choice has no label"))?.to_owned(),
+                    o.get("color").and_then(Value::as_str),
+                ),
+                _ => bail!("a choice is a label or {{label, color}}"),
+            };
+            let color = color.map(|h| Color::parse(h).ok_or_else(|| anyhow!("invalid colour {h:?}, expected #rrggbb"))).transpose()?;
+            Ok((label, color))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let config = load(hub)?.config;
+    let mut q = Ask::new(a.str("question")?, choices, config.font)?;
+    q.ring = config.status.attention;
+    Ok(match hub.ask(&q)? {
+        Answer::Chose(label) => json!({ "answer": label }),
+        Answer::Unavailable => json!({ "answer": null, "reason": "No keypad and dial or client form available. Ask in chat instead." }),
+        Answer::Dismissed => json!({ "answer": null, "reason": "the user chose to answer in the chat instead; ask there" }),
+        Answer::Cancelled => json!({ "answer": null, "reason": "cancelled" }),
+    })
+}
+
 fn add_profile(hub: &dyn Hub, a: &Args) -> Result<Value> {
     let name = a.str("name")?;
     let (apps, base, color, about, copy_from, setups) =
@@ -1007,6 +1061,7 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
         "icon": { "type": "string", "description": "Built-in Lucide icon by name, e.g. \"mic\", \"volume-2\", \"play\"; drawn in text_color, hidden by image" },
         "fit": { "type": "string", "enum": ["fit", "fill", "center"] },
         "label_over_image": { "type": "boolean" },
+        "outline_color": color("Outline for now-playing text over cover art (default black)"),
     })
     .as_object()
     .cloned()

@@ -48,6 +48,9 @@ pub enum LiveData {
     /// A dial card on a profile or setup switch, and the dial picker: a small `caption`
     /// ("SETUP"), the `name`, a `sub` line, inside a ring in the setup colour.
     Card { caption: String, name: String, sub: String, ring: Color },
+    /// A question on the dial (the MCP `ask` tool): who asks in small capitals on top, the
+    /// question in up to four lines at the largest size that fits, a ring in `ring`.
+    Question { caption: String, text: String, ring: Color },
     /// A status that is on or off, e.g. OBS recording: like `Text`, on a background of `lit`
     /// while on and in dimmed text while off.
     Lamp { text: String, caption: Option<String>, lit: Option<Color> },
@@ -168,16 +171,17 @@ impl Renderer {
                     blend_over(&mut img, &cover, 0, 0, 1.0);
                     darken_bottom(&mut img, block.as_ref().map(|(_, px, top, _)| (top - px, px * 0.5)));
                 }
+                let edge = |radius| art.as_ref().map(|_| (face.outline_color.map_or(Color::new(0, 0, 0), |c| c.0), radius));
                 if size == DIAL_SIZE {
                     if let Some((lines, px, top, step)) = &block {
                         for (i, line) in lines.iter().enumerate() {
-                            self.text(&mut img, line, top + step * i as f32, *px, s * 0.9, fg);
+                            self.text_with_edge(&mut img, line, top + step * i as f32, *px, s * 0.9, fg, edge(2));
                         }
                     }
-                    self.text(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg));
+                    self.text_with_edge(&mut img, artist, s * 0.83, s * 0.09, s * 0.9, dim(fg), edge(1));
                 } else {
-                    self.text(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg);
-                    self.text(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg));
+                    self.text_with_edge(&mut img, title, s * 0.72, s * 0.15, s * 0.9, fg, edge(1));
+                    self.text_with_edge(&mut img, artist, s * 0.87, s * 0.11, s * 0.9, dim(fg), edge(1));
                 }
             }
             Some(LiveData::Session { name, status, color, frame, checked, doing, progress, .. }) if size >= DIAL_SIZE => {
@@ -230,6 +234,28 @@ impl Renderer {
                 self.text(&mut img, &caption.to_uppercase(), s * 0.31, s * 0.075, s * 0.6, dim(white));
                 self.two_lines(&mut img, name, s * 0.5, s * 0.15, s * 0.72, white);
                 self.text(&mut img, sub, s * 0.69, s * 0.065, s * 0.66, dim(white));
+            }
+            Some(LiveData::Question { caption, text, ring }) => {
+                img = RgbImage::from_pixel(size, size, Rgb([0, 0, 0]));
+                draw_circle(&mut img, *ring);
+                let white = Color::new(255, 255, 255);
+                self.text(&mut img, &caption.to_uppercase(), s * 0.22, s * 0.065, s * 0.5, dim(white));
+                if self.font.is_some() {
+                    for scale in [0.13, 0.11, 0.095, 0.08] {
+                        let px = s * scale;
+                        let step = px * 1.12;
+                        let width = s * 0.68;
+                        let (lines, truncated) = wrap(text, 4, |_, line| self.measure(line, px) <= width);
+                        if truncated && scale > 0.08 {
+                            continue;
+                        }
+                        let top = s * 0.53 - step * (lines.len() as f32 - 1.0) / 2.0;
+                        for (i, line) in lines.iter().enumerate() {
+                            self.text(&mut img, line, top + step * i as f32, px, width, white);
+                        }
+                        break;
+                    }
+                }
             }
             None => {
                 let over = face.label_over_image == Some(true) && face.label.is_some();
@@ -421,7 +447,12 @@ impl Renderer {
         })
     }
 
-    fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, mut px: f32, max_width: f32, fg: Color) {
+    fn text(&self, img: &mut RgbImage, text: &str, center_y: f32, px: f32, max_width: f32, fg: Color) {
+        self.text_with_edge(img, text, center_y, px, max_width, fg, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text_with_edge(&self, img: &mut RgbImage, text: &str, center_y: f32, mut px: f32, max_width: f32, fg: Color, edge: Option<(Color, i32)>) {
         if self.font.is_none() || text.is_empty() {
             return;
         }
@@ -434,18 +465,33 @@ impl Renderer {
             }
             px -= 1.0;
         }
-        for outline in self.glyphs(text, center_y, px, img.width() as f32) {
-            let b = outline.px_bounds();
-            outline.draw(|gx, gy, cov| {
-                let (ix, iy) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
-                if ix < 0 || iy < 0 || ix as u32 >= img.width() || iy as u32 >= img.height() {
-                    return;
-                }
-                let d = img.get_pixel_mut(ix as u32, iy as u32);
-                let a = cov.clamp(0.0, 1.0);
-                for (ch, v) in [fg.r, fg.g, fg.b].into_iter().enumerate() {
-                    d[ch] = (v as f32 * a + d[ch] as f32 * (1.0 - a)) as u8;
-                }
+        let width = img.width() as f32;
+        let mut paint = |x: i32, y: i32, color: Color, coverage: f32| {
+            let Some(pixel) = img.get_pixel_mut_checked(x as u32, y as u32) else { return };
+            let a = coverage.clamp(0.0, 1.0);
+            for (ch, v) in [color.r, color.g, color.b].into_iter().enumerate() {
+                pixel[ch] = (v as f32 * a + pixel[ch] as f32 * (1.0 - a)) as u8;
+            }
+        };
+        // Paint all edges first so neighbouring letters cannot obscure each other.
+        if let Some((color, radius)) = edge {
+            for glyph in self.glyphs(text, center_y, px, width) {
+                let origin = glyph.px_bounds().min;
+                glyph.draw(|gx, gy, coverage| {
+                    for dy in -radius..=radius {
+                        for dx in -radius..=radius {
+                            if dx * dx + dy * dy <= radius * radius + 1 {
+                                paint(origin.x as i32 + gx as i32 + dx, origin.y as i32 + gy as i32 + dy, color, coverage);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        for glyph in self.glyphs(text, center_y, px, width) {
+            let origin = glyph.px_bounds().min;
+            glyph.draw(|gx, gy, coverage| {
+                paint(origin.x as i32 + gx as i32, origin.y as i32 + gy as i32, fg, coverage);
             });
         }
     }
@@ -960,6 +1006,26 @@ mod tests {
     }
 
     #[test]
+    fn media_outline_only_colours_text_over_cover_art() {
+        let renderer = dial_renderer();
+        let base: Face = serde_json::from_str(r##"{"outline_color":"#ff0000"}"##).unwrap();
+        let inherited = Face::default().over(&base);
+        let plain = Face::default();
+        let art = RgbaImage::from_pixel(16, 16, image::Rgba([255, 255, 255, 255]));
+        for size in [KEY_SIZE, DIAL_SIZE] {
+            for (title, artist) in [("Title", ""), ("", "Artist")] {
+                let media = |art| LiveData::Media { title: title.into(), artist: artist.into(), art };
+                let draw = |face, art| renderer.render_rgb(face, size, None, Some(&media(art)));
+                let custom = draw(&inherited, Some(art.clone()));
+                assert!(custom.pixels().any(|p| p[0] > 200 && p[1] < 50 && p[2] < 50));
+                let default = draw(&plain, Some(art.clone()));
+                assert!(default.pixels().any(|p| p.0.iter().all(|&v| v < 20)));
+                assert_eq!(draw(&plain, None), draw(&inherited, None));
+            }
+        }
+    }
+
+    #[test]
     fn long_titles_stay_readable_on_bright_covers() {
         let renderer = dial_renderer();
         let live = LiveData::Media {
@@ -1168,5 +1234,38 @@ mod lamp_tests {
         let off = r.render_rgb(&Face::default(), 72, None, Some(&lamp(None)));
         assert!(on.get_pixel(1, 1).0[0] > 150 && on.get_pixel(1, 1).0[1] < 60);
         assert_eq!(off.get_pixel(1, 1).0, [0, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod dial_session_tests {
+    use super::*;
+
+    /// Set `OMH_PREVIEW_DIR` to also write the faces as PNGs, to look at.
+    fn keep(img: &RgbImage, name: &str) {
+        if let Some(dir) = std::env::var_os("OMH_PREVIEW_DIR") {
+            img.save(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+    }
+
+    #[test]
+    fn questions_shrink_before_they_are_cut() {
+        let r = Renderer::new(None);
+        let q = |text: &str| LiveData::Question { caption: "openmasterhub".into(), text: text.into(), ring: Color::new(0xff, 0x40, 0) };
+        let short = r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(&q("Ship it?")));
+        let long = r.render_rgb(
+            &Face::default(),
+            DIAL_SIZE,
+            None,
+            Some(&q("Apply the migration to the production database now, or wait for the backup to finish first?")),
+        );
+        keep(&short, "dial-question-short");
+        keep(&long, "dial-question-long");
+        // Nothing drawn in the corners, outside the round screen.
+        for img in [&short, &long] {
+            for (x, y) in [(2, 2), (DIAL_SIZE - 3, 2), (2, DIAL_SIZE - 3), (DIAL_SIZE - 3, DIAL_SIZE - 3)] {
+                assert_eq!(img.get_pixel(x, y).0, [0, 0, 0]);
+            }
+        }
     }
 }

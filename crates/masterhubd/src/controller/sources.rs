@@ -166,6 +166,40 @@ widget = { kind = "agent_session", provider = "opencode", navigate = true }
     }
 
     #[test]
+    fn a_question_and_a_session_never_share_a_completed_write() {
+        let mut c = controller(CONFIG);
+        let keys = connect(&mut c, "keys", ModuleKind::Keypad);
+        let dial = connect(&mut c, "dial", ModuleKind::Dial);
+        let events = publish(&mut c, "one", Connection(1));
+        let pixels = c.modules["keys"].shown[&0].clone();
+        let start = Instant::now();
+        let ready = start + Duration::from_secs(1);
+        complete(&keys, start);
+        c.handle(Msg::Claim {
+            claim: 17, name: "Agent question".into(), controls: Controls { keys: vec![0], dial: true, ..Default::default() },
+            apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()),
+        });
+        c.handle(Msg::Frame { claim: 17, target: TARGET_DIAL, jpeg: pixels.clone() });
+        complete(&dial, start);
+        c.handle(Msg::Frame { claim: 17, target: 0, jpeg: pixels });
+        let id = c.question_binding(17).unwrap();
+        assert!(!c.binding_ready("keys", 0, &id, ready));
+        complete(&keys, start);
+        assert!(c.binding_ready("keys", 0, &id, ready));
+        c.handle(Msg::Release { claim: 17 });
+        assert!(!c.binding_ready("keys", 0, &id, ready));
+        let press = |c: &mut Controller| {
+            c.input("keys", InputReport::Keys(std::array::from_fn(|i| i == 0)), ready);
+            c.input("keys", InputReport::Keys([false; KEY_COUNT]), ready);
+        };
+        press(&mut c);
+        assert!(events.try_recv().is_err());
+        complete(&keys, start);
+        press(&mut c);
+        assert_eq!(events.try_recv().unwrap().session_id, "s1");
+    }
+
+    #[test]
     fn only_the_visible_owner_receives_navigation_after_a_complete_write() {
         let mut c = controller(CONFIG);
         let keys = connect(&mut c, "keys", ModuleKind::Keypad);
