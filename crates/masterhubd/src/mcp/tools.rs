@@ -12,6 +12,7 @@ use masterhub_core::config::{
     Source,
 };
 use masterhub_core::ipc::{HubState, ModuleState, Request};
+use masterhub_core::secrets;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -89,7 +90,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "get_config",
         title: "Get the config",
-        description: "The whole config as TOML text.",
+        description: "The whole config as TOML text, without the OBS password and Home Assistant token (put_config keeps them).",
         kind: Kind::Read,
         params: || (json!({}), &[]),
     },
@@ -284,7 +285,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "put_config",
         title: "Replace the config",
-        description: "Replace the whole config with TOML text, after the same checks as saving in the app. The [app] table (app settings) is kept as it is. Prefer the structured tools.",
+        description: "Replace the whole config with TOML text, after the same checks as saving in the app. The [app] table (app settings) is kept as it is, and so are the OBS password and Home Assistant token when the text leaves them out (as get_config does). Prefer the structured tools.",
         kind: Kind::Remove,
         params: || (json!({ "toml": { "type": "string", "description": "Config TOML" } }), &["toml"]),
     },
@@ -415,7 +416,8 @@ pub fn call(hub: &dyn Hub, name: &str, args: &Value) -> Result<Value> {
                 "setups": c.effective_setups(),
             }))
         }
-        "get_config" => Ok(Value::String(load(hub)?.text)),
+        // Secrets stay out of what an agent (and the model behind it) sees.
+        "get_config" => Ok(Value::String(secrets::redact(&load(hub)?.text)?)),
         "validate_config" => {
             let dir = load(hub)?.dir;
             Ok(match check_text(&a.str("toml")?, &dir) {
@@ -543,7 +545,8 @@ pub fn call(hub: &dyn Hub, name: &str, args: &Value) -> Result<Value> {
         }
         "put_config" => {
             let loaded = load(hub)?;
-            let mut config = check_text(&a.str("toml")?, &loaded.dir)?;
+            let text = secrets::fill(&a.str("toml")?, &loaded.text)?;
+            let mut config = check_text(&text, &loaded.dir)?;
             config.app = loaded.config.app;
             save(hub, &config)?;
             Ok(json!("saved the config"))
@@ -1391,6 +1394,18 @@ mod tests {
         assert_eq!((c.app.mcp, c.app.theme.as_deref(), c.profiles[0].name.as_str()), (Some(true), None, "Other"));
         assert_eq!(run(&hub, "validate_config", json!({ "toml": "backlight = 300\n" })).unwrap()["valid"], false);
         assert_eq!(run(&hub, "validate_config", json!({ "toml": "" })).unwrap()["valid"], true);
+    }
+
+    #[test]
+    fn secrets_stay_out_of_get_config() {
+        let hub = FakeHub::new(&format!("{ON}\n[homeassistant]\nurl = \"http://ha:8123\"\ntoken = \"t0ken\"\n\n[obs]\npassword = \"pw\"\n"));
+        let text = run(&hub, "get_config", json!({})).unwrap();
+        let text = text.as_str().unwrap();
+        assert!(!text.contains("t0ken") && !text.contains("pw") && text.contains("http://ha:8123"), "{text}");
+        // Sending it back (edited) keeps them.
+        run(&hub, "put_config", json!({ "toml": text.replace("Desktop", "Work") })).unwrap();
+        let c = hub.config();
+        assert_eq!((c.profiles[0].name.as_str(), c.homeassistant.token.as_deref(), c.obs.password.as_deref()), ("Work", Some("t0ken"), Some("pw")));
     }
 
     #[test]

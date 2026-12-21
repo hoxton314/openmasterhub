@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use masterhub_core::config::{self, Config, Profile};
 use masterhub_core::ipc::Client;
+use masterhub_core::secrets;
 use serde::Serialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -93,6 +94,23 @@ fn export(path: &Path, profile: Profile) -> Result<()> {
     std::fs::write(path, cfg.to_toml()?).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Save the whole config, as written (comments included) but without its secrets (the OBS
+/// password, the Home Assistant token), as a TOML file chosen in a save dialog; the path written
+/// (`None`: cancelled). Exports are what people share, so they are safe to share; Restore puts
+/// the secrets back from the config it replaces.
+#[tauri::command]
+pub async fn export_config(app: AppHandle, state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let text = current_config(&state.client).and_then(|t| secrets::redact(&t)).map_err(err)?;
+    let dialog = app.dialog().file().add_filter("TOML", &["toml"]).set_file_name("openmasterhub-config.toml");
+    let Some(path) = dialog.blocking_save_file() else { return Ok(None) };
+    let mut path = path.into_path().map_err(err)?;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml")) {
+        path.set_extension("toml");
+    }
+    write_private(&path, &text).map_err(err)?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// `<config dir>/templates`.
 fn templates_dir(client: &Client) -> PathBuf {
     config_dir(client).join("templates")
@@ -140,14 +158,18 @@ pub fn backup_config(state: State<AppState>) -> Result<String, String> {
 }
 
 fn backup(client: &Client) -> Result<PathBuf> {
-    let text = match client.config() {
-        Ok(text) => text,
+    write_backup(&backups_dir(client), &current_config(client)?, unix_now())
+}
+
+/// The config's text: from the service, or the file when the service is not running.
+fn current_config(client: &Client) -> Result<String> {
+    match client.config() {
+        Ok(text) => Ok(text),
         Err(_) => {
             let path = config_path(client);
-            std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
+            std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
         }
-    };
-    write_backup(&backups_dir(client), &text, unix_now())
+    }
 }
 
 fn write_backup(dir: &Path, text: &str, now: u64) -> Result<PathBuf> {
@@ -160,8 +182,24 @@ fn write_backup(dir: &Path, text: &str, now: u64) -> Result<PathBuf> {
         }
         path = dir.join(format!("config-{stamp}-{n}.toml"));
     }
-    std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+    write_private(&path, text)?;
     Ok(path)
+}
+
+/// Write a file that may hold secrets (backups keep the OBS password and Home Assistant token):
+/// on Unix, readable by the user only (0600), also when it replaces an existing file.
+fn write_private(path: &Path, text: &str) -> Result<()> {
+    let ctx = || format!("writing {}", path.display());
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path).with_context(ctx)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600)).with_context(ctx)?;
+        f.write_all(text.as_bytes()).with_context(ctx)
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, text).with_context(ctx)
 }
 
 /// Backups of the config, newest first.
@@ -187,15 +225,33 @@ fn list_backups(dir: &Path) -> Vec<Backup> {
     v
 }
 
-/// Replace the config with a TOML file (e.g. a backup), keeping its text as written. The
-/// current config is backed up first; returns that backup's path.
+/// Replace the config with a TOML file (e.g. a backup), keeping its text as written. Without
+/// `path`, a file is picked in a dialog that opens in the backups folder. The current config is
+/// backed up first; returns that backup's path (`None`: cancelled).
 #[tauri::command]
-pub fn restore_config(state: State<AppState>, path: String) -> Result<String, String> {
-    restore(&state.client, Path::new(&path)).map_err(err)
+pub async fn restore_config(app: AppHandle, state: State<'_, AppState>, path: Option<String>) -> Result<Option<String>, String> {
+    let path = match path {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let mut dialog = app.dialog().file().add_filter("TOML", &["toml"]);
+            let dir = backups_dir(&state.client);
+            if dir.is_dir() {
+                dialog = dialog.set_directory(dir);
+            }
+            let Some(p) = dialog.blocking_pick_file() else { return Ok(None) };
+            p.into_path().map_err(err)?
+        }
+    };
+    restore(&state.client, &path).map(Some).map_err(err)
 }
 
 fn restore(client: &Client, path: &Path) -> Result<String> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    // An export leaves the secrets out: keep the ones this config has.
+    let text = match current_config(client) {
+        Ok(current) => secrets::fill(&text, &current).with_context(|| format!("in {}", path.display()))?,
+        Err(_) => text,
+    };
     // Relative paths in the file are meant relative to the config folder it is restored to.
     let config = Config::parse(&text, &config_dir(client)).with_context(|| format!("in {}", path.display()))?;
     config.validate_holds().with_context(|| format!("in {}", path.display()))?;
@@ -233,6 +289,21 @@ mod tests {
         assert_eq!(utc_stamp(0), "19700101-000000");
         assert_eq!(utc_stamp(951_782_400), "20000229-000000");
         assert_eq!(utc_stamp(1_795_703_553), "20261126-143233");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("omh-private-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("export.toml");
+        std::fs::write(&path, "old, longer text\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&path, "backlight = 1\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "backlight = 1\n");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

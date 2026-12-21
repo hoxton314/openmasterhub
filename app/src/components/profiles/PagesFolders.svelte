@@ -3,6 +3,7 @@
   the `pages` route of the editor, for the profile being edited.
 -->
 <script lang="ts">
+  import { appShortcut } from '../../lib/appShortcuts';
   import { ArrowLeft, ChevronLeft, ChevronRight, Folder, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-svelte';
   import { controlsMut, currentControls, currentProfile, edit, editedLane, editor, showPage, toastUndo } from '../../lib/hub.svelte';
   import { renamePageIn } from '../../lib/model';
@@ -91,7 +92,7 @@
     const by = controls ? openers(controls, kind, pg.name) : [];
     ui.confirm({
       title: `Delete ${kind} ${pg.name}?`,
-      body: `${keysIn(pg)} set key${keysIn(pg) === 1 ? '' : 's'} on it will go.${by.length ? ` ${by.length} key${by.length > 1 ? 's open' : ' opens'} it and will do nothing.` : ''} Ctrl+Z restores it.`,
+      body: `${keysIn(pg)} set key${keysIn(pg) === 1 ? '' : 's'} on it will go.${by.length ? ` ${by.length} key${by.length > 1 ? 's open' : ' opens'} it and will do nothing.` : ''} ${appShortcut('undo', 'inline')} restores it.`,
       ok: `Delete ${kind}`,
       done: () => {
         mutate((p) => {
