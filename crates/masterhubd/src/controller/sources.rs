@@ -142,7 +142,7 @@ widget = { kind = "agent_session", provider = "opencode", navigate = true }
             let mut msg: masterhub_sessions::Request = serde_json::from_str(line).unwrap();
             match &mut msg.method {
                 Method::RegisterSessionSource { instance: name, .. } => *name = instance.into(),
-                Method::ReplaceSessions { lease: current, .. } => *current = lease,
+                Method::ReplaceSessions { lease: current, .. } | Method::ReplaceSessionTree { lease: current, .. } => *current = lease,
             }
             let (reply, result) = sync_channel(1);
             c.handle(Msg::Source { owner, method: msg.method, events: events.clone(), reply });

@@ -120,7 +120,7 @@ fn stale_and_coalesced_transfers_do_not_activate() {
 fn versions_instances_and_message_limits() {
     let mut r = Registry::default();
     let [mut reg, mut req] = messages(T3);
-    reg["params"]["version"] = json!(2);
+    reg["params"]["version"] = json!(3);
     assert!(send(&mut r, FIRST, &reg)["error"].is_string());
     load(&mut r, FIRST, T3);
     reg["params"]["version"] = json!(1);
@@ -192,4 +192,139 @@ fn accept_the_limit_and_reject_one_extra_row() {
         .push(json!({"id":"extra","title":"Another","state":"idle"}));
     assert_eq!(send(&mut r, FIRST, &req)["error"], "too many sessions");
     assert_eq!(r.rows().count(), MAX_SESSIONS);
+}
+
+#[test]
+fn full_depth_tree_is_iterative_and_failed_updates_do_not_rebind_a_key() {
+    let mut r = Registry::default();
+    let [mut reg, _] = messages(T3);
+    reg["params"]["version"] = json!(TREE_VERSION);
+    let lease = send(&mut r, FIRST, &reg)["result"]["lease"].clone();
+    let rows: Vec<_> = (0..MAX_SESSIONS)
+        .rev()
+        .map(|n| {
+            json!({
+                "id": n.to_string(), "state":"running", "title":"Build", "project_id":"p",
+                "parent_id": n.checked_sub(1).map(|v| v.to_string())
+            })
+        })
+        .collect();
+    let mut req = json!({"id":2,"method":"replace_session_tree","params":{
+        "lease":lease,"revision":1,"sessions":rows
+    }});
+    assert_eq!(send(&mut r, FIRST, &req)["result"]["revision"], 1);
+    assert_eq!(r.rows().count(), MAX_SESSIONS);
+    for (n, row) in r.rows().enumerate() {
+        assert_eq!(row.session.id, n.to_string());
+        assert_eq!(row.depth, n);
+    }
+    let now = Instant::now();
+    let mut display = Display::default();
+    let ticket = display.begin(r.rows().last().unwrap().binding);
+    display.written(&ticket, now);
+    req["params"]["revision"] = json!(2);
+    req["params"]["sessions"][MAX_SESSIONS - 1]["parent_id"] = json!("2");
+    assert!(send(&mut r, FIRST, &req)["error"].is_string());
+    assert_eq!(
+        r.press(&display, after(now)).unwrap().1.session_id,
+        (MAX_SESSIONS - 1).to_string()
+    );
+    req["params"]["sessions"] = json!([]);
+    assert_eq!(send(&mut r, FIRST, &req)["result"]["revision"], 2);
+    assert!(r.press(&display, after(now)).is_none());
+}
+
+#[test]
+fn each_lease_selects_its_snapshot_format_even_on_a_shared_connection() {
+    let mut r = Registry::default();
+    let mut flat = load(&mut r, FIRST, OC);
+    let [mut reg, mut tree] = messages(T3);
+    reg["params"]["version"] = json!(TREE_VERSION);
+    let registered = send(&mut r, FIRST, &reg);
+    assert_eq!(registered["result"]["version"], TREE_VERSION);
+    tree["params"]["lease"] = registered["result"]["lease"].clone();
+    assert_eq!(
+        send(&mut r, FIRST, &tree)["error"],
+        "wrong snapshot version"
+    );
+    tree["method"] = json!("replace_session_tree");
+    assert_eq!(send(&mut r, OTHER, &tree)["error"], "unknown lease");
+    assert_eq!(send(&mut r, FIRST, &tree)["result"]["revision"], 1);
+
+    flat["params"]["revision"] = json!(2);
+    flat["method"] = json!("replace_session_tree");
+    assert_eq!(
+        send(&mut r, FIRST, &flat)["error"],
+        "wrong snapshot version"
+    );
+    flat["method"] = json!("replace_sessions");
+    for field in ["project_id", "parent_id", "activity"] {
+        let mut bad = flat.clone();
+        bad["params"]["sessions"][0][field] = json!("extra");
+        assert!(r.handle(FIRST, bad.to_string().as_bytes()).is_err());
+    }
+    assert_eq!(send(&mut r, FIRST, &flat)["result"]["revision"], 2);
+    r.disconnect(FIRST);
+    assert_eq!(r.rows().count(), 0);
+    assert_eq!(send(&mut r, FIRST, &tree)["error"], "unknown lease");
+}
+
+#[test]
+fn tree_order_attention_and_visits_survive_rejected_replacements() {
+    let mut r = Registry::default();
+    let [mut reg, _] = messages(OC);
+    reg["params"]["version"] = json!(TREE_VERSION);
+    let lease = send(&mut r, FIRST, &reg)["result"]["lease"].clone();
+    let mut req = json!({"id":2,"method":"replace_session_tree","params":{
+        "lease":lease,"revision":1,"sessions":[
+            {"id":"z","state":"running","title":"Other"},
+            {"id":"b","state":"waiting","title":"Tests","project_id":"p","parent_id":"root","activity":"Needs input"},
+            {"id":"a","state":"idle","title":"Docs","project_id":"p","parent_id":"root"},
+            {"id":"root","state":"running","title":"Build","project_id":"p"}
+        ],"visits":[{"session_id":"b","at_ms":42}]
+    }});
+    assert_eq!(send(&mut r, FIRST, &req)["result"]["revision"], 1);
+    assert_eq!(send(&mut r, FIRST, &req)["error"], "stale revision");
+    let order: Vec<_> = r
+        .rows()
+        .map(|row| (row.session.id.as_str(), row.depth))
+        .collect();
+    assert_eq!(order, [("root", 0), ("a", 1), ("b", 1), ("z", 0)]);
+    let now = Instant::now();
+    let display = show(&r, now);
+    req["params"]["revision"] = json!(2);
+    for (field, value) in [
+        ("parent_id", "missing"),
+        ("parent_id", "b"),
+        ("project_id", "other"),
+        ("project_id", " "),
+        ("activity", "two\nlines"),
+        ("id", "a"),
+    ] {
+        let mut bad = req.clone();
+        bad["params"]["sessions"][1][field] = json!(value);
+        assert!(send(&mut r, FIRST, &bad)["error"].is_string());
+    }
+    let mut oversized = req.clone();
+    oversized["params"]["sessions"][1]["activity"] = json!("é".repeat(33));
+    assert_eq!(send(&mut r, FIRST, &oversized)["error"], "invalid session");
+    let mut invalid_visit = req.clone();
+    invalid_visit["params"]["visits"][0]["session_id"] = json!("missing");
+    assert_eq!(
+        send(&mut r, FIRST, &invalid_visit)["error"],
+        "invalid visit"
+    );
+    let recent = r.recent();
+    assert_eq!(recent.len(), 1);
+    let child = &recent[0];
+    assert_eq!(child.project_id, Some("p"));
+    assert_eq!(child.parent_id, Some("root"));
+    assert_eq!(child.activity, Some("Needs input"));
+    assert!(r.needs_attention(true));
+    assert!(!r.needs_attention(false));
+    let (owner, activation) = r.press(&display, after(now)).unwrap();
+    assert_eq!(owner, FIRST);
+    assert_eq!(activation.session_id, "b");
+    assert_eq!(send(&mut r, FIRST, &req)["result"]["revision"], 2);
+    assert!(r.press(&display, after(now)).is_none());
 }
