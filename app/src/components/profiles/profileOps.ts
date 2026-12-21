@@ -1,7 +1,7 @@
 // Config operations of the profile lifecycle. Call them inside `edit()`.
 
 import { materialiseSetups, profileReferences, setupsOf } from '../../lib/model';
-import type { Config, Profile, Setup } from '../../lib/types';
+import type { Action, Config, ControlSet, Profile, Setup } from '../../lib/types';
 import { uniqueName } from '../../lib/templates';
 
 const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -26,6 +26,57 @@ export function insertProfile(c: Config, profile: Profile, setups: string[], pos
   materialiseSetups(c);
   c.profile.push(profile);
   for (const s of setups) addToSetup(c, profile.name, s, position);
+}
+
+/** Add profiles from a file to the config and to `setup` (when it exists), renaming any whose
+ * name is taken ("Name 2"). Bases and profile-switch actions between them follow the renames; a
+ * base, profile or setup the config lacks is dropped (the service would refuse the config).
+ * Returns the names they got. */
+export function importProfiles(c: Config, profiles: Profile[], setup: string | undefined): string[] {
+  c.profile ??= [];
+  const taken = new Set(c.profile.map((p) => p.name));
+  const renamed = new Map<string, string>();
+  const added = profiles.map((p) => {
+    const q = copy(p);
+    q.name = uniqueName(taken, p.name);
+    taken.add(q.name);
+    renamed.set(p.name, q.name);
+    return q;
+  });
+  const setups = new Set(materialiseSetups(c).map((s) => s.name));
+  const keep = (a: Action) => {
+    if ('profile' in a && !STEPS.has(a.profile)) {
+      a.profile = renamed.get(a.profile) ?? a.profile;
+      return taken.has(a.profile);
+    }
+    if ('setup' in a && !STEPS.has(a.setup)) return setups.has(a.setup);
+    return true;
+  };
+  for (const q of added) {
+    if (q.base) q.base = renamed.get(q.base) ?? q.base;
+    if (q.base && !taken.has(q.base)) delete q.base;
+    for (const cs of [q, ...(q.module ?? [])]) filterActions(cs, keep);
+    insertProfile(c, q, setup ? [setup] : []);
+  }
+  return added.map((q) => q.name);
+}
+
+/** `profile` / `setup` action values that step within the active setup rather than name one. */
+const STEPS = new Set(['next', 'prev', 'pick']);
+
+/** Remove the actions of a control set for which `keep` is false (`keep` may change them). */
+function filterActions(p: ControlSet, keep: (a: Action) => boolean) {
+  const slots = <K extends string>(o: Partial<Record<K, Action>>, keys: K[]) => {
+    for (const k of keys) {
+      const a = o[k];
+      if (a && !keep(a)) delete o[k];
+    }
+  };
+  for (const pg of [...(p.page ?? []), ...(p.folder ?? [])]) for (const k of pg.key ?? []) slots(k, ['press', 'release', 'long_press']);
+  for (const k of p.knob ?? []) slots(k, ['cw', 'ccw', 'press', 'release']);
+  if (p.dial) slots(p.dial, ['cw', 'ccw', 'press', 'release', 'long_press']);
+  for (const r of p.roller ?? []) slots(r, ['away', 'toward']);
+  for (const f of p.fader ?? []) slots(f, ['change']);
 }
 
 /** Remove a profile from the config and every setup; profiles based on it lose their base. */

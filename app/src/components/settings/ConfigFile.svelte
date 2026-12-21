@@ -1,7 +1,10 @@
 <!-- Settings › Config file: where it lives, reload, back up, restore, export and import. -->
 <script lang="ts">
   import { Archive, Download, FileText, RefreshCw, Upload } from 'lucide-svelte';
-  import { hub, reload, toast } from '../../lib/hub.svelte';
+  import { invoke } from '../../lib/backend';
+  import { edit, editor, hub, reload, toast, undo } from '../../lib/hub.svelte';
+  import type { Profile } from '../../lib/types';
+  import { importProfiles } from '../profiles/profileOps';
   import { ui } from '../../lib/ui.svelte';
   import Button from '../ui/Button.svelte';
   import SectionLabel from '../ui/SectionLabel.svelte';
@@ -21,17 +24,36 @@
       ok: 'Choose a backup…',
       danger: false,
       done: async () => {
-        await run('restore_config', undefined, 'Restore failed');
+        const saved = await run<string | null>('restore_config', undefined, 'Restore failed');
+        if (!saved) return;
         await reload();
+        toast({ text: `Restored. The config it replaced is backed up at ${saved}`, kind: 'success' });
       },
     });
   }
   async function exportAll() {
-    const path = await run<string>('export_toml', undefined, 'Export failed');
+    const path = await run<string | null>('export_config', undefined, 'Export failed');
     if (path) toast({ text: `Exported to ${path}`, kind: 'success' });
   }
+  /** Add the profiles of a .toml (an export, a backup, a shared profile) to the setup being edited. */
   async function importFile() {
-    if ((await run('import_toml', undefined, 'Import failed')) !== undefined) await reload();
+    let found: Profile[] | null;
+    try {
+      found = await invoke<Profile[] | null>('import_toml');
+    } catch (e) {
+      toast({ text: `Import failed: ${e}`, kind: 'danger' });
+      return;
+    }
+    if (!found?.length) return;
+    const setup = editor.setup || undefined;
+    let names: string[] = [];
+    edit((c) => (names = importProfiles(c, found, setup)), { label: `Import ${found.length === 1 ? found[0].name : `${found.length} profiles`}` });
+    const where = setup ? ` into ${setup}` : '';
+    toast({
+      text: names.length === 1 ? `Imported “${names[0]}”${where}` : `Imported ${names.length} profiles${where}: ${names.join(', ')}`,
+      kind: 'success',
+      action: { label: 'Undo', run: () => undo() },
+    });
   }
 </script>
 
@@ -54,7 +76,7 @@
       <Button icon={Archive} onclick={backUp}>Back up now</Button>
       <Button variant="ghost" onclick={restore}>Restore…</Button>
     </Row>
-    <Row label="Move to another computer" help="Export every setup and profile as one .toml, or import one">
+    <Row label="Move to another computer" help="Export the whole config as one .toml (Restore it on the other computer), or import the profiles of a .toml into the current setup. The export leaves out the OBS password and Home Assistant token, so it is safe to share; Restore keeps the ones already set">
       <Button icon={Download} onclick={exportAll}>Export all</Button>
       <Button icon={Upload} onclick={importFile}>Import</Button>
     </Row>
