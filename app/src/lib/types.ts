@@ -450,6 +450,8 @@ export interface HubState {
   profile: string;
   page: string;
   in_folder: boolean;
+  /** Connected keypads with their own pages, by serial. Others use page and in_folder above. */
+  module_pages?: Record<string, { page: string; in_folder: boolean }>;
   horizontal: boolean;
   rotation: number;
   active_app?: string;
