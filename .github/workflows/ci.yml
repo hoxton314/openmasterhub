@@ -22,7 +22,7 @@ jobs:
 
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed git rust nodejs npm webkit2gtk-4.1 gtk3 pkgconf
+        run: pacman -Syu --noconfirm --needed git rust nodejs npm tmux webkit2gtk-4.1 gtk3 pkgconf
 
       - uses: actions/checkout@v4
 
@@ -46,7 +46,7 @@ jobs:
       - name: Session source tests
         run: |
           cargo build --locked -p masterhubd
-          MASTERHUBD_TEST_BIN=target/debug/masterhubd node --test integrations/t3/*.test.mjs integrations/opencode/*.test.js
+          MASTERHUBD_TEST_BIN=target/debug/masterhubd node --test integrations/codex/*.test.mjs integrations/t3/*.test.mjs integrations/opencode/*.test.js
 
   windows:
     name: ci-windows

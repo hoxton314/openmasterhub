@@ -58,7 +58,7 @@
 //! when the client disconnects. `claim` events tell each client what it owns right now and
 //! how far to turn images clockwise so they read upright.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -106,12 +106,23 @@ pub struct ModuleState {
     pub firmware_update: Option<String>,
 }
 
+/// The page or folder shown on a keypad with its own controls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModulePage {
+    pub page: String,
+    pub in_folder: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HubState {
     pub profile: String,
     /// Name of the keypad page or folder on screen.
     pub page: String,
     pub in_folder: bool,
+    /// Connected keypads with their own pages, keyed by serial. Other keypads use
+    /// the top-level `page` and `in_folder`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub module_pages: BTreeMap<String, ModulePage>,
     /// Base orientation: true when lying landscape.
     pub horizontal: bool,
     /// Clockwise rotation (0/90/180/270) from the Base's vertical frame to the user's view.
@@ -887,6 +898,7 @@ mod tests {
         let old = r#"{"profile":"A","page":"Main","in_folder":false,"horizontal":true,"rotation":90,"active_app":null}"#;
         let s: HubState = serde_json::from_str(old).unwrap();
         assert_eq!(s.setup, None);
+        assert!(s.module_pages.is_empty());
         assert_eq!(serde_json::to_string(&s).unwrap(), old);
         let m: ModuleState = serde_json::from_str(r#"{"kind":"dial","serial":"x","socket":null,"placement":null,"firmware":null}"#).unwrap();
         assert!(!m.needs_replug);
@@ -895,6 +907,17 @@ mod tests {
         assert!(!json.contains("needs_replug") && !json.contains("firmware_update"));
         let c = ClaimState { claim: 1, name: "x".into(), active: true, owns: Controls::default(), key_turn: 0, dial_turn: 0, priority: None, apps: vec![], pid: None, program: None };
         assert_eq!(serde_json::to_string(&c).unwrap(), r#"{"claim":1,"name":"x","active":true,"owns":{},"key_turn":0,"dial_turn":0}"#);
+    }
+
+    #[test]
+    fn module_pages_round_trip() {
+        let state = HubState {
+            module_pages: BTreeMap::from([("K2".into(), ModulePage { page: "Tools".into(), in_folder: true })]),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&state).unwrap();
+        assert_eq!(v["module_pages"], serde_json::json!({"K2":{"page":"Tools","in_folder":true}}));
+        assert_eq!(serde_json::from_value::<HubState>(v).unwrap(), state);
     }
 
     #[test]

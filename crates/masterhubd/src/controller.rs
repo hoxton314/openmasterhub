@@ -15,7 +15,7 @@ use masterhub_core::config::{
     Page, PageView, PinAction, SessionSort, Setup, SetupMode, Side, Widget,
 };
 use masterhub_core::ipc::{
-    ClaimState, Controls, DisplayImage, Event, GUI_APP_ID, HubState, InputMsg, LedZone, ModuleState, Reason, Status, TARGET_DIAL,
+    ClaimState, Controls, DisplayImage, Event, GUI_APP_ID, HubState, InputMsg, LedZone, ModulePage, ModuleState, Reason, Status, TARGET_DIAL,
 };
 use masterhub_core::layout;
 use masterhub_core::render::{DIAL_SIZE, KEY_SIZE, LiveData, Picture, Renderer, load_picture_as};
@@ -507,9 +507,7 @@ impl Controller {
                     if m.info.kind == ModuleKind::Base {
                         // Plugged in again later, it starts from landscape, as at startup.
                         self.tilt.remove(&serial);
-                        if self.sensor_horizontal.remove(&serial).is_some() {
-                            self.publish_state();
-                        }
+                        self.sensor_horizontal.remove(&serial);
                     }
                     self.anims.retain(|(s, _), _| s != &serial);
                     self.snapshot.lock().unwrap().displays.retain(|(s, _), _| s != &serial);
@@ -2365,7 +2363,6 @@ impl Controller {
                 if self.sensor_horizontal.get(serial) != Some(&horizontal) {
                     log::info!("Base tilt sensor: {}", if horizontal { "landscape" } else { "portrait" });
                     self.sensor_horizontal.insert(serial.to_owned(), horizontal);
-                    self.publish_state();
                     self.publish_modules();
                     // Turn the screens to the new orientation.
                     self.refresh_all();
@@ -2555,6 +2552,7 @@ impl Controller {
         }
         self.anims.retain(|(s, _), _| s != serial);
         self.refresh_module(serial);
+        self.publish_state();
         true
     }
 
@@ -2651,6 +2649,15 @@ impl Controller {
             profile: self.profile_name().unwrap_or_default().to_owned(),
             page: self.page_ref().map(|p| p.name.clone()).or_else(|| self.folders.last().cloned()).unwrap_or_default(),
             in_folder: !self.folders.is_empty(),
+            module_pages: self.modules.values().filter(|m| m.info.kind == ModuleKind::Keypad).filter_map(|m| {
+                let serial = &m.info.serial;
+                let lane = self.lane(serial)?;
+                let (page, in_folder) = match self.lane_view(serial) {
+                    PageView::Page(i) => (lane.pages.get(i).map(|p| p.name.clone()).unwrap_or_default(), false),
+                    PageView::Folder(name) => (name.to_owned(), true),
+                };
+                Some((serial.clone(), ModulePage { page, in_folder }))
+            }).collect(),
             horizontal: self.base_rotation(None) % 180 == 90,
             rotation: self.base_rotation(None),
             active_app: self.active_app.clone(),
@@ -2720,6 +2727,7 @@ impl Controller {
             }
         }
         self.snapshot.lock().unwrap().modules = modules.clone();
+        self.publish_state();
         self.events.send(Event::Modules(modules));
         if moved {
             self.refresh_all();
@@ -3029,6 +3037,61 @@ press = { page = "One" }
         c.lane_pages.insert("K2".into(), (1, Vec::new()));
         c.switch_profile(0);
         assert_eq!(label(&c, "K2").as_deref(), Some("Own"));
+    }
+
+    #[test]
+    fn state_tracks_connected_keypads_and_inherited_pages() {
+        let mut c = controller(r#"
+[[profile]]
+name = "Live"
+base = "Desktop"
+[[profile.page]]
+name = "Main"
+[[profile.page]]
+name = "Other"
+[[profile]]
+name = "Desktop"
+[[profile.module]]
+serial = "K2"
+[[profile.module.page]]
+name = "One"
+[[profile.module.page]]
+name = "Two"
+[[profile.module.folder]]
+name = "Tools"
+[[profile.module]]
+serial = "K3"
+[[profile.module.page]]
+name = "Music"
+"#);
+        let state = |c: &Controller| c.snapshot.lock().unwrap().state.clone();
+        let page = |name: &str, in_folder| ModulePage { page: name.into(), in_folder };
+        assert!(state(&c).module_pages.is_empty());
+        for serial in ["K1", "K2", "K3"] {
+            let info = ModuleInfo { kind: ModuleKind::Keypad, serial: serial.into(), path: String::new(), usb_bus: None, usb_ports: None };
+            let (tx, _rx) = std::sync::mpsc::channel();
+            c.handle(Msg::Connected { info, firmware: None, commands: tx, needs_replug: false });
+        }
+        assert_eq!(state(&c).module_pages, BTreeMap::from([
+            ("K2".into(), page("One", false)), ("K3".into(), page("Music", false)),
+        ]));
+        c.run_bound("K2", Action::Page("next".into()), None, None);
+        assert_eq!(state(&c).module_pages["K2"], page("Two", false));
+        c.run_bound("K2", Action::Folder("Tools".into()), None, None);
+        let s = state(&c);
+        assert_eq!(s.module_pages["K2"], page("Tools", true));
+        assert_eq!(s.module_pages["K3"], page("Music", false));
+        assert_eq!(s.page, "Main");
+        assert!(!s.in_folder);
+        c.run_bound("K1", Action::Page("next".into()), None, None);
+        assert_eq!(state(&c).page, "Other");
+        assert_eq!(state(&c).module_pages, s.module_pages);
+        c.run_bound("K2", Action::Back(true), None, None);
+        assert_eq!(state(&c).module_pages["K2"], page("Two", false));
+        c.switch_profile(1);
+        assert_eq!(state(&c).module_pages["K2"], page("One", false));
+        c.handle(Msg::Disconnected { serial: "K2".into() });
+        assert_eq!(state(&c).module_pages, BTreeMap::from([("K3".into(), page("Music", false))]));
     }
 
     #[test]

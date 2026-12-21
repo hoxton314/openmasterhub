@@ -88,7 +88,6 @@ Still open:
 - Intel build, if anyone asks.
 - Claude Code session keys and the Claude Desktop integration have macOS code paths but are
   unchecked on a Mac.
-- UI: shortcut labels say Ctrl where macOS uses ⌘ (⌘K already works).
 
 ## Anytime
 
@@ -98,6 +97,6 @@ Still open:
 - Confirm which physical roller is "left" when the roller module is rotated.
 - Several Bases: supported (modules grouped by Base, every Base in the app, `[[profile.module]]`
   for a module's own controls and lights, Base colour per Base included, tilt sensor and
-  orientation per Base with `[[base]]`). Still open: showing a module's own page in `HubState`.
+  orientation per Base with `[[base]]`, and each keypad’s own page or folder in `HubState.module_pages`).
 - What the Base's "DisplayPort" USB-C ports are for: a plan (continuity map, PD sniffing,
   teardown) and what was tested so far are in `docs/HARDWARE.md`.

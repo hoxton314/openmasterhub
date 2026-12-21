@@ -3,6 +3,7 @@
   the config is applied, undo / redo, Follow live and search.
 -->
 <script lang="ts">
+  import { appShortcut } from '../../lib/appShortcuts';
   import { AppWindow, ChevronDown, ChevronRight, Folder, LayoutGrid, Layers, PanelRight, Redo2, Search, Undo2 } from 'lucide-svelte';
   import { currentControls, currentPage, currentProfile, editProfile, editor, hub, isEditingLive, redo, setFollowLive, setProfile, showPage, undo, undoState } from '../../lib/hub.svelte';
   import { profilesOf } from '../../lib/model';
@@ -77,8 +78,8 @@
   <IconButton icon={Undo2} label={undoState.canUndo ? `Undo ${undoState.undoLabel}` : 'Undo'} disabled={!undoState.canUndo} onclick={() => undo()} />
   <IconButton icon={Redo2} label={undoState.canRedo ? `Redo ${undoState.redoLabel}` : 'Redo'} disabled={!undoState.canRedo} onclick={() => redo()} />
   <Toggle label="Follow live" checked={editor.followLive} onchange={setFollowLive} title="Keep the editor on whatever is live" />
-  <button type="button" class="search" onclick={() => (ui.palette = true)} title="Search (Ctrl K)">
-    <Search size={14} /><span class="word">Search</span><Kbd>Ctrl K</Kbd>
+  <button type="button" class="search" onclick={() => (ui.palette = true)} title="Search ({appShortcut('search')})">
+    <Search size={14} /><span class="word">Search</span><Kbd>{appShortcut('search')}</Kbd>
   </button>
   {#if drawer}<IconButton icon={PanelRight} label="Inspector" active={ui.drawer} onclick={() => (ui.drawer = !ui.drawer)} />{/if}
 </div>
