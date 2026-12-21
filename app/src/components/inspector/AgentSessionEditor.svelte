@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasCapability } from '../../lib/hub.svelte';
   import { hasPressBinding, updateSession, type SessionControl } from '../../lib/agentSession';
   import type { AgentSessionWidget } from '../../lib/types';
   import NumberField from '../ui/NumberField.svelte';
@@ -22,6 +23,9 @@
   <TextField label="Provider" size="sm" placeholder="All providers" value={widget.provider ?? ''} onchange={(e) => set({ provider: e.currentTarget.value })} />
   <TextField label="Instance" size="sm" placeholder="All instances" value={widget.instance ?? ''} onchange={(e) => set({ instance: e.currentTarget.value })} />
 </div>
+{#if hasCapability('session_project_filter')}
+  <TextField label="Project ID" size="sm" placeholder="All projects" value={widget.project_id ?? ''} onchange={(e) => set({ project_id: e.currentTarget.value })} />
+{/if}
 <Segmented full label="Session view" value={widget.view ?? 'all'} onchange={(view) => set({ view })}
   options={[{ value: 'all', label: 'All' }, { value: 'recent', label: 'Recent' }, { value: 'attention', label: 'Attention' }]} />
 <NumberField label="Session position" min={1} max={256} value={(widget.slot ?? 0) + 1} onchange={(n) => set({ slot: (n ?? 1) - 1 })} />

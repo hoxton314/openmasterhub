@@ -223,6 +223,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::CONDITIONS,
     capability::SESSION_SOURCES,
     capability::SESSION_TREES,
+    capability::SESSION_PROJECTS,
     capability::KNOB_MUTE_RED,
     capability::KNOB_MUTE_COLOR,
     capability::MODULE_CONTROLS,
@@ -572,6 +573,7 @@ mod tests {
             capability::KNOB_MUTE_COLOR,
             capability::SESSION_SOURCES,
             capability::SESSION_TREES,
+            capability::SESSION_PROJECTS,
             capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,
             capability::SESSION_NOTE,
         ];

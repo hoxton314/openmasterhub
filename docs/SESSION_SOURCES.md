@@ -16,6 +16,11 @@ widget = { kind = "agent_session", provider = "opencode", view = "attention", sl
 * `all` orders sources by registration and v1 rows by session ID. V2 uses parent-first order.
   `recent` includes actual visits only, newest first. `attention` shows waiting rows only.
   Empty slots use the configured face.
+* Set `project_id` to show one project from a v2 source. It must match the published ID exactly.
+  Add `provider` and `instance` when two sources use the same project ID. Rows without a project
+  match only widgets without this filter. Check for `session_project_filter` in the capabilities.
+* A child's title starts with `›`, and deeper rows add their depth, as in `›2 Lint`. The
+  published `activity` replaces the state name when present.
 * Slot numbers start at zero. Turn an unbound dial to scroll all widgets with the same filters
   and view. Configure either turn action to keep normal dial bindings instead.
 * Navigation reserves press, release and long press on keys and the dial. Claims still win.

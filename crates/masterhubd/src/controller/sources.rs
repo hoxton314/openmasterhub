@@ -8,6 +8,7 @@ use std::sync::mpsc::SyncSender;
 pub(super) struct Filter {
     provider: Option<String>,
     instance: Option<String>,
+    project_id: Option<String>,
     view: SessionView,
 }
 
@@ -18,6 +19,7 @@ impl Filter {
             .filter(|r| {
                 self.provider.as_deref().is_none_or(|p| p == r.provider)
                     && self.instance.as_deref().is_none_or(|i| i == r.instance)
+                    && self.project_id.as_deref().is_none_or(|p| Some(p) == r.project_id)
                     && match self.view {
                         SessionView::All => true,
                         SessionView::Recent => r.visited.is_some(),
@@ -41,8 +43,8 @@ pub(super) struct Sources {
 
 impl Sources {
     pub(super) fn card(&self, widget: &Widget, colors: &StatusLeds) -> Option<(LiveData, Option<Binding>)> {
-        let Widget::AgentSession { provider, instance, view, slot, navigate } = widget else { return None };
-        let filter = Filter { provider: provider.clone(), instance: instance.clone(), view: *view };
+        let Widget::AgentSession { provider, instance, project_id, view, slot, navigate } = widget else { return None };
+        let filter = Filter { provider: provider.clone(), instance: instance.clone(), project_id: project_id.clone(), view: *view };
         let rows = filter.rows(&self.registry);
         let start = self.offsets.get(&filter).copied().unwrap_or(0).min(rows.len().saturating_sub(1));
         let row = rows.get(start + usize::from(*slot))?;
@@ -53,8 +55,12 @@ impl Sources {
         };
         let card = LiveData::Card {
             caption: row.label.into(),
-            name: row.session.title.clone(),
-            sub: format!("{:?}", row.session.state),
+            name: match row.depth {
+                0 => row.session.title.clone(),
+                1 => format!("› {}", row.session.title),
+                n => format!("›{n} {}", row.session.title),
+            },
+            sub: row.activity.map(str::to_owned).unwrap_or_else(|| format!("{:?}", row.session.state)),
             ring,
         };
         Some((card, navigate.then(|| row.binding.clone())))
@@ -79,7 +85,7 @@ impl Controller {
             "dial" if self.picker.is_none() => TARGET_DIAL,
             _ => return false,
         };
-        let Some(Widget::AgentSession { provider, instance, view, navigate, .. }) =
+        let Some(Widget::AgentSession { provider, instance, project_id, view, navigate, .. }) =
             self.face_for(serial, target).and_then(|f| f.widget).map(|w| w.widget)
         else {
             return false;
@@ -88,7 +94,7 @@ impl Controller {
             if self.dial_for(serial).is_some_and(|d| d.cw.is_some() || d.ccw.is_some()) {
                 return false;
             }
-            let filter = Filter { provider, instance, view };
+            let filter = Filter { provider, instance, project_id, view };
             let len = filter.rows(&self.sources.registry).len();
             let offset = self.sources.offsets.entry(filter).or_default();
             *offset = if event == "cw" { (*offset + 1).min(len.saturating_sub(1)) } else { offset.saturating_sub(1) };
@@ -252,5 +258,75 @@ widget = { kind = "agent_session", provider = "opencode", navigate = true }
             let text = format!("{CONFIG}\n{extra} = {{ page = \"next\" }}");
             assert!(Config::parse(&text, std::path::Path::new(".")).unwrap_err().to_string().contains("agent_session"));
         }
+    }
+
+    #[test]
+    fn project_filters_apply_before_slot_and_keep_the_child_binding() {
+        let mut sources = Sources::default();
+        let owner = Connection(7);
+        let register =
+            Method::RegisterSessionSource { version: 2, provider: "test".into(), instance: "one".into(), label: "Tests".into() };
+        let Accepted::Registered { lease, .. } = sources.registry.apply(owner, register).unwrap() else { panic!() };
+        let rows = serde_json::json!([
+            {"id":"a","title":"Other","project_id":"q","state":"waiting"},
+            {"id":"child","title":"Test","project_id":"p","parent_id":"root","state":"waiting","activity":"Needs input"},
+            {"id":"grandchild","title":"Lint","project_id":"p","parent_id":"child","state":"running"},
+            {"id":"root","title":"Build","project_id":"p","state":"running"}
+        ]);
+        let replace =
+            Method::ReplaceSessionTree { lease, revision: 1, sessions: serde_json::from_value(rows).unwrap(), visits: vec![] };
+        sources.registry.apply(owner, replace).unwrap();
+        let widget = |project: &str, view, slot| Widget::AgentSession {
+            provider: Some("test".into()),
+            instance: Some("one".into()),
+            project_id: Some(project.into()),
+            view,
+            slot,
+            navigate: true,
+        };
+        let colors = StatusLeds::default();
+        let shown = |sources: &Sources, project: &str, view, slot| {
+            sources.card(&widget(project, view, slot), &colors).map(|(card, binding)| {
+                let LiveData::Card { name, sub, .. } = card else { panic!() };
+                let row = sources.registry.rows().find(|r| Some(&r.binding) == binding.as_ref()).unwrap();
+                (name, sub, row.session.id.clone())
+            })
+        };
+        let row = |name: &str, sub: &str, id: &str| Some((name.into(), sub.into(), id.into()));
+        assert_eq!(shown(&sources, "p", SessionView::All, 0), row("Build", "Running", "root"));
+        assert_eq!(shown(&sources, "p", SessionView::All, 1), row("› Test", "Needs input", "child"));
+        assert_eq!(shown(&sources, "p", SessionView::All, 2), row("›2 Lint", "Running", "grandchild"));
+        assert_eq!(shown(&sources, "p", SessionView::Attention, 0), row("› Test", "Needs input", "child"));
+        assert_eq!(shown(&sources, "q", SessionView::Attention, 0), row("Other", "Waiting", "a"));
+        assert_eq!(shown(&sources, "other", SessionView::All, 0), None);
+        assert_eq!(shown(&sources, "p", SessionView::Recent, 0), None);
+
+        // Scrolling one project leaves the others where they were.
+        let scrolled = Filter {
+            provider: Some("test".into()),
+            instance: Some("one".into()),
+            project_id: Some("p".into()),
+            view: SessionView::All,
+        };
+        sources.offsets.insert(scrolled, 1);
+        assert_eq!(shown(&sources, "p", SessionView::All, 0), row("› Test", "Needs input", "child"));
+        assert_eq!(shown(&sources, "q", SessionView::All, 0), row("Other", "Waiting", "a"));
+    }
+
+    #[test]
+    fn flat_sources_match_only_widgets_without_a_project() {
+        let mut c = controller(CONFIG);
+        let _events = publish(&mut c, "one", Connection(1));
+        let widget = |project_id| Widget::AgentSession {
+            provider: None,
+            instance: None,
+            project_id,
+            view: SessionView::All,
+            slot: 0,
+            navigate: false,
+        };
+        let colors = StatusLeds::default();
+        assert!(c.sources.card(&widget(None), &colors).is_some());
+        assert!(c.sources.card(&widget(Some("p".into())), &colors).is_none());
     }
 }
