@@ -1,6 +1,7 @@
 <!-- First run (S29a–e, Flow-1): welcome, system checks, modules found, a starting setup, done.
   Mounted by App while `ui.firstRun` is true; `trigger.svelte.ts` sets it for a config without `app.first_run_done`. -->
 <script lang="ts">
+  import { appModifier } from '../../lib/appShortcuts';
   import { ArrowRight, Check, FileText, Layers, MousePointerClick, ScanSearch } from 'lucide-svelte';
   import { onMount, untrack } from 'svelte';
   import { invoke } from '../../lib/backend';
@@ -174,8 +175,8 @@
         <div class="after">
           <p class="t-small muted">{created && created !== 'Desktop' ? `${created} is live. ` : ''}Try a key on the hub.</p>
           <ul class="tips">
-            <li><Kbd>Ctrl</Kbd><Kbd>K</Kbd><span>finds anything</span></li>
-            <li><Kbd>Ctrl</Kbd><Kbd>Z</Kbd><span>undoes any change</span></li>
+            <li><Kbd>{appModifier}</Kbd><Kbd>K</Kbd><span>finds anything</span></li>
+            <li><Kbd>{appModifier}</Kbd><Kbd>Z</Kbd><span>undoes any change</span></li>
           </ul>
         </div>
       </div>

@@ -1,6 +1,7 @@
 <!-- "Switch with" (manual) and "Pin with" (hybrid): the ways to change profile, each a card with a toggle.
      Manual setups also get a mini hub: click the dial or a roller to make it a trigger. -->
 <script lang="ts">
+  import { appShortcut } from '../../lib/appShortcuts';
   import { CircleDot, Inbox, Keyboard, Search, Tally2 } from 'lucide-svelte';
   import { edit, hasCapability, hub } from '../../lib/hub.svelte';
   import { reservesPress } from '../../lib/agentSession';
@@ -149,7 +150,7 @@
         <div class="head static">
           <span class="ic"><Search size={16} /></span>
           <span class="text"><b>Command palette</b><span class="t-small muted">“Switch to …”</span></span>
-          <Chip icon={null}>Ctrl K</Chip>
+          <Chip icon={null}>{appShortcut('search')}</Chip>
         </div>
       </div>
     {/if}

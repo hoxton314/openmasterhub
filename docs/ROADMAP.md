@@ -88,7 +88,6 @@ Still open:
 - Intel build, if anyone asks.
 - Claude Code session keys and the Claude Desktop integration have macOS code paths but are
   unchecked on a Mac.
-- UI: shortcut labels say Ctrl where macOS uses ⌘ (⌘K already works).
 
 ## Anytime
 

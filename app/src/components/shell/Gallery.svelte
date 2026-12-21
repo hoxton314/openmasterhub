@@ -3,6 +3,7 @@
   scoped to its theme with `themeStyle()`. Use it to check a component or a theme at a glance.
 -->
 <script lang="ts">
+  import { appShortcut } from '../../lib/appShortcuts';
   import { Bell, FolderOpen, Keyboard, Layers, LayoutGrid, Pencil, Plus, Settings, Trash2, Undo2, Users } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { FACE_BACKGROUNDS } from '../../lib/palette';
@@ -157,7 +158,7 @@
           <Button variant="ghost" onclick={() => ui.toast({ text: 'Key 7 reset', action: { label: 'Undo', run: () => {} } })}>Toast</Button>
         </div>
         <Dialog open={st.dialog} title="Delete Discord?" subtitle="It is used in Work and Play." onclose={() => (st.dialog = false)}>
-          <p>Both setups lose it. Ctrl+Z restores it during this session.</p>
+          <p>Both setups lose it. {appShortcut('undo', 'inline')} restores it during this session.</p>
           {#snippet footer()}
             <Button onclick={() => (st.dialog = false)}>Cancel</Button>
             <Button variant="danger" onclick={() => (st.dialog = false)}>Delete</Button>
