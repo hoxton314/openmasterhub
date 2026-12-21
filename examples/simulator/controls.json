@@ -1,0 +1,18 @@
+[
+  {"connect":"knobs"},
+  {"connect":"rollers"},
+  {"connect":"faders"},
+  {"claim":42},
+  {"knob_turn":{"turns":["cw",null,"ccw"]}},
+  {"knob_buttons":{"pressed":[false,true,true]}},
+  {"knob_buttons":{"pressed":[false,true,true]}},
+  {"knob_buttons":{"pressed":[false,true,false]}},
+  {"rollers":{"rolls":["toward","away"]}},
+  {"faders":{"positions":[0,25,50,75,100]}},
+  {"faders":{"positions":[0,25,50,75,100]}},
+  {"faders":{"positions":[1,25,50,75,99]}},
+  {"release":42},
+  {"knob_turn":{"turns":[null,null,"cw"]}},
+  {"rollers":{"rolls":[null,"toward"]}},
+  {"faders":{"positions":[2,25,50,75,99]}}
+]

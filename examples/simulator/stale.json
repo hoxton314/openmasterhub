@@ -1,0 +1,19 @@
+[
+  {"connect":"knobs"},
+  {"connect":"rollers"},
+  {"sleep":true},
+  {"connect":"faders"},
+  {"faders":{"positions":[0,0,0,0,0]}},
+  {"knob_buttons":{"pressed":[false,false,true]}},
+  {"wait":100},
+  {"sleep":false},
+  {"wait":300},
+  {"knob_buttons":{"pressed":[false,false,false]}},
+  {"rollers":{"rolls":["away",null],"age_ms":301}},
+  {"knob_turn":{"turns":[null,"ccw",null],"age_ms":51}},
+  {"faders":{"positions":[0,0,0,0,50],"age_ms":51}},
+  {"wait":250},
+  {"rollers":{"rolls":["away",null]}},
+  {"knob_turn":{"turns":[null,"ccw",null]}},
+  {"faders":{"positions":[0,0,0,0,51]}}
+]
