@@ -33,7 +33,9 @@ device order and timing within them.
   question. Cancel while held and check ownership falls back in order.
 - Rebuild the controller with a question held, sometimes asleep. Reuse its
   claim number and finish the old writes. They must leave the new question
-  unarmed.
+  unarmed. Complete the new writes in either order. One completed display
+  is insufficient. After the second completes, a press at 179 ms must be
+  ignored and a press at 180 ms must reach the reused claim exactly once.
 
 These are deterministic message interleavings. They cover controller state
 and routing, with no process crash, persistence recovery, physical USB timing,

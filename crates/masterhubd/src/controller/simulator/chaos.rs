@@ -160,13 +160,37 @@ impl Run {
         assert_eq!(self.sim.hub.page, 0);
         // Reuse the claim number, but deliver callbacks from the old controller.
         self.quiet(Step::Question(100));
+        assert!(old.len() >= 2);
+        assert_eq!(self.sim.pending.len(), 2);
         for done in old.into_values() {
             done.set(self.sim.start).unwrap();
         }
         self.quiet(Step::Wait(500));
         self.quiet(key(5, true, 0));
         self.quiet(key(5, false, 0));
+
+        // A stale completion must not stand in for either new display.
+        assert!(self.sim.pending.values().all(|done| done.get().is_none()));
+        let mut writes: Vec<_> = self.sim.pending.keys().copied().collect();
+        let first = self.pick(2) as usize;
+        self.quiet(Step::Complete(writes.swap_remove(first)));
+        self.quiet(Step::Wait(180));
+        self.quiet(key(5, true, 0));
+        self.quiet(key(5, false, 0));
+
+        self.quiet(Step::Complete(writes[0]));
+        self.quiet(Step::Wait(179));
+        self.quiet(key(5, true, 0));
+        self.quiet(key(5, false, 0));
+        self.quiet(Step::Wait(1));
+        let row = self.apply(key(5, true, 0));
+        let inputs = row["inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0]["claim"], 100);
+        assert_eq!(inputs[0]["event"], "down");
+        self.quiet(key(5, false, 0));
         self.quiet(Step::Release(100));
+        self.owner(None);
     }
 
     fn schedule(&mut self) {
