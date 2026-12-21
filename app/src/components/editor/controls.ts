@@ -4,6 +4,7 @@
 import { audioTargetName } from '../../lib/hub.svelte';
 import { prettyKeys } from '../../lib/keys';
 import { shortHa } from '../../lib/homeassistant';
+import { shortHoxc } from '../../lib/hoxc';
 import { shortObs } from '../../lib/obs';
 import type { ControlRef } from '../../lib/model';
 import type { Action, MediaCommand, Selection } from '../../lib/types';
@@ -56,6 +57,7 @@ export function shortAction(a: Action | undefined): string {
   if ('timer' in a) return 'Timer';
   if ('media' in a) return MEDIA_SHORT[typeof a.media === 'string' ? a.media : a.media.command];
   if ('homeassistant' in a) return shortHa(a.homeassistant);
+  if ('hoxc' in a) return shortHoxc(a.hoxc);
   if ('profile' in a) return a.profile === 'next' || a.profile === 'prev' || a.profile === 'pick' ? 'Profiles' : a.profile;
   return '';
 }

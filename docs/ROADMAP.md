@@ -92,6 +92,13 @@ Still open:
 - Claude Code session keys and the Claude Desktop integration have macOS code paths but are
   unchecked on a Mac.
 
+## hox-commander (unreleased)
+
+`docs/HOXC.md`: hoxc sessions on keys and the dial, prompts on the keypad (opt-out), Base light,
+usage and machine widgets, `hoxc` actions, and no double keys for Claude Code sessions hoxc runs.
+Tested on Linux against a real hub (read-only) and in unit tests; prompts answered from the
+keypad, Windows and macOS are not tried on hardware yet.
+
 ## Anytime
 
 - Action library: move the media templates (`desktop-media`, `desktop-fallback`, `control-media-dial`)

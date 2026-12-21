@@ -175,6 +175,13 @@ blinds on a knob or ride a speaker's volume on a fader, or call any service, ove
 long-lived access token. Keys show an entity live: a lamp lit in its own colour, a temperature,
 an open door. Setup and every action: [`docs/HOMEASSISTANT.md`](docs/HOMEASSISTANT.md).
 
+### hox-commander
+
+Sessions of a hox-commander hub on keys and the dial, its permission prompts and questions on
+the keypad to answer with one press, the Base light when one waits for you, usage limits and
+machines on keys, and keys that send a reply, interrupt or start a session. No token: the hub
+knows the computer by its Tailscale identity. Setup and every action: [`docs/HOXC.md`](docs/HOXC.md).
+
 ### Live surface for other programs
 
 Other programs can take over keys, the dial, knobs, rollers, faders and LEDs through the

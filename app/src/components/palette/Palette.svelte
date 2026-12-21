@@ -2,7 +2,7 @@
   profiles, controls, actions and settings; `>` limits it to commands. Keyboard only: ↑↓ Enter Esc. -->
 <script lang="ts">
   import { appModifier, appShortcut } from '../../lib/appShortcuts';
-  import { Bot, CornerDownLeft, Globe, House, Keyboard, LayoutGrid, Layers, Palette as PaletteIcon, Play, Plus, Power, Radio, Redo2, Search, Settings, Undo2, Users } from 'lucide-svelte';
+  import { Bot, CornerDownLeft, Globe, House, Keyboard, LayoutGrid, Layers, Palette as PaletteIcon, Play, Plus, Power, Radio, Redo2, Search, Settings, SquareTerminal, Undo2, Users } from 'lucide-svelte';
   import { tick } from 'svelte';
   import { invoke } from '../../lib/backend';
   import { editor, editProfile, hasCapability, hub, redo, setProfile, setSetup, toast, undo, undoState } from '../../lib/hub.svelte';
@@ -105,6 +105,7 @@
       ['agents', 'AI agents (MCP server)', Bot],
       ['obs', 'OBS Studio', Radio],
       ['homeassistant', 'Home Assistant', House],
+      ['hoxc', 'hox-commander', SquareTerminal],
       ['about', 'About', Settings],
     ];
     for (const [view, label, icon] of pages) out.push({ id: `settings:${view}`, group: 'Settings', label, hint: 'Settings', icon, run: go(() => ui.go('settings', { view })) });

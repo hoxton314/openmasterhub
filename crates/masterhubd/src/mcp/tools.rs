@@ -90,7 +90,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "get_config",
         title: "Get the config",
-        description: "The whole config as TOML text, without the OBS password and Home Assistant token (put_config keeps them).",
+        description: "The whole config as TOML text, without the OBS password, Home Assistant token and hoxc PIN (put_config keeps them).",
         kind: Kind::Read,
         params: || (json!({}), &[]),
     },
@@ -285,7 +285,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "put_config",
         title: "Replace the config",
-        description: "Replace the whole config with TOML text, after the same checks as saving in the app. The [app] table (app settings) is kept as it is, and so are the OBS password and Home Assistant token when the text leaves them out (as get_config does). Prefer the structured tools.",
+        description: "Replace the whole config with TOML text, after the same checks as saving in the app. The [app] table (app settings) is kept as it is, and so are the OBS password, Home Assistant token and hoxc PIN when the text leaves them out (as get_config does). Prefer the structured tools.",
         kind: Kind::Remove,
         params: || (json!({ "toml": { "type": "string", "description": "Config TOML" } }), &["toml"]),
     },
@@ -1045,12 +1045,17 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
             "type": "object",
             "description": "Live data drawn on the face",
             "properties": {
-                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "agent_session", "obs", "timer", "homeassistant"] },
+                "kind": { "type": "string", "enum": ["clock", "cpu_usage", "cpu_temp", "ram_usage", "gpu_usage", "gpu_temp", "volume", "now_playing", "claude_session", "agent_session", "obs", "timer", "homeassistant", "hoxc_session", "hoxc_usage", "hoxc_machine"] },
                 "format": { "type": "string", "description": "clock: strftime format, default %H:%M" },
                 "slot": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Session slot, 0 = first" },
                 "provider": { "type": "string" },
                 "instance": { "type": "string" },
-                "view": { "enum": ["all", "recent", "attention"] },
+                "view": { "enum": ["all", "recent", "attention", "active", "unread", "pinned"], "description": "agent_session: all, recent or attention; hoxc_session: active (default), attention, unread, pinned or recent" },
+                "machine": { "type": "string", "description": "hoxc_session: only sessions on this machine; hoxc_machine: the machine (name or id)" },
+                "project": { "type": "string", "description": "hoxc_session: only sessions of this project (name or id)" },
+                "agent": { "type": "string", "enum": ["claude", "codex", "opencode"], "description": "hoxc_session: only sessions of this agent" },
+                "account": { "type": "string", "description": "hoxc_usage: account label or id; the first enabled Claude account when left out" },
+                "bucket": { "type": "string", "enum": ["five_hour", "seven_day"], "description": "hoxc_usage: the limit window, default five_hour" },
                 "navigate": { "type": "boolean", "description": "agent_session: press to navigate with the publishing client" },
                 "show": { "type": "string", "enum": ["scene", "record", "stream", "replay", "virtualcam", "mute"], "description": "obs: what to show; lit while on. scene: the program scene, or with name lit while that scene is live" },
                 "name": { "type": "string", "description": "obs: a scene (show = scene) or an audio input (show = mute); timer: which timer" },
@@ -1148,7 +1153,7 @@ fn action() -> Value {
     };
     json!({
         "type": "object",
-        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys; obs: OBS Studio over its WebSocket server ([obs] url/password in the config); media: the media player (MPRIS on Linux, no playerctl needed); homeassistant: Home Assistant over its websocket API ([homeassistant] url/token in the config).",
+        "description": "Exactly one key. keys: a combo; cmd: a shell command; page/folder/back: keypad navigation; profile/setup: switch (a name or next/prev/pick); pin: hybrid setups; volume/mute: audio; session/sessions: Claude Code session keys; obs: OBS Studio over its WebSocket server ([obs] url/password in the config); media: the media player (MPRIS on Linux, no playerctl needed); homeassistant: Home Assistant over its websocket API ([homeassistant] url/token in the config); hoxc: hox-commander sessions ([hoxc] in the config).",
         "minProperties": 1,
         "maxProperties": 1,
         "properties": {
@@ -1189,6 +1194,7 @@ fn action() -> Value {
                 ],
             },
             "homeassistant": ha_action(),
+            "hoxc": hoxc_action(),
         },
         "additionalProperties": false,
     })
@@ -1222,6 +1228,26 @@ fn obs_action() -> Value {
 }
 
 /// A `homeassistant` action: exactly one key.
+/// A `hoxc` action.
+fn hoxc_action() -> Value {
+    let verbs: Vec<Value> = masterhub_core::config::HoxcVerb::ALL.iter().map(|v| json!(v)).collect();
+    json!({
+        "type": "object",
+        "description": "A hox-commander action, e.g. {\"do\": \"allow\"} on a hoxc_session key, {\"do\": \"send\", \"session\": \"attention\", \"text\": \"continue\"}, {\"do\": \"new\", \"project\": \"my-project\", \"text\": \"Run the tests\"}",
+        "properties": {
+            "do": { "type": "string", "enum": verbs, "description": "open, read, interrupt, stop, resume, archive, allow/deny (the oldest prompt), send (text), new (project, machine, agent, model, text), next/prev (page hoxc_session keys), wake (machine), switch/wait (a session at its usage limit), review (show prompts dismissed from the keypad again)" },
+            "session": { "type": "string", "description": "Left out: the session on the key or dial the action is bound to, else the first that needs you; \"attention\": the first that needs you; or a session id" },
+            "text": { "type": "string", "description": "send: the message; new: the first message" },
+            "project": { "type": "string", "description": "new: project name or id" },
+            "machine": { "type": "string", "description": "new, wake: machine name or id" },
+            "agent": { "type": "string", "enum": ["claude", "codex", "opencode"], "description": "new" },
+            "model": { "type": "string", "description": "new" },
+        },
+        "required": ["do"],
+        "additionalProperties": false,
+    })
+}
+
 fn ha_action() -> Value {
     let entity = json!({ "type": "string", "description": "Entity id, e.g. light.desk" });
     let level = |what: &str| {

@@ -18,6 +18,7 @@
   import AudioEditor from './AudioEditor.svelte';
   import Hint from './Hint.svelte';
   import HaEditor from './HaEditor.svelte';
+  import HoxcEditor from './HoxcEditor.svelte';
   import ObsEditor from './ObsEditor.svelte';
   import RadioList from './RadioList.svelte';
 
@@ -82,12 +83,16 @@
       case 'obs': return fader ? undefined : { obs: { record: 'toggle' } };
       case 'timer': return fader ? undefined : { timer: 'toggle' };
       case 'homeassistant': return undefined;
+      case 'hoxc': return fader ? undefined : { hoxc: { do: 'open' } };
       default: return undefined;
     }
   }
 
+  /** Kinds that would run on every step of a fader drag. */
+  const dragOnly = (k: Kind) => k === 'media' || k === 'hoxc';
+
   function choose(k: Kind) {
-    if (!kindAvailable(k) || (fader && k === 'media')) return;
+    if (!kindAvailable(k) || (fader && dragOnly(k))) return;
     kind = k;
     picker = false;
     filter = '';
@@ -97,7 +102,7 @@
   const shown = $derived(KINDS.filter((x) => x.label.toLowerCase().includes(filter.trim().toLowerCase())));
   function filterKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
-      const first = shown.find((x) => kindAvailable(x.k) && !(fader && x.k === 'media'));
+      const first = shown.find((x) => kindAvailable(x.k) && !(fader && dragOnly(x.k)));
       if (first) choose(first.k);
     } else if (e.key === 'Escape' && (filter || value)) {
       e.stopPropagation();
@@ -201,7 +206,7 @@
       <input class="filter" bind:this={filterBox} bind:value={filter} placeholder="Filter kinds" aria-label="Filter kinds" onkeydown={filterKey} />
       <div class="grid" role="radiogroup" aria-label="Action kind">
         {#each shown as x (x.k)}
-          {@const onFader = fader && x.k === 'media'}
+          {@const onFader = fader && dragOnly(x.k)}
           {@const avail = kindAvailable(x.k) && !onFader}
           <button type="button" class="kind" class:on={kind === x.k} disabled={!avail} title={onFader ? 'Would run on every step of a drag' : avail ? undefined : NOT_SUPPORTED} role="radio" aria-checked={kind === x.k} onclick={() => choose(x.k)}>
             <x.icon size={16} />
@@ -345,6 +350,8 @@
     <ObsEditor {value} defaultVolume={volumeDefault} {onchange} />
   {:else if kind === 'homeassistant'}
     <HaEditor {value} defaultLevel={fader ? '{value}' : '+10'} {onchange} />
+  {:else if kind === 'hoxc'}
+    <HoxcEditor {value} {onchange} />
   {:else if kind === 'session'}
     <div class="stack">
       <Segmented

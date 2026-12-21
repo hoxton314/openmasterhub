@@ -23,6 +23,7 @@
   import Hint from './Hint.svelte';
   import EntityPicker from './EntityPicker.svelte';
   import HaHint from './HaHint.svelte';
+  import HoxcWidgetEditor from './HoxcWidgetEditor.svelte';
   import NamePicker from './NamePicker.svelte';
   import ObsHint from './ObsHint.svelte';
   import ToggleRow from './ToggleRow.svelte';
@@ -87,11 +88,17 @@
     tab = t;
     if (t !== 'widget' && face.widget) onchange((f) => (f.widget = undefined));
   }
+  const isHoxc = (k: Widget['kind'] | undefined) => k === 'hoxc_session' || k === 'hoxc_usage' || k === 'hoxc_machine';
+
   function pickWidget(kind: Widget['kind']) {
-    if (kind === 'agent_session' && face.widget?.kind === kind) return;
+    if ((kind === 'agent_session' || isHoxc(kind)) && face.widget?.kind === kind) return;
     onchange((f) => {
-      if (kind === 'agent_session') {
+      if (kind === 'agent_session' || kind === 'hoxc_session' || kind === 'hoxc_usage') {
         f.widget = { kind };
+        return;
+      }
+      if (kind === 'hoxc_machine') {
+        f.widget = { kind, machine: '' };
         return;
       }
       const refresh = f.widget?.refresh ? { refresh: f.widget.refresh } : {};
@@ -232,9 +239,11 @@
           <EntityPicker value={w.entity} entities={ha?.entities ?? []} domains={['light', 'switch', 'sensor', 'binary_sensor', 'media_player', 'cover', 'lock', 'climate', 'fan', 'input_boolean']} placeholder="light.desk" onchange={setHa} />
           <Hint warn={!w.entity}>{w.entity ? 'Lights up while it is on (a light in its own colour); a sensor shows its value. The caption is its name unless the key has a label.' : 'Name the entity to show.'}</Hint>
           <HaHint info={ha} />
+        {:else if w.kind === 'hoxc_session' || w.kind === 'hoxc_usage' || w.kind === 'hoxc_machine'}
+          <HoxcWidgetEditor widget={w} control={face} {round} onchange={(widget) => onchange((f) => (f.widget = widget))} />
         {/if}
-        <!-- OBS, Home Assistant and session widgets follow events, timers their own seconds. -->
-        {#if w.kind !== 'obs' && w.kind !== 'timer' && w.kind !== 'homeassistant' && w.kind !== 'agent_session'}
+        <!-- OBS, Home Assistant, hox-commander and session widgets follow events, timers their own seconds. -->
+        {#if w.kind !== 'obs' && w.kind !== 'timer' && w.kind !== 'homeassistant' && w.kind !== 'agent_session' && !isHoxc(w.kind)}
         <div class="refresh">
           <span class="t-body">Refresh every</span>
           <Segmented

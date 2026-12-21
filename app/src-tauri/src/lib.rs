@@ -190,6 +190,28 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
             doing: None,
             progress: None,
         },
+        Widget::HoxcSession { slot, machine, .. } => LiveData::Agent {
+            name: format!("Session {}", u16::from(*slot) + 1),
+            badge: "Working".into(),
+            sub: machine.clone().unwrap_or_else(|| "machine".into()),
+            color: config::StatusLeds::default().working.0,
+            flash: false,
+            faded: false,
+            unread: false,
+            above: None,
+            below: None,
+            doing: None,
+            progress: None,
+        },
+        Widget::HoxcUsage { bucket, .. } => {
+            let short = if *bucket == config::HoxcBucket::SevenDay { "7d" } else { "5h" };
+            LiveData::Gauge { fraction: 0.42, text: "42%".into(), caption: format!("{short} · 2h10") }
+        }
+        Widget::HoxcMachine { machine } => LiveData::Lamp {
+            text: if machine.is_empty() { "Machine".into() } else { machine.clone() },
+            caption: Some("online".into()),
+            lit: Some(config::StatusLeds::default().ready.0),
+        },
         other => LiveData::Gauge { fraction: 0.42, text: "42%".into(), caption: other.title().split(' ').next().unwrap_or("").to_owned() },
     });
     let jpeg = state.renderer.render(&face, KEY_SIZE, frame, live.as_ref(), 0).map_err(err)?;
@@ -220,6 +242,17 @@ fn audio_info(state: State<AppState>) -> masterhub_core::ipc::AudioInfo {
 fn homeassistant_info(state: State<AppState>) -> masterhub_core::ipc::HaInfo {
     state.client.homeassistant().unwrap_or_else(|e| {
         log::debug!("homeassistant info: {e:#}");
+        Default::default()
+    })
+}
+
+/// The hox-commander connection, its machines, projects and accounts (services with capability
+/// `hoxc`). Asking also nudges the service to connect.
+#[tauri::command]
+fn hoxc_info(state: State<AppState>) -> masterhub_core::ipc::HoxcInfo {
+    let info = state.client.call(masterhub_core::ipc::Request::GetHoxc).and_then(|v| Ok(serde_json::from_value(v)?));
+    info.unwrap_or_else(|e| {
+        log::debug!("hoxc info: {e:#}");
         Default::default()
     })
 }
@@ -452,6 +485,7 @@ pub fn run() {
             audio_info,
             obs_info,
             homeassistant_info,
+            hoxc_info,
             start_service,
             restart_service,
             system::service_status,

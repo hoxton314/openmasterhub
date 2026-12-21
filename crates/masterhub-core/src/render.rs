@@ -51,6 +51,24 @@ pub enum LiveData {
     /// A question on the dial (the MCP `ask` tool): who asks in small capitals on top, the
     /// question in up to four lines at the largest size that fits, a ring in `ring`.
     Question { caption: String, text: String, ring: Color },
+    /// A hox-commander session: its state in small capitals (`badge`), the `name` and a `sub`
+    /// line (the machine), on a background tinted with the state `color`. `flash` dims the
+    /// background (attention flashes), `faded` draws a session you have read; `unread` puts a dot
+    /// in the corner; `above`/`below` as for `Session`. On the dial a ring in `color`, filled to
+    /// `progress` (context used) when known, and `doing` (its last message) under the name.
+    Agent {
+        name: String,
+        badge: String,
+        sub: String,
+        color: Color,
+        flash: bool,
+        faded: bool,
+        unread: bool,
+        above: Option<Color>,
+        below: Option<Color>,
+        doing: Option<String>,
+        progress: Option<f32>,
+    },
     /// A status that is on or off, e.g. OBS recording: like `Text`, on a background of `lit`
     /// while on and in dimmed text while off.
     Lamp { text: String, caption: Option<String>, lit: Option<Color> },
@@ -225,6 +243,55 @@ impl Renderer {
                 }
                 if let Some(c) = below {
                     draw_arrow(&mut img, false, *c);
+                }
+            }
+            Some(LiveData::Agent { name, badge, sub, color, flash, faded, doing, progress, .. }) if size >= DIAL_SIZE => {
+                let tint = if *flash { 0.12 } else if *faded { 0.06 } else { 0.22 };
+                let back = mix(bg, *color, tint);
+                img = RgbImage::from_pixel(size, size, Rgb([back.r, back.g, back.b]));
+                match progress {
+                    Some(f) => draw_ring(&mut img, *f, *color),
+                    None => draw_circle(&mut img, *color),
+                }
+                self.text(&mut img, &badge.to_uppercase(), s * 0.24, s * 0.07, s * 0.56, *color);
+                self.two_lines(&mut img, name, s * 0.43, s * 0.1, s * 0.72, fg);
+                if let Some(d) = doing {
+                    self.two_lines(&mut img, d, s * 0.64, s * 0.07, s * 0.66, dim(fg));
+                }
+                self.text(&mut img, sub, s * 0.81, s * 0.065, s * 0.5, dim(fg));
+            }
+            Some(LiveData::Agent { name, badge, sub, color, flash, faded, unread, above, below, .. }) => {
+                let tint = if *flash { 0.2 } else if *faded { 0.12 } else { 0.45 };
+                let back = mix(bg, *color, tint);
+                img = RgbImage::from_pixel(size, size, Rgb([back.r, back.g, back.b]));
+                let fg = if *faded { dim(dim(fg)) } else { fg };
+                // A strip in the state colour on top, the badge in it.
+                for y in 0..(s * 0.24) as u32 {
+                    for x in 0..size {
+                        img.put_pixel(x, y, Rgb([color.r, color.g, color.b]));
+                    }
+                }
+                let ink = if color.r as u32 * 299 + color.g as u32 * 587 + color.b as u32 * 114 > 150_000 { Color::new(0, 0, 0) } else { Color::new(255, 255, 255) };
+                self.text(&mut img, &badge.to_uppercase(), s * 0.12, s * 0.13, s * 0.66, ink);
+                self.two_lines(&mut img, name, s * 0.54, s * 0.16, s * 0.92, fg);
+                self.text(&mut img, sub, s * 0.88, s * 0.12, s * 0.64, dim(fg));
+                if *unread {
+                    let (cx, cy, r) = (s * 0.08, s * 0.12, s * 0.05);
+                    for y in 0..size {
+                        for x in 0..size {
+                            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                            if dx * dx + dy * dy <= r * r {
+                                img.put_pixel(x, y, Rgb([ink.r, ink.g, ink.b]));
+                            }
+                        }
+                    }
+                }
+                // More sessions scrolled off: small arrows in the bottom corners, clear of the name.
+                if let Some(c) = above {
+                    draw_corner_arrow(&mut img, true, *c);
+                }
+                if let Some(c) = below {
+                    draw_corner_arrow(&mut img, false, *c);
                 }
             }
             Some(LiveData::Card { caption, name, sub, ring }) => {
@@ -717,6 +784,24 @@ fn draw_arrow(img: &mut RgbImage, up: bool, c: Color) {
     }
 }
 
+/// A small arrow in a bottom corner: up on the left, down on the right.
+fn draw_corner_arrow(img: &mut RgbImage, up: bool, c: Color) {
+    let s = img.width() as f32;
+    let (w, h) = (s * 0.14, s * 0.09);
+    let mid = if up { s * 0.09 } else { s * 0.91 };
+    let (tip, base) = if up { (s * 0.83, s * 0.83 + h) } else { (s * 0.92, s * 0.92 - h) };
+    let (y0, y1) = (tip.min(base) as u32, tip.max(base).ceil() as u32);
+    for y in y0..y1.min(img.height()) {
+        let t = ((y as f32 + 0.5 - tip) / (base - tip)).clamp(0.0, 1.0);
+        let half = w * t / 2.0;
+        for x in (mid - half).round() as u32..(mid + half).round() as u32 {
+            if x < img.width() {
+                img.put_pixel(x, y, Rgb([c.r, c.g, c.b]));
+            }
+        }
+    }
+}
+
 fn mix(a: Color, b: Color, t: f32) -> Color {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
     Color::new(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b))
@@ -1143,6 +1228,28 @@ mod tests {
 
     /// Writes key label previews: `PREVIEW_DIR=/some/dir
     /// PREVIEW_FONT=/path.ttf cargo test -p masterhub-core preview_key -- --ignored`
+    #[test]
+    #[ignore]
+    fn preview_agent_cards() {
+        let dir = std::env::var("PREVIEW_DIR").expect("PREVIEW_DIR");
+        let r = Renderer::new(std::env::var("PREVIEW_FONT").ok().map(PathBuf::from).as_deref());
+        let card = |badge: &str, color, faded, unread, flash| LiveData::Agent {
+            name: "Fix the keypad pages".into(), badge: badge.into(), sub: "hoxpc · codex".into(), color, flash, faded, unread,
+            above: faded.then_some(Color::new(0xff, 0xff, 0xff)), below: Some(Color::new(0xff, 0x40, 0)), doing: Some("Bash: cargo test --locked -p masterhubd".into()), progress: Some(0.34),
+        };
+        let cards = [
+            ("permission", card("Permission", Color::new(0xff, 0x40, 0), false, true, false)),
+            ("thinking", card("Thinking", Color::new(0, 0x60, 0xff), false, false, false)),
+            ("turn", card("Your turn", Color::new(0, 0xff, 0x40), false, true, false)),
+            ("read", card("Your turn", Color::new(0, 0xff, 0x40), true, false, false)),
+            ("stopped", card("Stopped", Color::new(0x6e, 0x6e, 0x78), true, false, false)),
+        ];
+        for (name, live) in &cards {
+            r.render_rgb(&Face::default(), KEY_SIZE, None, Some(live)).save(format!("{dir}/key-{name}.png")).unwrap();
+            r.render_rgb(&Face::default(), DIAL_SIZE, None, Some(live)).save(format!("{dir}/dial-{name}.png")).unwrap();
+        }
+    }
+
     #[test]
     #[ignore]
     fn preview_key_labels() {

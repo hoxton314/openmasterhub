@@ -7,7 +7,7 @@ const config: Config = { backlight: 80, profile: [{ name: 'Blender' }, { name: '
 
 describe('templates', () => {
   it('lists the bundled templates', () => {
-    expect(listTemplates('profile').map((t) => t.id)).toEqual(['blender', 'streaming', 'godot', 'volume-mixer', 'desktop-media', 'claude-sessions', 'desktop-fallback']);
+    expect(listTemplates('profile').map((t) => t.id)).toEqual(['blender', 'streaming', 'godot', 'volume-mixer', 'desktop-media', 'claude-sessions', 'hox-commander', 'desktop-fallback']);
     expect(listTemplates('setup').map((t) => t.name).sort()).toEqual(['Blank', 'Creative', 'Games', 'Streaming']);
     expect(listTemplates('control')).toHaveLength(4);
   });

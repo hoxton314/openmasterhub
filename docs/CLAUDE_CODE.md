@@ -37,6 +37,12 @@ Windows), which say when a turn starts and ends:
 These files are the desktop app's internal format, not a documented API: if an update changes
 them, remote sessions just stop appearing (or stop showing their background agents).
 
+### Sessions run by hox-commander
+
+A session that [hox-commander](HOXC.md) runs on this computer fires these hooks too. While the
+hoxc integration is connected, it shows on the `hoxc_session` keys only, not on the
+`claude_session` keys.
+
 ## Set up
 
 1. Make sure `masterhubd` is running (Linux: `systemctl --user status masterhubd`, Windows: the

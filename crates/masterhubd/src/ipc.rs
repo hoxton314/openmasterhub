@@ -220,6 +220,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::MODULE_BRIGHTNESS,
     capability::OBS,
     capability::HOMEASSISTANT,
+    capability::HOXC,
     capability::CONDITIONS,
     capability::SESSION_SOURCES,
     capability::KNOB_MUTE_RED,
@@ -313,8 +314,8 @@ fn handle(
             controller.send(Msg::ShowPage(name))?;
             json(())
         }
-        Request::SetStatus { source, status, pid, background, detail } => {
-            controller.send(Msg::SetStatus { source, status, pid, background, detail })?;
+        Request::SetStatus { source, status, pid, background, detail, hoxc } => {
+            controller.send(Msg::SetStatus { source, status, pid, background, detail, hoxc })?;
             json(())
         }
         Request::SetNote { source, note } => {
@@ -325,6 +326,7 @@ fn handle(
         Request::GetAudio => json(crate::audio::info()),
         Request::GetObs => json(crate::obs::info()),
         Request::GetHomeassistant => json(crate::homeassistant::info()),
+        Request::GetHoxc => json(crate::hoxc::info()),
         Request::GetVolume => {
             let (level, muted) = crate::audio::get().context("no default output")?;
             json(serde_json::json!({ "level": level, "muted": muted }))
@@ -567,7 +569,7 @@ mod tests {
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::FACE_OUTLINE, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,
-            capability::FIRMWARE_UPDATE, capability::OBS, capability::HOMEASSISTANT, capability::CONDITIONS, capability::KNOB_MUTE_RED,
+            capability::FIRMWARE_UPDATE, capability::OBS, capability::HOMEASSISTANT, capability::HOXC, capability::CONDITIONS, capability::KNOB_MUTE_RED,
             capability::KNOB_MUTE_COLOR,
             capability::SESSION_SOURCES,
             capability::MODULE_CONTROLS, capability::MODULE_LEDS, capability::BASE_ORIENTATION, capability::MEDIA,

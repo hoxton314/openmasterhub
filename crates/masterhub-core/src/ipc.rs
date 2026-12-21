@@ -209,6 +209,8 @@ pub mod capability {
     pub const OBS: &str = "obs";
     /// `homeassistant` actions, widgets and conditions, `[homeassistant]` and `get_homeassistant`.
     pub const HOMEASSISTANT: &str = "homeassistant";
+    /// `hoxc` actions and widgets, `[hoxc]` and `get_hoxc`.
+    pub const HOXC: &str = "hoxc";
     /// `when` and `active` on keys and the dial, and `[[leds.rule]]`.
     pub const CONDITIONS: &str = "conditions";
     /// `icon` on faces.
@@ -388,6 +390,9 @@ pub enum Request {
         /// What the session is doing, from the main agent's hook events; replaces the last.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<SessionDetail>,
+        /// The session runs under hox-commander (`HOXC_SESSION_ID`), which reports it too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hoxc: bool,
     },
     /// An agent's own line about what its session does (the MCP `set_status` tool); `None`
     /// clears it. The service also clears it when the session's turn ends.
@@ -401,6 +406,8 @@ pub enum Request {
     GetObs,
     /// The Home Assistant connection and its entities ([`HaInfo`]).
     GetHomeassistant,
+    /// The hox-commander connection, its machines, projects and accounts ([`HoxcInfo`]).
+    GetHoxc,
     /// The default output's volume: `{"level": 0.4, "muted": false}`.
     GetVolume,
     /// The open Claude Code sessions, in slot order (`Vec<SessionInfo>`).
@@ -508,6 +515,39 @@ pub struct HaInfo {
     /// Every entity, sorted by id.
     #[serde(default)]
     pub entities: Vec<HaEntity>,
+}
+
+/// The hox-commander connection, for `get_hoxc`. Lists are empty while disconnected.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoxcInfo {
+    pub connected: bool,
+    /// The hub's address in use, if one is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Why the last connection attempt failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The name the hub knows this machine by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Live sessions, and those of them waiting for you.
+    #[serde(default)]
+    pub active: u32,
+    #[serde(default)]
+    pub attention: u32,
+    #[serde(default)]
+    pub machines: Vec<HoxcName>,
+    #[serde(default)]
+    pub projects: Vec<HoxcName>,
+    #[serde(default)]
+    pub accounts: Vec<HoxcName>,
+}
+
+/// A machine, project or account, for suggestions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoxcName {
+    pub id: String,
+    pub name: String,
 }
 
 /// One Home Assistant entity, for suggestions.
@@ -869,6 +909,7 @@ mod tests {
                 pid: None,
                 background: false,
                 detail: None,
+                hoxc: false,
             },
         };
         assert_eq!(

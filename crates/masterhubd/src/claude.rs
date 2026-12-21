@@ -152,6 +152,7 @@ pub fn hook() {
         pid: claude_pid(),
         background,
         detail: detail_for(&input),
+        hoxc: std::env::var_os("HOXC_SESSION_ID").is_some_and(|v| !v.is_empty()),
     };
     // The service may not be running; that's fine.
     let _ = call_once(request);
@@ -384,14 +385,14 @@ pub fn bring_up(pid: Option<u32>, file: Option<&SessionFile>) {
 }
 
 #[cfg(not(windows))]
-fn open_link(link: &str) -> anyhow::Result<()> {
+pub(crate) fn open_link(link: &str) -> anyhow::Result<()> {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     std::process::Command::new(opener).arg(link).spawn()?;
     Ok(())
 }
 
 #[cfg(windows)]
-fn open_link(link: &str) -> anyhow::Result<()> {
+pub(crate) fn open_link(link: &str) -> anyhow::Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // `link` is validated by `desktop_link`, so it holds nothing `cmd` would interpret.

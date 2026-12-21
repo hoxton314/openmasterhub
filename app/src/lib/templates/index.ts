@@ -85,7 +85,7 @@ export interface Instantiated {
 }
 
 /** Profile templates first in the order the gallery shows them. */
-const PROFILE_ORDER = ['blender', 'streaming', 'godot', 'volume-mixer', 'desktop-media', 'claude-sessions', 'desktop-fallback'];
+const PROFILE_ORDER = ['blender', 'streaming', 'godot', 'volume-mixer', 'desktop-media', 'claude-sessions', 'hox-commander', 'desktop-fallback'];
 function order(t: Template): number {
   const i = PROFILE_ORDER.indexOf(t.id);
   return i < 0 ? 100 : i;

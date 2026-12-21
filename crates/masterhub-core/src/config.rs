@@ -66,6 +66,9 @@ pub struct Config {
     /// Home Assistant's websocket API, for `homeassistant` actions, widgets and conditions.
     #[serde(default, skip_serializing_if = "HaSettings::is_empty")]
     pub homeassistant: HaSettings,
+    /// hox-commander's hub, for `hoxc` actions and widgets (see [`HoxcSettings`]).
+    #[serde(default, skip_serializing_if = "HoxcSettings::is_empty")]
+    pub hoxc: HoxcSettings,
 }
 
 impl Default for Config {
@@ -88,6 +91,7 @@ impl Default for Config {
             audio_groups: Vec::new(),
             obs: ObsSettings::default(),
             homeassistant: HaSettings::default(),
+            hoxc: HoxcSettings::default(),
         }
     }
 }
@@ -1002,10 +1006,34 @@ pub enum Widget {
     /// value with its unit. The caption is the entity's friendly name.
     #[serde(rename = "homeassistant")]
     HomeAssistant { entity: String },
+    /// A hox-commander session (0 = the first of `view` in `[status] sort` order): its title,
+    /// state and machine. `machine`, `project` and `agent` narrow the list (name or id).
+    HoxcSession {
+        #[serde(default)]
+        slot: u8,
+        #[serde(default, skip_serializing_if = "HoxcView::is_default")]
+        view: HoxcView,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+    },
+    /// A hox-commander account's usage limit: how much of `bucket` is used and when it resets.
+    /// `account`: a label or id; the first enabled Claude account when left out.
+    HoxcUsage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "HoxcBucket::is_default")]
+        bucket: HoxcBucket,
+    },
+    /// A machine running a hox-commander runner (name or id): online, offline or waking.
+    HoxcMachine { machine: String },
 }
 
 impl Widget {
-    pub const ALL: [Widget; 13] = [
+    pub const ALL: [Widget; 16] = [
         Widget::Clock { format: None },
         Widget::CpuUsage,
         Widget::CpuTemp,
@@ -1019,7 +1047,15 @@ impl Widget {
         Widget::Obs { show: ObsShow::Scene, name: None },
         Widget::Timer { name: None, duration: None },
         Widget::HomeAssistant { entity: String::new() },
+        Widget::HoxcSession { slot: 0, view: HoxcView::Active, machine: None, project: None, agent: None },
+        Widget::HoxcUsage { account: None, bucket: HoxcBucket::FiveHour },
+        Widget::HoxcMachine { machine: String::new() },
     ];
+
+    /// A widget that shows hox-commander data.
+    pub fn is_hoxc(&self) -> bool {
+        matches!(self, Self::HoxcSession { .. } | Self::HoxcUsage { .. } | Self::HoxcMachine { .. })
+    }
 
     pub fn title(&self) -> &'static str {
         match self {
@@ -1036,6 +1072,9 @@ impl Widget {
             Self::Obs { .. } => "OBS",
             Self::Timer { .. } => "Timer",
             Self::HomeAssistant { .. } => "Home Assistant",
+            Self::HoxcSession { .. } => "hoxc session",
+            Self::HoxcUsage { .. } => "hoxc usage",
+            Self::HoxcMachine { .. } => "hoxc machine",
         }
     }
 }
@@ -1433,6 +1472,8 @@ pub enum Action {
     Timer(TimerAction),
     /// Control Home Assistant over its websocket API (see [`HaAction`] and [`HaSettings`]).
     HomeAssistant(HaAction),
+    /// Drive hox-commander sessions (see [`HoxcAction`] and [`HoxcSettings`]).
+    Hoxc(HoxcAction),
 }
 
 /// A `keys` action: a combination tapped (`"ctrl+c"`, `"o@700"`) or held (`{ combo, hold }`).
@@ -1729,6 +1770,215 @@ impl HaSettings {
             None => ("ws", url),
         };
         if rest.contains('/') { format!("{scheme}://{rest}") } else { format!("{scheme}://{rest}/api/websocket") }
+    }
+}
+
+/// hox-commander's hub. Sessions, approvals and usage come from its REST and event APIs; the
+/// hub knows this machine by its Tailscale identity, so no token is stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoxcSettings {
+    /// The hub's address, `https://host`. Default: `HOXC_HUB_URL`, else the `hub_url` of
+    /// hox-commander's own desktop or runner config on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The hub's PIN, when it asks for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
+    /// Show permission prompts and questions on the keys and the dial as they come (default on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popup: Option<bool>,
+    /// Count hox-commander sessions in the Base status light (default on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<bool>,
+}
+
+impl HoxcSettings {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn popup(&self) -> bool {
+        self.popup.unwrap_or(true)
+    }
+
+    pub fn status(&self) -> bool {
+        self.status.unwrap_or(true)
+    }
+}
+
+/// Which hox-commander sessions fill the slots of `hoxc_session` widgets.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoxcView {
+    /// Live sessions: starting, working, waiting for you, limited or waking their machine.
+    #[default]
+    Active,
+    /// Sessions that wait for an answer: a permission, a question or a usage limit.
+    Attention,
+    /// Live sessions with messages you have not read.
+    Unread,
+    /// Sessions pinned in hox-commander.
+    Pinned,
+    /// Every session that is not archived, most recently active first.
+    Recent,
+}
+
+impl HoxcView {
+    pub const ALL: [HoxcView; 5] = [Self::Active, Self::Attention, Self::Unread, Self::Pinned, Self::Recent];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A usage limit window of an account.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoxcBucket {
+    #[default]
+    FiveHour,
+    SevenDay,
+}
+
+impl HoxcBucket {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The bucket's key in hox-commander's account usage.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::FiveHour => "five_hour",
+            Self::SevenDay => "seven_day",
+        }
+    }
+}
+
+/// What a `hoxc` action does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoxcVerb {
+    /// Open the session in the hox-commander desktop app (or the browser).
+    Open,
+    /// Mark the session read.
+    Read,
+    /// Stop the current turn.
+    Interrupt,
+    /// End the session's process.
+    Stop,
+    /// Start a stopped session again.
+    Resume,
+    Archive,
+    /// Allow the session's oldest permission prompt.
+    Allow,
+    /// Deny it.
+    Deny,
+    /// Send `text` as a message to the session.
+    Send,
+    /// Start a session in `project`, optionally on `machine` with `agent`, `model` and `text` as
+    /// its first message.
+    New,
+    /// Scroll the `hoxc_session` keys a page.
+    Next,
+    Prev,
+    /// Wake `machine`.
+    Wake,
+    /// A session stopped at its usage limit: switch it to the next account.
+    Switch,
+    /// A session stopped at its usage limit: wait for the limit to reset.
+    Wait,
+    /// Show the prompts dismissed from the keypad again.
+    Review,
+}
+
+impl HoxcVerb {
+    pub const ALL: [HoxcVerb; 16] = [
+        Self::Open, Self::Read, Self::Interrupt, Self::Stop, Self::Resume, Self::Archive, Self::Allow, Self::Deny,
+        Self::Send, Self::New, Self::Next, Self::Prev, Self::Wake, Self::Switch, Self::Wait, Self::Review,
+    ];
+
+    /// Whether it acts on one session (`session`).
+    pub fn takes_session(&self) -> bool {
+        !matches!(self, Self::New | Self::Next | Self::Prev | Self::Wake | Self::Review)
+    }
+}
+
+/// A `hoxc` action, e.g. `{ do = "allow" }` on a `hoxc_session` key or
+/// `{ do = "new", project = "openmasterhub", text = "Run the tests" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoxcAction {
+    #[serde(rename = "do")]
+    pub verb: HoxcVerb,
+    /// Which session: left out, the one shown on the key or dial the action is bound to (else
+    /// the first that needs you); `"attention"`, the first that needs you; or a session id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// `send`: the message; `new`: the first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// `new`: a project name or id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// `new`, `wake`: a machine name or id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// `new`: `claude`, `codex` or `opencode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// `new`: the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// The agents hox-commander can start.
+pub const HOXC_AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
+/// The longest `send` text accepted (the keypad is for short replies).
+pub const HOXC_MAX_TEXT: usize = 4000;
+
+impl HoxcAction {
+    pub fn new(verb: HoxcVerb) -> Self {
+        Self { verb, session: None, text: None, project: None, machine: None, agent: None, model: None }
+    }
+
+    /// Each verb takes only its own fields, and needs the ones it cannot do without.
+    pub fn validate(&self) -> Result<()> {
+        let v = serde_json::to_value(self.verb).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+        let set = |o: &Option<String>| o.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let given = |o: &Option<String>| o.is_some();
+        if given(&self.session) && !self.verb.takes_session() {
+            bail!("hoxc {v}: takes no session");
+        }
+        if self.session.as_deref().is_some_and(|s| s.trim().is_empty()) {
+            bail!("hoxc {v}: the session is empty");
+        }
+        let text_ok = matches!(self.verb, HoxcVerb::Send | HoxcVerb::New);
+        if given(&self.text) && !text_ok {
+            bail!("hoxc {v}: takes no text");
+        }
+        if self.text.as_deref().is_some_and(|t| t.chars().count() > HOXC_MAX_TEXT) {
+            bail!("hoxc {v}: the text is longer than {HOXC_MAX_TEXT} characters");
+        }
+        let new = self.verb == HoxcVerb::New;
+        if (given(&self.project) || given(&self.agent) || given(&self.model)) && !new {
+            bail!("hoxc {v}: project, agent and model are for \"new\"");
+        }
+        if given(&self.machine) && !matches!(self.verb, HoxcVerb::New | HoxcVerb::Wake) {
+            bail!("hoxc {v}: machine is for \"new\" and \"wake\"");
+        }
+        match self.verb {
+            HoxcVerb::Send if !set(&self.text) => bail!("hoxc send: the text is empty"),
+            HoxcVerb::New if !set(&self.project) => bail!("hoxc new: name a project"),
+            HoxcVerb::Wake if !set(&self.machine) => bail!("hoxc wake: name a machine"),
+            _ => {}
+        }
+        if let Some(a) = &self.agent
+            && !HOXC_AGENTS.contains(&a.as_str())
+        {
+            bail!("hoxc new: agent {a:?} must be one of {}", HOXC_AGENTS.join(", "));
+        }
+        Ok(())
     }
 }
 
@@ -2352,6 +2602,9 @@ impl Config {
             if let Action::HomeAssistant(h) = action {
                 h.validate()?;
             }
+            if let Action::Hoxc(h) = action {
+                h.validate()?;
+            }
             let target = match action {
                 Action::Volume(v) => &v.target,
                 Action::Mute(m) => &m.target,
@@ -2549,6 +2802,15 @@ impl Config {
     /// `homeassistant` action, widget or condition.
     pub fn uses_homeassistant(&self) -> bool {
         !self.homeassistant.is_empty() || !self.ha_entities().is_empty() || self.all_actions().any(|a| matches!(a, Action::HomeAssistant(_)))
+    }
+
+    /// Whether anything talks to hox-commander: a `[hoxc]` section, a `hoxc` action or widget.
+    pub fn uses_hoxc(&self) -> bool {
+        let pinned = self.pinned.iter().map(|p| &p.key.face);
+        let mut faces = self.profiles.iter().flat_map(Profile::control_sets).flat_map(|c| c.faces()).chain(pinned);
+        !self.hoxc.is_empty()
+            || faces.any(|f| f.widget.as_ref().is_some_and(|w| w.widget.is_hoxc()))
+            || self.all_actions().any(|a| matches!(a, Action::Hoxc(_)))
     }
 
     /// The entities that `homeassistant` widgets and conditions show, sorted, without repeats.

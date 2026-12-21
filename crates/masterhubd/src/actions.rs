@@ -102,6 +102,7 @@ fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, 
         | Action::Pin(_)
         | Action::Session(_)
         | Action::Sessions(_)
+        | Action::Hoxc(_)
         | Action::Timer(_) => {}
         Action::Cmd(cmd) => {
             let cmd = match req.value {

@@ -118,6 +118,9 @@ impl Stats {
             Widget::ClaudeSession { .. } | Widget::AgentSession { .. } | Widget::Timer { .. } => return None,
             Widget::Obs { show, name } => crate::obs::live(*show, name.as_deref()),
             Widget::HomeAssistant { entity } => crate::homeassistant::live(entity),
+            // Sessions are the controller's (paging, flashing); usage and machines are sampled.
+            Widget::HoxcSession { .. } => return None,
+            Widget::HoxcUsage { .. } | Widget::HoxcMachine { .. } => crate::hoxc::live(w)?,
         })
     }
 

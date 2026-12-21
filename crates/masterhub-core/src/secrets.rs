@@ -1,4 +1,4 @@
-//! Secrets in the config text (the OBS password, the Home Assistant token): left out of what
+//! Secrets in the config text (the OBS password, the Home Assistant token, the hoxc PIN): left out of what
 //! is shared (exports, the MCP server) and put back from the current config when such a text
 //! is saved. Works on the text, so comments and layout stay as written.
 
@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 /// `(table, key)` of every secret in the config.
-const SECRETS: [(&str, &str); 2] = [("obs", "password"), ("homeassistant", "token")];
+const SECRETS: [(&str, &str); 3] = [("obs", "password"), ("homeassistant", "token"), ("hoxc", "pin")];
 
 /// The comment put above a table whose secret was left out.
 fn note(key: &str) -> String {

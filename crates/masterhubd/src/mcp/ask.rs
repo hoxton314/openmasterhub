@@ -23,6 +23,8 @@ const PALETTE: [&str; 5] = ["#1f6feb", "#2da44e", "#cf222e", "#8250df", "#bf8700
 const PRIORITY: i32 = 1_000_000;
 const QUESTION_NAME: &str = "Agent question";
 const QUESTION_PROGRAM: &str = "OpenMasterHUB MCP";
+/// hox-commander prompts (`crate::hoxc`) ask the same way.
+pub const HOXC_PROGRAM: &str = "OpenMasterHUB hoxc";
 pub const MAX_CHOICES: usize = 5;
 /// Longer questions cannot fit the dial, and wrapping them on every redraw is slow.
 pub const MAX_QUESTION: usize = 300;
@@ -37,6 +39,8 @@ pub struct Ask {
     pub from: Option<String>,
     /// The dial's ring: the config's `attention` colour.
     pub ring: Color,
+    /// Who asks, for the claim ([`QUESTION_PROGRAM`] or [`HOXC_PROGRAM`]).
+    pub program: &'static str,
 }
 
 /// How an ask ended.
@@ -66,7 +70,7 @@ impl Ask {
                 Ok((label, color.unwrap_or_else(|| Color::parse(PALETTE[i]).expect("palette colour"))))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { question, choices, font, from: None, ring: Color::parse("#ff4000").expect("colour") })
+        Ok(Self { question, choices, font, from: None, ring: Color::parse("#ff4000").expect("colour"), program: QUESTION_PROGRAM })
     }
 }
 
@@ -97,7 +101,7 @@ pub fn run(ask: &Ask, poll: &dyn Fn() -> Option<Answer>, waiting: &dyn Fn()) -> 
         controls: question_controls(),
         apps: Vec::new(),
         priority: priority(),
-        program: Some(QUESTION_PROGRAM.into()),
+        program: Some(ask.program.into()),
     })?;
     let claim = r["claim"].as_u64().ok_or_else(|| anyhow!("the service gave no claim id"))?;
     // Subscribe before checking the snapshot so a disconnect cannot be missed.
@@ -120,7 +124,7 @@ fn question_controls() -> Controls {
 }
 
 pub(crate) fn is_question(name: &str, program: Option<&str>) -> bool {
-    name == QUESTION_NAME && program == Some(QUESTION_PROGRAM)
+    name == QUESTION_NAME && (program == Some(QUESTION_PROGRAM) || program == Some(HOXC_PROGRAM))
 }
 
 pub(crate) fn claim_priority(name: &str, program: Option<&str>, priority: i32, claim: u64) -> i32 {

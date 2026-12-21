@@ -1,0 +1,183 @@
+{
+  "id": "hox-commander",
+  "kind": "profile",
+  "name": "hox-commander",
+  "about": "Agent sessions on the keys, answer prompts, watch limits",
+  "category": "Everyday",
+  "needs": [
+    "keypad",
+    "dial"
+  ],
+  "author": {
+    "name": "OpenMasterHUB",
+    "github": "hoxton314"
+  },
+  "version": "1.0.0",
+  "min_app": "2.10.0",
+  "tags": [
+    "hoxc",
+    "agents",
+    "claude",
+    "codex",
+    "sessions"
+  ],
+  "profile": {
+    "name": "hox-commander",
+    "color": "#2F6F5E",
+    "about": "Agent sessions on the keys, answer prompts, watch limits",
+    "page": [
+      {
+        "name": "Sessions",
+        "key": [
+          {
+            "index": 0,
+            "widget": {
+              "kind": "hoxc_session"
+            }
+          },
+          {
+            "index": 1,
+            "widget": {
+              "kind": "hoxc_session",
+              "slot": 1
+            }
+          },
+          {
+            "index": 2,
+            "widget": {
+              "kind": "hoxc_session",
+              "slot": 2
+            }
+          },
+          {
+            "index": 3,
+            "widget": {
+              "kind": "hoxc_session",
+              "slot": 3
+            }
+          },
+          {
+            "index": 4,
+            "widget": {
+              "kind": "hoxc_session",
+              "slot": 4
+            }
+          },
+          {
+            "index": 5,
+            "label": "Allow",
+            "icon": "check",
+            "background": "#1f7a3a",
+            "press": {
+              "hoxc": {
+                "do": "allow",
+                "session": "attention"
+              }
+            }
+          },
+          {
+            "index": 6,
+            "label": "Deny",
+            "icon": "x",
+            "background": "#8a1f1f",
+            "press": {
+              "hoxc": {
+                "do": "deny",
+                "session": "attention"
+              }
+            }
+          },
+          {
+            "index": 7,
+            "label": "Interrupt",
+            "icon": "octagon-x",
+            "background": "#7a4a12",
+            "press": {
+              "hoxc": {
+                "do": "interrupt",
+                "session": "attention"
+              }
+            }
+          },
+          {
+            "index": 8,
+            "label": "Continue",
+            "icon": "message-square-reply",
+            "background": "#283c64",
+            "press": {
+              "hoxc": {
+                "do": "send",
+                "session": "attention",
+                "text": "continue"
+              }
+            }
+          },
+          {
+            "index": 9,
+            "label": "Review",
+            "icon": "eye",
+            "background": "#3a3f4b",
+            "press": {
+              "hoxc": {
+                "do": "review"
+              }
+            }
+          },
+          {
+            "index": 10,
+            "label": "Prev",
+            "icon": "chevron-left",
+            "background": "#283c64",
+            "press": {
+              "hoxc": {
+                "do": "prev"
+              }
+            }
+          },
+          {
+            "index": 11,
+            "label": "Next",
+            "icon": "chevron-right",
+            "background": "#283c64",
+            "press": {
+              "hoxc": {
+                "do": "next"
+              }
+            }
+          },
+          {
+            "index": 12,
+            "widget": {
+              "kind": "hoxc_usage"
+            }
+          },
+          {
+            "index": 13,
+            "widget": {
+              "kind": "hoxc_usage",
+              "bucket": "seven_day"
+            }
+          },
+          {
+            "index": 14,
+            "label": "Open",
+            "icon": "square-arrow-out-up-right",
+            "background": "#3a3f4b",
+            "press": {
+              "hoxc": {
+                "do": "open",
+                "session": "attention"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "dial": {
+      "widget": {
+        "kind": "hoxc_session",
+        "view": "attention"
+      }
+    }
+  }
+}

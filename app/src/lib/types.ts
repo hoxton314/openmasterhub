@@ -23,7 +23,8 @@ export type Action =
   | { media: MediaCommand | { command: MediaCommand; player?: string } }
   /** Run the timer called `name`, else the unnamed one (capability `timer`). */
   | { timer: TimerCommand | { command: TimerCommand; name?: string } }
-  | { homeassistant: HaAction }; // Home Assistant over its websocket API (capability `homeassistant`)
+  | { homeassistant: HaAction } // Home Assistant over its websocket API (capability `homeassistant`)
+  | { hoxc: HoxcAction }; // hox-commander sessions (capability `hoxc`)
 
 export type TimerCommand = 'toggle' | 'reset';
 
@@ -102,6 +103,63 @@ export interface HaEntity {
   state: string;
 }
 
+/** What a `hoxc` action does. */
+export type HoxcVerb = 'open' | 'read' | 'interrupt' | 'stop' | 'resume' | 'archive' | 'allow' | 'deny' | 'send' | 'new' | 'next' | 'prev' | 'wake' | 'switch' | 'wait' | 'review';
+
+export type HoxcAgent = 'claude' | 'codex' | 'opencode';
+
+/** One request to hox-commander. `session`: left out, the session on the key or dial the action
+ * is bound to (else the first that needs you); `"attention"`, the first that needs you; or an id.
+ * Which fields a verb takes is checked by `hoxcProblem` (lib/hoxc.ts), as in masterhub-core. */
+export interface HoxcAction {
+  do: HoxcVerb;
+  session?: string;
+  /** `send`: the message; `new`: the first message (up to 4000 characters). */
+  text?: string;
+  /** `new`: a project name or id. */
+  project?: string;
+  /** `new`, `wake`: a machine name or id. */
+  machine?: string;
+  /** `new` only. */
+  agent?: HoxcAgent;
+  model?: string;
+}
+
+/** Which sessions fill the slots of `hoxc_session` widgets. */
+export type HoxcView = 'active' | 'attention' | 'unread' | 'pinned' | 'recent';
+/** A usage limit window. */
+export type HoxcBucket = 'five_hour' | 'seven_day';
+
+/** `[hoxc]`: the hub (default from `HOXC_HUB_URL` or hox-commander's own config on this machine),
+ * its PIN, and the keypad prompts and Base light (both default on). */
+export interface HoxcSettings {
+  url?: string;
+  pin?: string;
+  popup?: boolean;
+  status?: boolean;
+}
+
+/** A machine, project or account, for suggestions. */
+export interface HoxcName {
+  id: string;
+  name: string;
+}
+
+/** `get_hoxc`: the connection and what the hub knows (lists empty while disconnected). */
+export interface HoxcInfo {
+  connected: boolean;
+  url?: string;
+  error?: string;
+  /** The name the hub knows this machine by. */
+  device?: string;
+  /** Live sessions, and those of them waiting for you. */
+  active: number;
+  attention: number;
+  machines: HoxcName[];
+  projects: HoxcName[];
+  accounts: HoxcName[];
+}
+
 /** `keys` as a table: the combo is held for `hold` ms (capability `hold`). */
 export interface KeysHold {
   combo: string;
@@ -157,6 +215,12 @@ export type Widget = (
   /** Stopwatch, or with `duration` (seconds) a countdown (capability `timer`). */
   | { kind: 'timer'; name?: string; duration?: number }
   | { kind: 'homeassistant'; entity: string }
+  /** A hox-commander session (capability `hoxc`); `machine`, `project`, `agent` narrow the list. */
+  | { kind: 'hoxc_session'; slot?: number; view?: HoxcView; machine?: string; project?: string; agent?: HoxcAgent }
+  /** An account's usage limit; the first Claude account when `account` is left out. */
+  | { kind: 'hoxc_usage'; account?: string; bucket?: HoxcBucket }
+  /** A runner machine: online, offline or waking. */
+  | { kind: 'hoxc_machine'; machine: string }
 ) & { refresh?: number };
 
 export type ImageFit = 'fit' | 'fill' | 'center';
@@ -415,6 +479,7 @@ export interface Config {
   audio_group?: AudioGroup[];
   obs?: ObsSettings;
   homeassistant?: HaSettings;
+  hoxc?: HoxcSettings;
 }
 
 export interface Placement {
@@ -509,6 +574,7 @@ export type Capability =
   | 'module_brightness'
   | 'obs'
   | 'homeassistant'
+  | 'hoxc'
   | 'conditions'
   | 'knob_mute_red'
   | 'knob_mute_color'

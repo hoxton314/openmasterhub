@@ -40,6 +40,7 @@ mod power;
 mod reliability;
 #[cfg(all(test, target_os = "linux"))]
 mod simulator;
+mod hoxc;
 mod sources;
 mod timers;
 
@@ -84,6 +85,8 @@ pub enum Msg {
         pid: Option<u32>,
         background: bool,
         detail: Option<masterhub_core::ipc::SessionDetail>,
+        /// The session runs under hox-commander.
+        hoxc: bool,
     },
     /// An agent's own line for the session `source`; `None` clears it.
     SetNote { source: String, note: Option<masterhub_core::ipc::SessionNote> },
@@ -95,6 +98,8 @@ pub enum Msg {
     ObsChanged,
     /// A watched Home Assistant entity or the connection changed (see [`crate::homeassistant`]).
     HaChanged,
+    /// hox-commander's sessions, machines or accounts, or the connection, changed (see [`crate::hoxc`]).
+    HoxcChanged,
     /// An action from a client (`run_action`).
     RunAction { action: Action, value: Option<u8> },
     Frame { claim: u64, target: u8, jpeg: Arc<Vec<u8>> },
@@ -214,6 +219,8 @@ struct Reporter {
     reported: Instant,
     /// What it is doing (Claude Code sessions), from its last hook event that said so.
     detail: masterhub_core::ipc::SessionDetail,
+    /// Runs under hox-commander, which reports it too (see [`Controller::reported_by_hoxc`]).
+    hoxc: bool,
     /// The agent's own line (`set_note`), cleared when its turn ends.
     note: Option<masterhub_core::ipc::SessionNote>,
 }
@@ -298,6 +305,12 @@ pub struct Controller {
     sampled: HashMap<Widget, Instant>,
     /// Conditions of active faces and LED rules (see [`crate::conditions`]) and what they are.
     watched: Vec<crate::conditions::Watched>,
+    /// The first hox-commander session shown by each list of `hoxc_session` widgets.
+    hoxc_offsets: HashMap<crate::hoxc::model::Filter, usize>,
+    /// The binding of each `hoxc_session` widget's image (see [`hoxc`]).
+    hoxc_bound: HashMap<Widget, String>,
+    /// The control (module, target) a running action is bound to, and when it was pressed.
+    hoxc_origin: Option<(String, u8, Instant)>,
     conditions: HashMap<Condition, bool>,
 }
 
@@ -412,10 +425,14 @@ impl Controller {
             sampled: HashMap::new(),
             watched: Vec::new(),
             conditions: HashMap::new(),
+            hoxc_offsets: HashMap::new(),
+            hoxc_bound: HashMap::new(),
+            hoxc_origin: None,
         };
         c.configure_idle();
         crate::obs::configure(&c.config.obs, c.config.uses_obs());
         crate::homeassistant::configure(&c.config.homeassistant, c.config.uses_homeassistant(), c.config.ha_entities());
+        crate::hoxc::configure(&c.config.hoxc, c.config.uses_hoxc(), Self::hoxc_style(&c.config));
         // Nothing focused yet: the fallback (the first profile of a legacy config), or the
         // manual setup's choice.
         if let Some((name, reason)) = c.engine.decide(&c.config, None) {
@@ -568,7 +585,7 @@ impl Controller {
                 let until = Instant::now() + Duration::from_secs(u64::from(secs.clamp(1, 300)));
                 self.preview = Some(Preview { shown: i, back: back.0, reason: back.1, until });
             }
-            Msg::SetStatus { source, status, pid, background, detail } => {
+            Msg::SetStatus { source, status, pid, background, detail, hoxc } => {
                 log::debug!("status {source}: {status:?}{}", if background { " (background)" } else { "" });
                 match status {
                     Some(status) => {
@@ -581,6 +598,7 @@ impl Controller {
                             r.detail = d;
                         }
                         (r.pid, r.file, r.discovered, r.remote, r.reported) = (pid, file, false, false, Instant::now());
+                        r.hoxc |= hoxc;
                         self.statuses.insert(source, r);
                     }
                     None => {
@@ -628,7 +646,10 @@ impl Controller {
                     self.publish_claim_list();
                 }
             }
-            Msg::RunAction { action, value } => self.run_action(action, value, None),
+            Msg::RunAction { action, value } => {
+                self.hoxc_origin = None;
+                self.run_action(action, value, None)
+            }
             Msg::Conditions(states) => {
                 self.conditions = states;
                 let serials: Vec<String> = self.modules.keys().cloned().collect();
@@ -650,6 +671,10 @@ impl Controller {
                     }
                 }
                 self.refresh_all();
+                self.flush_displays();
+            }
+            Msg::HoxcChanged => {
+                self.hoxc_changed();
                 self.flush_displays();
             }
             Msg::HaChanged => {
@@ -866,8 +891,10 @@ impl Controller {
         let old_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
         crate::obs::configure(&config.obs, config.uses_obs());
         crate::homeassistant::configure(&config.homeassistant, config.uses_homeassistant(), config.ha_entities());
+        crate::hoxc::configure(&config.hoxc, config.uses_hoxc(), Self::hoxc_style(&config));
         self.config = config;
         self.sources.offsets.clear();
+        self.hoxc_offsets.clear();
         self.configure_idle();
         // The active setup renamed (same place, a name that is new): keep it active.
         let new_setups: Vec<String> = self.config.effective_setups().into_iter().map(|s| s.name).collect();
@@ -1505,7 +1532,7 @@ impl Controller {
             | Action::Obs(_)
             | Action::Media(_)
             | Action::Timer(_) => return false,
-            | Action::HomeAssistant(_) => return false,
+            | Action::HomeAssistant(_) | Action::Hoxc(_) => return false,
         }
         self.anims.clear();
         self.refresh_all();
@@ -1645,7 +1672,10 @@ impl Controller {
     /// needs attention (the Base and session keys flash together).
     fn update_status(&mut self) {
         let external = self.sources.registry.needs_attention(self.config.status.enabled && self.config.status.source_attention);
-        let attention = external || self.statuses.values().any(|r| r.status == Status::Attention);
+        let hoxc = self.hoxc_statuses();
+        let claude: Vec<&Reporter> = self.statuses.values().filter(|r| !self.reported_by_hoxc(r)).collect();
+        let attention = external || claude.iter().any(|r| r.status == Status::Attention) || hoxc.contains(&Status::Attention);
+        let top_claude = claude.iter().filter(|r| !r.checked()).map(|r| r.status).max();
         // A finished session you have checked needs nothing from you.
         if attention != self.blink_due.is_some() {
             self.blink_on = true;
@@ -1654,7 +1684,7 @@ impl Controller {
         let top = if external {
             Some(Status::Attention)
         } else if self.config.status.enabled {
-            self.statuses.values().filter(|r| !r.checked()).map(|r| r.status).max()
+            top_claude.into_iter().chain(hoxc.iter().copied()).max()
         } else {
             None
         };
@@ -1713,6 +1743,7 @@ impl Controller {
             }
         }
         self.refresh_sessions();
+        self.refresh_hoxc();
     }
 
     /// Forget sources whose process has exited without clearing its status, and re-read the
@@ -1841,7 +1872,7 @@ impl Controller {
     /// Open Claude Code sessions in the configured order (`[status] sort`).
     fn sessions(&self) -> Vec<&Reporter> {
         let mut v: Vec<&Reporter> =
-            self.statuses.iter().filter(|(source, _)| source.starts_with("claude:")).map(|(_, r)| r).collect();
+            self.statuses.iter().filter(|(source, r)| source.starts_with("claude:") && !self.reported_by_hoxc(r)).map(|(_, r)| r).collect();
         sort_sessions(&mut v, self.config.status.sort);
         v
     }
@@ -2148,7 +2179,8 @@ impl Controller {
                 return;
             }
         };
-        self.show_inner(serial, target, jpeg, false, None, source.and_then(|(_, binding)| binding));
+        let hoxc = face.widget.as_ref().and_then(|w| self.hoxc_bound.get(&w.widget)).cloned();
+        self.show_inner(serial, target, jpeg, false, hoxc, source.and_then(|(_, binding)| binding));
     }
 
     /// Send an image to a display target if it changed. `throttle`: claimed frames, whose
@@ -2265,6 +2297,12 @@ impl Controller {
             self.set_timer_live(w, now);
         }
         self.schedule_timers(&needed, now);
+        for w in &needed {
+            if matches!(w, Widget::HoxcSession { .. }) {
+                self.set_hoxc_live(w);
+            }
+        }
+        self.hoxc_bound.retain(|w, _| needed.contains(w));
         for w in needed {
             self.set_session_live(w, slots);
         }
@@ -2409,6 +2447,14 @@ impl Controller {
             if self.source_input(serial, control, index, event, at) {
                 continue;
             }
+            self.hoxc_origin = match control {
+                "key" => Some((serial.to_owned(), self.key_of(serial, index), at)),
+                "dial" => Some((serial.to_owned(), TARGET_DIAL, at)),
+                _ => None,
+            };
+            if self.hoxc_input(serial, control, index, event, at) {
+                continue;
+            }
             if control == "dial" && self.dial_input(serial, event) {
                 continue;
             }
@@ -2460,9 +2506,10 @@ impl Controller {
         let mut due = Vec::new();
         for h in self.key_holds.iter_mut().filter(|h| !h.fired && now >= h.since + long) {
             h.fired = true;
-            due.push((h.serial.clone(), h.long.clone()));
+            due.push((h.serial.clone(), h.index, h.since, h.long.clone()));
         }
-        for (serial, action) in due {
+        for (serial, index, since, action) in due {
+            self.hoxc_origin = Some((serial.clone(), self.key_of(&serial, index), since));
             self.run_bound(&serial, action, None, None);
         }
     }
@@ -2562,6 +2609,7 @@ impl Controller {
             Action::Session(slot) => self.bring_up(*slot),
             Action::Sessions(dir) => self.scroll_sessions(dir),
             Action::Timer(t) => self.run_timer(t, Instant::now()),
+            Action::Hoxc(h) => self.hoxc_action(h),
             _ if self.navigate(&action) => {}
             _ => {
                 let audio = match &action {
@@ -2747,6 +2795,19 @@ fn base_of(bus: Option<&str>, ports: &[u8], bases: &[(String, Option<String>, Ve
         .map(|(i, _)| i)
 }
 
+/// Whether Claude Code process `pid` runs under hox-commander (its environment has
+/// `HOXC_SESSION_ID`). Only Linux can tell from outside; elsewhere the hook says so.
+#[cfg(target_os = "linux")]
+fn hoxc_managed(pid: u32) -> bool {
+    const KEY: &[u8] = b"HOXC_SESSION_ID=";
+    std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| env.split(|b| *b == 0).any(|v| v.starts_with(KEY) && v.len() > KEY.len()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn hoxc_managed(_pid: u32) -> bool {
+    false
+}
+
 #[cfg(target_os = "linux")]
 pub fn process_alive(pid: u32) -> bool {
     std::path::Path::new(&format!("/proc/{pid}")).exists()
@@ -2820,6 +2881,7 @@ impl Reporter {
             reported: Instant::now(),
             detail: Default::default(),
             note: None,
+            hoxc: pid.is_some_and(hoxc_managed),
         };
         *seq += 1;
         r
@@ -3255,7 +3317,7 @@ name = "Music"
         use masterhub_core::ipc::SessionNote;
         let mut c = controller("[[profile]]\nname = \"A\"\n");
         let status = |c: &mut Controller, s: Status| {
-            c.handle(Msg::SetStatus { source: "claude:a".into(), status: Some(s), pid: None, background: false, detail: None })
+            c.handle(Msg::SetStatus { source: "claude:a".into(), status: Some(s), pid: None, background: false, detail: None, hoxc: false })
         };
         let note = |c: &Controller| c.snapshot.lock().unwrap().sessions.first().and_then(|s| s.note.clone());
         // A note for a session the service does not know is dropped.
