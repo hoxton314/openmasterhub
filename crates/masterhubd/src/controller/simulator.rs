@@ -670,3 +670,5 @@ fn one_keypad_write_cannot_arm_the_other_base() -> Result<()> {
     );
     Ok(())
 }
+
+mod chaos;
