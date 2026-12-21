@@ -1,4 +1,4 @@
-# Session sources · protocol version 1
+# Session sources · protocol versions 1 and 2
 
 [Discussion #54](https://github.com/hoxton314/openmasterhub/issues/54) · [Rust types and registry](../crates/masterhub-sessions/src/lib.rs) · [Contract tests](../crates/masterhub-sessions/tests/contract.rs)
 
@@ -13,8 +13,9 @@ See the [Codex](../integrations/codex/README.md), [T3 Code](../integrations/t3/R
 widget = { kind = "agent_session", provider = "opencode", view = "attention", slot = 0, navigate = true }
 ```
 
-* `all` orders sources by registration and rows by session ID. `recent` includes actual
-  visits only, newest first. `attention` shows waiting rows only. Empty slots use the configured face.
+* `all` orders sources by registration and v1 rows by session ID. V2 uses parent-first order.
+  `recent` includes actual visits only, newest first. `attention` shows waiting rows only.
+  Empty slots use the configured face.
 * Slot numbers start at zero. Turn an unbound dial to scroll all widgets with the same filters
   and view. Configure either turn action to keep normal dial bindings instead.
 * Navigation reserves press, release and long press on keys and the dial. Claims still win.
@@ -54,8 +55,9 @@ registration and a fresh snapshot. Leases and activation IDs are local to the da
 ## Wire format
 
 Use the existing local socket's UTF-8 JSON lines and request IDs. Check for
-`session_sources_v1` in the array returned by `get_capabilities`. Use a dedicated connection.
-Once a source request is made the socket stops receiving general broadcasts.
+`session_sources_v1` in the array returned by `get_capabilities` for the flat protocol.
+Use a dedicated connection. Once a source request is made the socket stops receiving
+general broadcasts.
 
 ```json
 {"id":1,"method":"register_session_source","params":{"version":1,"provider":"opencode","instance":"local","label":"OpenCode"}}
@@ -73,7 +75,7 @@ Once a source request is made the socket stops receiving general broadcasts.
 * Require only `id`, `title` and `state` per row. States are `idle`, `running`, `blocked`,
   `waiting`, `failed` and `completed`. Waiting means human input is needed. Blocked work
   alone never requests attention. A provider can send just roots with child attention
-  aggregated. Keep hierarchy, project and run metadata local until multiple clients need them.
+  aggregated. Use v2 to publish individual children and their project IDs.
 * Send no credentials, URLs, transcripts, prompt bodies or answer choices. Version 1 rejects unknown row fields.
 * Report one latest actual visit per session, in Unix milliseconds. A press, update, background
   run or failed navigation never changes recency. Sessions without visits are still browsable.
@@ -97,3 +99,31 @@ has time to settle.
 The Base uses its configured attention colour for waiting sessions only when both
 `status.enabled` and `status.source_attention` are true. Keep PR details, workflow
 commands, question answering and away history in the adapter.
+
+## Optional session trees (v2)
+
+If the daemon advertises `session_sources_v2`, a source can register with
+version 2 and send complete trees. Otherwise use the v1 messages above and
+omit tree fields. Each lease accepts only its registered version's snapshot
+method. One connection can own both kinds of leases.
+
+```jsonl
+{"id":1,"method":"register_session_source","params":{"version":2,"provider":"demo","instance":"desk","label":"Build"}}
+{"type":"response","id":1,"result":{"version":2,"lease":1}}
+{"id":2,"method":"replace_session_tree","params":{"lease":1,"revision":1,"sessions":[{"id":"root","title":"Build","state":"running","project_id":"p"},{"id":"tests","title":"Tests","state":"waiting","project_id":"p","parent_id":"root","activity":"Needs input"}]}}
+{"type":"response","id":2,"result":{"revision":1}}
+```
+
+Use the returned lease. V2 adds three optional strings to each session.
+Use an opaque `project_id` and a `parent_id` of at most 128 UTF-8 bytes each.
+Keep `activity` to a display-safe hint of at most 64 bytes. Omit unavailable
+fields. Blank strings and control characters are invalid.
+
+A parent must appear in the same snapshot and have the same project ID
+(or both omit it). Roots and siblings are sorted by ID. The registry walks
+each subtree before the next sibling, starting at depth zero. A child can
+request attention independently of its parent.
+
+Missing parents, cross-project links, cycles and invalid visits reject the
+whole update. The last accepted revision and its display bindings remain
+valid. The v1 limits, visit semantics and navigation rules also apply to v2.
