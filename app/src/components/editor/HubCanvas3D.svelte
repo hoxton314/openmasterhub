@@ -4,6 +4,13 @@
   right-drag or Shift-drag to pan, wheel to zoom; click a control to select it. Tab focuses the
   canvas, arrows move between controls as they appear on screen. Calls `onfail` when WebGL is missing.
 -->
+<script module lang="ts">
+  import type { Pose } from '../../lib/hub3d/scene';
+
+  /** The last view's camera, for the one that follows it (e.g. once an idle window is focused again). */
+  let last: Pose | undefined;
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { hub, ledColor, selectOn, selectedOn } from '../../lib/hub.svelte';
@@ -28,7 +35,7 @@
 
   onMount(() => {
     try {
-      view = new HubView3D(canvas!);
+      view = new HubView3D(canvas!, last);
     } catch (err) {
       onfail?.(err);
       return;
@@ -42,7 +49,10 @@
     const v = view;
     if (v && box) requestAnimationFrame(() => v.setAccent(getComputedStyle(box!).getPropertyValue('--color-accent')));
   });
-  onDestroy(() => view?.dispose());
+  onDestroy(() => {
+    last = view?.pose() ?? last;
+    view?.dispose();
+  });
 
   $effect(() => view?.resize(cw, ch));
 

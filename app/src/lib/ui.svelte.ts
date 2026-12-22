@@ -99,6 +99,8 @@ export const ui = $state({
   toasts: [] as Toast[],
   /** The editor canvas draws the hub flat or in 3D (remembered per machine). */
   canvasView: storedView(),
+  /** Nobody has seen the window for a while (`window:idle`, until it is focused): the 3D view is off. */
+  windowIdle: false,
 
   /** Bases (serials) from left to right on the canvas when there are several (remembered per machine). */
   baseOrder: storedOrder(),
@@ -168,19 +170,31 @@ export const ui = $state({
   },
 });
 
-// `#setups` / `#setups/setup-detail` in the URL, so a reload or a design link keeps the place.
+// `#setups` / `#setups/setup-detail?setup=Work` in the URL, so a reload, a design link or a
+// window reopened from the tray (which loads the page anew) keeps the place.
+export function hashOf(area: Area, route: Route | null): string {
+  if (!route) return `#${area}`;
+  // Only names and ids: flags such as `tester` are for the moment the view opens.
+  const params = new URLSearchParams(Object.entries(route).filter((e): e is [string, string] => e[0] !== 'view' && typeof e[1] === 'string'));
+  return `#${area}/${route.view}${params.size ? `?${params}` : ''}`;
+}
+
+export function parseHash(hash: string): { area: Area; route: Route | null } | undefined {
+  const [path, query] = hash.replace(/^#/, '').split('?', 2);
+  const [area, view] = path.split('/');
+  if (!(AREAS as string[]).includes(area)) return undefined;
+  return { area: area as Area, route: view ? { ...Object.fromEntries(new URLSearchParams(query)), view } : null };
+}
+
 function writeHash() {
   if (typeof location === 'undefined') return;
-  const hash = `#${ui.area}${ui.route ? `/${ui.route.view}` : ''}`;
+  const hash = hashOf(ui.area, ui.route);
   if (location.hash !== hash) history.replaceState(null, '', hash);
 }
 
 function readHash() {
   if (typeof location === 'undefined') return;
-  const [area, view] = location.hash.slice(1).split('/');
-  if ((AREAS as string[]).includes(area)) {
-    ui.area = area as Area;
-    ui.route = view ? { view } : null;
-  }
+  const at = parseHash(location.hash);
+  if (at) ({ area: ui.area, route: ui.route } = at);
 }
 readHash();

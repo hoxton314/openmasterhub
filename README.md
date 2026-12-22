@@ -295,7 +295,9 @@ actions and widgets talk to PipeWire (`pipewire-pulse`) or PulseAudio directly, 
 use NVML (NVIDIA) or sysfs (AMD).
 
 **Tray and shortcuts.** The app lives in the tray (on Linux this needs `libayatana-appindicator`;
-without it the window just quits on close). Settings › Service chooses what starts at login: the
+without it the window just quits on close). In the tray it keeps no window, so it uses no video
+memory: a closed window is unloaded after 5 seconds and opens again where you left it. On Linux an
+open window that has not been on screen for 30 seconds drops the 3D view until you focus it again. Settings › Service chooses what starts at login: the
 service, the app in the tray (`openmasterhub --hidden`, through the Run key on Windows, a LaunchAgent on
 macOS or an XDG autostart entry on Linux) and the game-mode service. Global shortcuts work on X11 and Windows; on Wayland
 bind `masterhubd ctl setup NAME|next|prev`, `masterhubd ctl profile NAME|next|prev` and

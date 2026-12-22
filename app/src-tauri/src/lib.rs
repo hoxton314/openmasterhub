@@ -4,6 +4,8 @@
 mod claude_hooks;
 mod files;
 mod games;
+#[cfg(target_os = "linux")]
+mod idle;
 mod live;
 #[cfg(target_os = "linux")]
 mod layer;
@@ -12,6 +14,7 @@ mod shortcuts;
 mod system;
 mod themes;
 mod tray;
+mod window;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -41,6 +44,7 @@ struct AppState {
     tray_ready: AtomicBool,
     /// Bumped by every toast, so an old one's timer does not hide a newer toast.
     overlay_generation: AtomicU64,
+    window: window::MainWindow,
 }
 
 #[derive(Clone, Serialize)]
@@ -377,7 +381,7 @@ pub fn run() {
         // First: a second launch (the app lives in the tray) shows the running window instead.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|a| a == system::HIDDEN_ARG) {
-                tray::show_main(app);
+                window::show(app);
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -391,30 +395,32 @@ pub fn run() {
             shortcuts_ready: AtomicBool::new(false),
             tray_ready: AtomicBool::new(false),
             overlay_generation: AtomicU64::new(0),
+            window: window::MainWindow::default(),
         })
         .on_window_event(|window, event| {
-            // Close to the tray, when there is one.
-            if window.label() == "main"
+            // Close to the tray, when there is one; else quit (the hidden toast window would
+            // keep the app running).
+            if window.label() == window::LABEL
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
                 let app = window.app_handle();
                 let state = app.state::<AppState>();
                 if state.tray_ready.load(std::sync::atomic::Ordering::Relaxed) && state.live.lock().unwrap().close_to_tray() {
                     api.prevent_close();
-                    let _ = window.hide();
+                    window::park(app);
+                } else {
+                    app.exit(0);
                 }
             }
         })
         .setup(move |app| {
             shortcuts::init(app.handle());
             tray::create(app.handle());
-            // The window starts hidden (tauri.conf.json); started with the session it stays in
-            // the tray, unless there is no tray to bring it back from.
+            // Started with the session the app stays in the tray, without a window, unless there
+            // is no tray to open it from.
             let hidden = std::env::args().any(|a| a == system::HIDDEN_ARG);
-            if (!hidden || !app.state::<AppState>().tray_ready.load(std::sync::atomic::Ordering::Relaxed))
-                && let Some(window) = app.get_webview_window("main")
-            {
-                let _ = window.show();
+            if !hidden || !app.state::<AppState>().tray_ready.load(std::sync::atomic::Ordering::Relaxed) {
+                window::create(app.handle())?;
             }
             #[cfg(target_os = "macos")]
             system::request_accessibility();
@@ -491,6 +497,14 @@ pub fn run() {
             files::backups_list,
             files::restore_config
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the app");
+        .build(tauri::generate_context!())
+        .expect("error while running the app")
+        .run(|app, event| {
+            // The last window went away (no code: not `app.exit`): the tray keeps the app running.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event
+                && app.state::<AppState>().tray_ready.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                api.prevent_exit();
+            }
+        });
 }

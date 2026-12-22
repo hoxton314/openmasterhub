@@ -106,6 +106,9 @@ export async function connect() {
   await listen<Display>('hub:display', (e) => {
     hub.displays[displayKey(e.payload.serial, e.payload.target)] = e.payload.src;
   });
+  await listen<boolean>('window:idle', (e) => {
+    ui.windowIdle = e.payload;
+  });
   await listen('hub:config-changed', () => {
     if (saveTimer) return;
     // Someone else changed the file: our undo history no longer applies to it.

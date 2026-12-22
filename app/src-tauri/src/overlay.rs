@@ -205,7 +205,7 @@ pub fn on_change(app: &AppHandle, prev: Option<&HubState>, new: &HubState) {
         (toast, live.feedback(|f| f.in_fullscreen) == Some(true))
     };
     // The app's own window is in front: it shows the change itself.
-    if app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)) {
+    if app.get_webview_window(crate::window::LABEL).is_some_and(|w| w.is_focused().unwrap_or(false)) {
         log::debug!("switch overlay: main window focused");
         return;
     }

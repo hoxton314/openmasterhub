@@ -2987,6 +2987,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
+ "webkit2gtk",
  "windows-sys 0.61.2",
 ]
 
