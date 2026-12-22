@@ -39,3 +39,5 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # The switch toast is a layer-shell surface on Wayland; libgtk-layer-shell is loaded at run time.
 gtk = "0.18"
 libloading = "0.8"
+# To end the web process of a closed window (`window.rs`); the version tauri uses.
+webkit2gtk = "2.0.2"

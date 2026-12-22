@@ -88,7 +88,8 @@
       <div class="stage">
         {#if banner}<div class="banner"><NotLiveBanner /></div>{/if}
         <div class="canvas">
-          {#if ui.canvasView === '3d'}
+          <!-- Unseen for a while, the 3D view gives its video memory back; the flat one stands in until the window is focused. -->
+          {#if ui.canvasView === '3d' && !ui.windowIdle}
             {#await load3d() then { default: HubCanvas3D }}<HubCanvas3D onfail={(err) => fail3d(err)} />{:catch}{/await}
           {:else}
             <HubCanvas />

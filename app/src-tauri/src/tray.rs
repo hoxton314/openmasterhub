@@ -32,7 +32,7 @@ pub fn create(app: &AppHandle) {
             .on_menu_event(on_menu_event)
             .on_tray_icon_event(|tray, event| {
                 if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                    show_main(tray.app_handle());
+                    crate::window::show(tray.app_handle());
                 }
             });
         if let Some(menu) = &menu {
@@ -70,14 +70,6 @@ pub fn update(app: &AppHandle) {
         };
         let _ = tray.set_tooltip(Some(tip));
     });
-}
-
-pub fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
 }
 
 /// One line of the menu: an item that can be disabled and shows a shortcut.
@@ -189,7 +181,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref().to_owned();
     match id.as_str() {
-        "open" => return show_main(app),
+        "open" => return crate::window::show(app),
         "quit" => return app.exit(0),
         _ => {}
     }
