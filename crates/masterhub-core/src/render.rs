@@ -233,7 +233,7 @@ impl Renderer {
                 let white = Color::new(255, 255, 255);
                 self.text(&mut img, &caption.to_uppercase(), s * 0.31, s * 0.075, s * 0.6, dim(white));
                 self.two_lines(&mut img, name, s * 0.5, s * 0.15, s * 0.72, white);
-                self.text(&mut img, sub, s * 0.69, s * 0.065, s * 0.66, dim(white));
+                self.one_line(&mut img, sub, s * 0.69, s * 0.065, s * 0.66, dim(white));
             }
             Some(LiveData::Question { caption, text, ring }) => {
                 img = RgbImage::from_pixel(size, size, Rgb([0, 0, 0]));
@@ -415,6 +415,19 @@ impl Renderer {
         let (lines, _) = wrap(text, 2, |index, line| self.fits(img, line, top + step * index as f32, px, max_width));
         for (i, line) in lines.iter().enumerate() {
             self.text(img, line, top + step * i as f32, px, max_width, fg);
+        }
+    }
+
+    /// Draw `text` on one line, ending in `…` if cut. Key text keeps its `px`; the dial
+    /// shrinks it to about 8 px first.
+    fn one_line(&self, img: &mut RgbImage, text: &str, center_y: f32, px: f32, max_width: f32, fg: Color) {
+        if self.font.is_none() {
+            return;
+        }
+        let smallest = if is_round(img) { px.min(8.0) } else { px };
+        let (lines, _) = wrap(text.trim(), 1, |_, line| self.fits(img, line, center_y, smallest, max_width));
+        for line in &lines {
+            self.text(img, line, center_y, px, max_width, fg);
         }
     }
 
@@ -1071,6 +1084,32 @@ mod tests {
         assert_inside(&img, 88..120);
         assert_inside(&img, 120..155);
         full_line(&img, sub, size * 0.69, size * 0.065, dim(white), 155..DIAL_SIZE);
+    }
+
+    #[test]
+    fn long_card_details_end_in_an_ellipsis() {
+        let renderer = dial_renderer();
+        let black = Color::new(0, 0, 0);
+        let long = "Waiting for approval to run the integration tests on every host";
+        for (size, smallest) in [(KEY_SIZE, KEY_SIZE as f32 * 0.065), (DIAL_SIZE, 8.0)] {
+            let s = size as f32;
+            let draw = |sub: &str| {
+                let card = LiveData::Card { caption: String::new(), name: String::new(), sub: sub.into(), ring: black };
+                renderer.render_rgb(&Face::default(), size, None, Some(&card))
+            };
+            let canvas = RgbImage::new(size, size);
+            let cut: Vec<String> = (1..long.len()).rev().map(|n| format!("{}…", long[..n].trim_end())).collect();
+            let expected = cut.iter().find(|line| renderer.fits(&canvas, line, s * 0.69, smallest, s * 0.66)).unwrap();
+            let img = draw(long);
+            assert!(img == draw(expected), "expected {expected:?} at {size} px");
+            // The start and end stay clear of the screen edge.
+            let margin = (s * 0.15) as u32;
+            assert!(img.enumerate_pixels().all(|(x, _, p)| (margin..size - margin).contains(&x) || p.0 == [0; 3]));
+            // A short line is drawn as it is.
+            let mut plain = canvas.clone();
+            renderer.text(&mut plain, "Needs input", s * 0.69, s * 0.065, s * 0.66, dim(Color::new(255, 255, 255)));
+            assert!(draw("Needs input") == plain);
+        }
     }
 
     #[test]

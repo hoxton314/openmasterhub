@@ -1050,6 +1050,7 @@ fn face_and(actions: &[(&str, Value)]) -> Map<String, Value> {
                 "slot": { "type": "integer", "minimum": 0, "maximum": 255, "description": "Session slot, 0 = first" },
                 "provider": { "type": "string" },
                 "instance": { "type": "string" },
+                "project_id": { "type": "string", "description": "agent_session: exact project ID from a v2 source" },
                 "view": { "enum": ["all", "recent", "attention"] },
                 "navigate": { "type": "boolean", "description": "agent_session: press to navigate with the publishing client" },
                 "show": { "type": "string", "enum": ["scene", "record", "stream", "replay", "virtualcam", "mute"], "description": "obs: what to show; lit while on. scene: the program scene, or with name lit while that scene is live" },
@@ -1295,6 +1296,25 @@ mod tests {
         for t in TOOLS {
             let r = call(&hub, t.name, &json!({}));
             assert!(!r.is_err_and(|e| e.to_string().starts_with("unknown tool")), "{} has no handler", t.name);
+        }
+    }
+
+    /// Clients that follow the schema can't send a field it leaves out.
+    #[test]
+    fn the_widget_schema_has_every_agent_session_field() {
+        let widget = masterhub_core::config::Widget::AgentSession {
+            provider: Some("test".into()),
+            instance: Some("one".into()),
+            project_id: Some("p".into()),
+            view: Default::default(),
+            slot: 0,
+            navigate: true,
+        };
+        let face = face_and(&[]);
+        for properties in [&face["widget"]["properties"], &face["active"]["properties"]["widget"]["properties"]] {
+            for field in serde_json::to_value(&widget).unwrap().as_object().unwrap().keys() {
+                assert!(properties.get(field).is_some(), "{field} is missing from the widget schema");
+            }
         }
     }
 

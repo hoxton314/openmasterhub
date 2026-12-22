@@ -13,7 +13,7 @@ export function reservesPress(control?: Face & FaceState): boolean {
 
 export function updateSession(widget: AgentSessionWidget, patch: Partial<Omit<AgentSessionWidget, 'kind'>>): AgentSessionWidget {
   const next = { ...widget, ...patch };
-  for (const field of ['provider', 'instance'] as const) {
+  for (const field of ['provider', 'instance', 'project_id'] as const) {
     if (!(field in patch)) continue;
     const value = patch[field]?.trim();
     if (value) next[field] = value;

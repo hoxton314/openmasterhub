@@ -977,6 +977,9 @@ pub enum Widget {
         provider: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instance: Option<String>,
+        /// Opaque project filter for v2 sources.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<String>,
         #[serde(default)]
         view: SessionView,
         #[serde(default)]
@@ -1015,7 +1018,7 @@ impl Widget {
         Widget::Volume,
         Widget::NowPlaying,
         Widget::ClaudeSession { slot: 0 },
-        Widget::AgentSession { provider: None, instance: None, view: SessionView::All, slot: 0, navigate: false },
+        Widget::AgentSession { provider: None, instance: None, project_id: None, view: SessionView::All, slot: 0, navigate: false },
         Widget::Obs { show: ObsShow::Scene, name: None },
         Widget::Timer { name: None, duration: None },
         Widget::HomeAssistant { entity: String::new() },
