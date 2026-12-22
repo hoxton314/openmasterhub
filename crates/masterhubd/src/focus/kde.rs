@@ -139,6 +139,12 @@ fn serve_when_free(controller: Sender<Msg>, pending: Pending) -> Option<Connecti
     }
 }
 
+/// Whether KWin runs in this session. Without the focus service (no session bus) nothing can be
+/// asked of it, so then it does not count.
+pub fn running() -> bool {
+    SERVICE.get().is_some_and(|s| kwin_owner(&s.conn).is_some())
+}
+
 /// The process that owns a bus name.
 fn owner_pid(name: &str) -> Option<u32> {
     let conn = Connection::session().ok()?;
