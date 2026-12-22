@@ -26,10 +26,10 @@ pub fn spawn(controller: Sender<Msg>) {
         .spawn(move || {
             let mut warned = false;
             loop {
-                match socket_path() {
+                match socket_path().filter(|_| ours()) {
                     Some(path) => {
                         warned = false;
-                        if let Err(e) = watch(&path, &controller) {
+                        if let Err(e) = watch(&path, &controller, ours) {
                             log::debug!("sway socket: {e}");
                         }
                     }
@@ -45,19 +45,23 @@ pub fn spawn(controller: Sender<Msg>) {
         .expect("spawn sway thread");
 }
 
-/// Whether a Sway instance is running.
-pub fn running() -> bool {
-    socket_path().is_some()
+/// Whether the user sits at Sway.
+fn ours() -> bool {
+    super::desktop() == Some(super::Desktop::Sway)
 }
 
-/// `$SWAYSOCK`, or the newest `sway-ipc.*.sock` in `$XDG_RUNTIME_DIR` when the variable is
-/// missing (e.g. when started by systemd before Sway exported it).
+/// The running Sway this service's environment names (`$SWAYSOCK`).
+pub fn named() -> Option<PathBuf> {
+    std::env::var_os("SWAYSOCK").map(PathBuf::from).filter(|p| UnixStream::connect(p).is_ok())
+}
+
 fn socket_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("SWAYSOCK").map(PathBuf::from)
-        && UnixStream::connect(&p).is_ok()
-    {
-        return Some(p);
-    }
+    named().or_else(found)
+}
+
+/// The newest `sway-ipc.*.sock` in `$XDG_RUNTIME_DIR`, for when the variable is missing (e.g.
+/// when started by systemd before Sway exported it).
+pub fn found() -> Option<PathBuf> {
     let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
     let mut socks: Vec<_> = std::fs::read_dir(runtime)
         .ok()?
@@ -95,14 +99,18 @@ fn recv(s: &mut UnixStream) -> std::io::Result<(u32, Value)> {
 
 /// Send one request on a fresh connection and return the answer (what `swaymsg` does).
 fn request(kind: u32, payload: &str) -> Result<Value> {
-    let path = socket_path().context("Sway is not running")?;
+    request_at(&socket_path().context("Sway is not running")?, kind, payload)
+}
+
+fn request_at(path: &std::path::Path, kind: u32, payload: &str) -> Result<Value> {
     let mut s = UnixStream::connect(path)?;
     s.set_read_timeout(Some(Duration::from_secs(1)))?;
     send(&mut s, kind, payload)?;
     Ok(recv(&mut s)?.1)
 }
 
-fn watch(path: &std::path::Path, controller: &Sender<Msg>) -> std::io::Result<()> {
+/// Report the focused window until the socket closes or `ours` says the user sits elsewhere.
+fn watch(path: &std::path::Path, controller: &Sender<Msg>, ours: impl Fn() -> bool) -> std::io::Result<()> {
     let mut s = UnixStream::connect(path)?;
     send(&mut s, SUBSCRIBE, r#"["window","workspace"]"#)?;
     let (_, ok) = recv(&mut s)?;
@@ -111,11 +119,14 @@ fn watch(path: &std::path::Path, controller: &Sender<Msg>) -> std::io::Result<()
     }
     log::info!("following focused window via Sway");
     let report = |w: Option<Window>| {
+        if !ours() {
+            return false;
+        }
         let w = w.unwrap_or_default();
         let _ = controller.send(Msg::ActiveTitle(w.title));
         controller.send(Msg::ActiveApp(w.class)).is_ok()
     };
-    if let Ok(tree) = request(GET_TREE, "")
+    if let Ok(tree) = request_at(path, GET_TREE, "")
         && !report(focused(&tree))
     {
         return Ok(());
@@ -131,7 +142,7 @@ fn watch(path: &std::path::Path, controller: &Sender<Msg>) -> std::io::Result<()
             }
             // Focus that moved to an empty workspace, or off a window that closed, sends no
             // window event: ask which window (if any) has focus now.
-            (EVENT_WINDOW, "close") | (EVENT_WORKSPACE, "focus") => match request(GET_TREE, "") {
+            (EVENT_WINDOW, "close") | (EVENT_WORKSPACE, "focus") => match request_at(path, GET_TREE, "") {
                 Ok(tree) => report(focused(&tree)),
                 Err(_) => true,
             },
@@ -275,6 +286,42 @@ mod tests {
         assert!(pick_window(&all, 3, None).is_none());
     }
 
+    /// A Sway that answers every subscription and `get_tree`, then moves the focus once.
+    #[test]
+    fn reports_only_the_desktop_the_user_sits_at() {
+        let path = std::env::temp_dir().join(format!("omh-sway-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        thread::spawn(move || {
+            for s in listener.incoming() {
+                let mut s = s.unwrap();
+                thread::spawn(move || {
+                    let mut head = [0u8; 14];
+                    s.read_exact(&mut head).unwrap();
+                    let kind = u32::from_ne_bytes(head[10..14].try_into().unwrap());
+                    if kind == GET_TREE {
+                        return send(&mut s, kind, TREE).unwrap();
+                    }
+                    send(&mut s, kind, r#"{"success":true}"#).unwrap();
+                    let focus = r#"{"change":"focus","container":{"id":9,"name":"Mail","app_id":"thunderbird","pid":300,"focused":true}}"#;
+                    send(&mut s, EVENT_WINDOW, focus).unwrap();
+                });
+            }
+        });
+        let apps = |ours: &dyn Fn() -> bool| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = watch(&path, &tx, ours);
+            drop(tx);
+            rx.iter().filter_map(|m| if let Msg::ActiveApp(c) = m { Some(c) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(apps(&|| true), ["foot", "thunderbird"]);
+        assert!(apps(&|| false).is_empty());
+        // Another desktop came up after the first report: this one is let go.
+        let left = std::cell::Cell::new(1);
+        assert_eq!(apps(&|| left.replace(0) > 0), ["foot"]);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn frames_messages() {
         let (mut a, mut b) = UnixStream::pair().unwrap();
@@ -291,7 +338,7 @@ mod tests {
 #[ignore]
 fn live_sway_raises_a_window() {
     let pid: u32 = std::env::var("OMH_SWAY_PID").unwrap().parse().unwrap();
-    assert!(running());
+    assert!(ours());
     assert!(!window_list().unwrap().is_empty());
     raise(pid, None).unwrap();
     let mut all = Vec::new();

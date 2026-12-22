@@ -19,14 +19,14 @@ pub fn spawn(controller: Sender<Msg>) {
         .spawn(move || {
             let mut warned = false;
             loop {
-                match instance_dir() {
+                match instance_dir().filter(|_| ours()) {
                     Some(dir) => {
                         warned = false;
                         if let Some((class, title)) = active_class(&dir) {
                             let _ = controller.send(Msg::ActiveTitle(title));
                             let _ = controller.send(Msg::ActiveApp(class));
                         }
-                        if let Err(e) = watch(&dir, &controller) {
+                        if let Err(e) = watch(&dir, &controller, ours) {
                             log::debug!("hyprland socket: {e}");
                         }
                     }
@@ -42,35 +42,64 @@ pub fn spawn(controller: Sender<Msg>) {
         .expect("spawn hyprland thread");
 }
 
-/// Whether a Hyprland instance is running.
-pub fn running() -> bool {
-    instance_dir().is_some()
+/// Whether the user sits at Hyprland.
+fn ours() -> bool {
+    super::desktop() == Some(super::Desktop::Hyprland)
 }
 
-/// `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE`, or the newest instance directory
-/// when the variable is missing (e.g. when started by systemd before Hyprland exported it).
+fn runtime_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr"))
+}
+
+/// The running instance this service's environment names (`$HYPRLAND_INSTANCE_SIGNATURE`).
+pub fn named() -> Option<PathBuf> {
+    let dir = runtime_dir()?.join(std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|s| !s.is_empty())?);
+    alive(&dir).then_some(dir)
+}
+
+/// The newest running instance, for when the variable is missing (e.g. when started by systemd
+/// before Hyprland exported it).
+pub fn found() -> Option<PathBuf> {
+    newest(&runtime_dir()?)
+}
+
 fn instance_dir() -> Option<PathBuf> {
-    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr");
-    if let Some(sig) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
-        let dir = runtime.join(sig);
-        if dir.join(".socket2.sock").exists() {
-            return Some(dir);
-        }
-    }
-    std::fs::read_dir(&runtime)
+    named().or_else(found)
+}
+
+fn newest(runtime: &std::path::Path) -> Option<PathBuf> {
+    std::fs::read_dir(runtime)
         .ok()?
         .flatten()
-        .filter(|e| e.path().join(".socket2.sock").exists())
+        .filter(|e| alive(&e.path()))
         .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
         .map(|e| e.path())
 }
 
-fn watch(dir: &std::path::Path, controller: &Sender<Msg>) -> std::io::Result<()> {
+/// Whether an instance directory belongs to a running Hyprland: a crashed one leaves its sockets.
+/// `hyprland.lock` starts with the process id; without that file the event socket must answer
+/// (not asked otherwise: this runs often, and Hyprland logs every client).
+fn alive(dir: &std::path::Path) -> bool {
+    let socket = dir.join(".socket2.sock");
+    if !socket.exists() {
+        return false;
+    }
+    match std::fs::read_to_string(dir.join("hyprland.lock")) {
+        Ok(lock) => lock.lines().next().and_then(|l| l.trim().parse::<u32>().ok()).is_some_and(|pid| PathBuf::from(format!("/proc/{pid}")).exists()),
+        Err(_) => UnixStream::connect(socket).is_ok(),
+    }
+}
+
+/// Report the focused window until the socket closes or `ours` says the user sits elsewhere.
+fn watch(dir: &std::path::Path, controller: &Sender<Msg>, ours: impl Fn() -> bool) -> std::io::Result<()> {
     let stream = UnixStream::connect(dir.join(".socket2.sock"))?;
     log::info!("following focused window via Hyprland");
     for line in BufReader::new(stream).lines() {
         let line = line?;
         if let Some((class, title)) = parse_active_window(&line) {
+            if !ours() {
+                return Ok(());
+            }
             let _ = controller.send(Msg::ActiveTitle(title.to_owned()));
             if controller.send(Msg::ActiveApp(class.to_owned())).is_err() {
                 return Ok(());
@@ -175,6 +204,28 @@ mod tests {
         assert_eq!(parse_active_window("activewindow>>firefox,a, b, c"), Some(("firefox", "a, b, c")));
         assert_eq!(parse_active_window("activewindow>>,"), Some(("", "")));
         assert_eq!(parse_active_window("workspace>>2"), None);
+    }
+
+    #[test]
+    fn finds_the_newest_running_instance() {
+        let runtime = std::env::temp_dir().join(format!("omh-hypr-{}", std::process::id()));
+        let instance = |name: &str, pid: Option<u32>| {
+            let dir = runtime.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            // Bound and dropped: a socket nobody answers, as a crash leaves it.
+            drop(std::os::unix::net::UnixListener::bind(dir.join(".socket2.sock")).unwrap());
+            if let Some(pid) = pid {
+                std::fs::write(dir.join("hyprland.lock"), format!("{pid}\nwayland-1\n")).unwrap();
+            }
+            dir
+        };
+        let live = instance("live", Some(std::process::id()));
+        std::thread::sleep(Duration::from_millis(20));
+        let crashed = instance("crashed", None);
+        let gone = instance("gone", Some(u32::MAX));
+        assert!(alive(&live) && !alive(&crashed) && !alive(&gone));
+        assert_eq!(newest(&runtime), Some(live), "not the newer ones that no longer run");
+        std::fs::remove_dir_all(&runtime).unwrap();
     }
 
     #[test]

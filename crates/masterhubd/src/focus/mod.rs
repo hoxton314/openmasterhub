@@ -14,7 +14,36 @@ mod kde;
 #[cfg(target_os = "linux")]
 mod sway;
 
-/// Start every Linux focus source. Each one stays idle until its desktop is running.
+/// A Linux desktop whose windows can be followed.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Desktop {
+    Hyprland,
+    Sway,
+    Kwin,
+}
+
+/// The desktop the user sits at. Other compositors of the same user can run next to it (nested in
+/// a window, headless for tests or streaming), and their windows must not switch profiles. So
+/// first the one this service's environment names, then KWin, which owns a name on the session
+/// bus, and only then whichever left a socket in `$XDG_RUNTIME_DIR` (the service may have been
+/// started before the compositor exported its variables).
+#[cfg(target_os = "linux")]
+fn desktop() -> Option<Desktop> {
+    if hyprland::named().is_some() {
+        Some(Desktop::Hyprland)
+    } else if sway::named().is_some() {
+        Some(Desktop::Sway)
+    } else if kde::running() {
+        Some(Desktop::Kwin)
+    } else if hyprland::found().is_some() {
+        Some(Desktop::Hyprland)
+    } else {
+        sway::found().map(|_| Desktop::Sway)
+    }
+}
+
+/// Start every Linux focus source. Each one stays idle until its desktop is the user's.
 #[cfg(target_os = "linux")]
 pub fn spawn(controller: std::sync::mpsc::Sender<crate::controller::Msg>) {
     kde::spawn(controller.clone());
@@ -25,26 +54,25 @@ pub fn spawn(controller: std::sync::mpsc::Sender<crate::controller::Msg>) {
 /// Focus the window of a process, or of its nearest ancestor that has one.
 #[cfg(target_os = "linux")]
 pub fn raise(pid: u32, title: Option<&str>) -> anyhow::Result<()> {
-    if hyprland::running() {
-        hyprland::raise(pid, title)
-    } else if sway::running() {
-        sway::raise(pid, title)
-    } else {
-        kde::raise(pid, title)
+    match desktop() {
+        Some(Desktop::Hyprland) => hyprland::raise(pid, title),
+        Some(Desktop::Sway) => sway::raise(pid, title),
+        _ => kde::raise(pid, title),
     }
 }
 
 /// How the focused window is found (`get_system_info`), if any backend applies.
 #[cfg(target_os = "linux")]
 pub fn backend() -> Option<&'static str> {
-    if hyprland::running() {
-        return Some("hyprland");
+    match desktop() {
+        Some(Desktop::Hyprland) => Some("hyprland"),
+        Some(Desktop::Sway) => Some("sway"),
+        Some(Desktop::Kwin) => Some("kwin"),
+        None => {
+            let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+            desktop.split(':').any(|d| d.eq_ignore_ascii_case("kde")).then_some("kwin")
+        }
     }
-    if sway::running() {
-        return Some("sway");
-    }
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    desktop.split(':').any(|d| d.eq_ignore_ascii_case("kde")).then_some("kwin")
 }
 
 #[cfg(windows)]
@@ -85,12 +113,10 @@ pub fn program_name(_pid: u32) -> Option<String> {
 /// Class and title of the open windows, from whichever desktop is running.
 #[cfg(target_os = "linux")]
 fn window_list() -> anyhow::Result<Vec<(String, String)>> {
-    if hyprland::running() {
-        hyprland::window_list()
-    } else if sway::running() {
-        sway::window_list()
-    } else {
-        kde::window_list()
+    match desktop() {
+        Some(Desktop::Hyprland) => hyprland::window_list(),
+        Some(Desktop::Sway) => sway::window_list(),
+        _ => kde::window_list(),
     }
 }
 
@@ -166,6 +192,15 @@ mod tests {
         let v = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let got = super::clean(v(&["kitty", "", "firefox", "openmasterhub", "OpenMasterHUB.exe", "kitty", masterhub_core::ipc::GUI_APP_ID]));
         assert_eq!(got, v(&["firefox", "kitty"]));
+    }
+
+    /// With a second compositor running next to yours: names the one you sit at.
+    /// `cargo test -p masterhubd -- --ignored --nocapture live_desktop`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn live_desktop() {
+        println!("you sit at {:?}; Hyprland: {:?}, Sway: {:?}", super::desktop(), super::hyprland::found(), super::sway::found());
     }
 
     #[cfg(target_os = "linux")]
