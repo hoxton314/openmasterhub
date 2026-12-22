@@ -56,6 +56,15 @@ export type Hit = { serial: string; ref?: ControlRef; id?: string };
 
 export type ViewPreset = 'angled' | 'top' | 'front';
 
+/** Where the camera is and what it looks at, in a scene of this size and place. */
+export interface Pose {
+  preset: ViewPreset;
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  centre: THREE.Vector3;
+  radius: number;
+}
+
 interface Control {
   id: string;
   ref: ControlRef;
@@ -155,7 +164,8 @@ export class HubView3D {
   /** Called after the camera moved or the scene changed (to re-project markers). */
   onchange?: () => void;
 
-  constructor(private canvas: HTMLCanvasElement) {
+  /** `start`: the camera to begin with instead of the angled preset, if the modules still lie the same. */
+  constructor(private canvas: HTMLCanvasElement, private start?: Pose) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setClearColor(0x000000, 0);
@@ -227,7 +237,12 @@ export class HubView3D {
     for (const [s, gltf] of added) this.add(s, gltf);
     const first = this.radius === 0;
     this.frameScene();
-    if (first) this.view('angled', false);
+    if (first && this.start && this.start.radius === this.radius && this.start.centre.equals(this.centre)) {
+      this.preset = this.start.preset;
+      this.camera.position.copy(this.start.position);
+      this.controls.target.copy(this.start.target);
+      this.controls.update();
+    } else if (first) this.view('angled', false);
     else if (changed || added.length) this.view(this.preset);
     this.touch();
     this.onchange?.();
@@ -414,6 +429,12 @@ export class HubView3D {
     this.relight();
     this.controls.minDistance = this.radius * 1.2;
     this.controls.maxDistance = this.radius * 6;
+  }
+
+  /** The camera now, once the modules are in the scene. */
+  pose(): Pose | undefined {
+    if (!this.radius) return undefined;
+    return { preset: this.preset, position: this.camera.position.clone(), target: this.controls.target.clone(), centre: this.centre.clone(), radius: this.radius };
   }
 
   /** Move the camera to a preset. */
@@ -670,5 +691,18 @@ export class HubView3D {
     this.renderer.dispose();
     // Give the GPU memory back now: a canvas waiting for the garbage collector keeps its context.
     this.renderer.forceContextLoss();
+    collectSoon();
+  }
+}
+
+/** WebKit frees a lost context only when the garbage collector finds its canvas, which can take
+ *  minutes in a quiet page. Large buffers dropped at once (never touched, so they cost no memory)
+ *  make it run, after the view's component is gone; more than once, as one run may look at new
+ *  objects only. */
+function collectSoon() {
+  for (const s of [1, 2, 4, 6, 8]) {
+    setTimeout(() => {
+      for (let i = 0; i < 16; i++) new ArrayBuffer(64 << 20);
+    }, s * 1000);
   }
 }
