@@ -5,7 +5,8 @@
 import { controlsMut, currentControls, currentPage, currentProfile, edit, editedLane, editProfile, editor, hub, isEditingLive, keyMut } from '../../lib/hub.svelte';
 import { controlIn, ownerOf, pinnedApplies, type ControlRef, type Owner } from '../../lib/model/precedence';
 import { profileByName } from '../../lib/model/setups';
-import type { Config, ControlSet, PinnedKey, Profile, Selection } from '../../lib/types';
+import { covers, isFree, keyAt, spanOf, type Span } from '../../lib/merge';
+import type { Config, ControlSet, KeyConfig, PinnedKey, Profile, Selection } from '../../lib/types';
 
 /** The selected control as a model reference (modules have none). */
 export function refOf(s: Selection): ControlRef | undefined {
@@ -58,7 +59,7 @@ export function editInBase(owner: Extract<Owner, { kind: 'base' }>) {
 /** The pinned key a key control shows, for editing it in place. */
 export function pinnedMut(c: Config, index: number): PinnedKey | undefined {
   const profile = currentProfile()?.name ?? '';
-  return (c.pinned ?? []).find((p) => p.index === index && pinnedApplies(p, profile, editor.setup || undefined));
+  return keyAt((c.pinned ?? []).filter((p) => pinnedApplies(p, profile, editor.setup || undefined)), index);
 }
 
 /** Stop showing a pinned key in the edited profile (adds it to `except`). */
@@ -78,7 +79,7 @@ export function ownConfig(c: Config, ctl: ControlRef): (object & { index?: numbe
   const p: ControlSet | undefined = lane ? profile?.module?.find((m) => m.serial === lane.module.serial) : profile;
   if (!p) return undefined;
   switch (ctl.kind) {
-    case 'key': return [...(p.page ?? []), ...(p.folder ?? [])].find((x) => x.name === currentPage()?.name)?.key?.find((k) => k.index === ctl.index);
+    case 'key': return keyAt([...(p.page ?? []), ...(p.folder ?? [])].find((x) => x.name === currentPage()?.name)?.key, ctl.index);
     case 'dial': return p.dial;
     case 'knob': return p.knob?.find((k) => k.index === ctl.index);
     case 'fader': return p.fader?.find((f) => f.index === ctl.index);
@@ -91,6 +92,13 @@ export function overrideHere(owner: Extract<Owner, { kind: 'base' }>, ctl: Contr
   const src = baseConfig(owner, ctl);
   if (!src) return;
   const data = clone(src) as Record<string, unknown>;
+  if (ctl.kind === 'key' && data.span) {
+    // A merged key comes over whole, unless this page has keys of its own in the way.
+    const { index, span } = data as unknown as KeyConfig;
+    const keys = currentPage()?.key;
+    if (isFree(keys, index, spanOf({ index, span })) && !keys?.some((k) => k.index === index)) ctl = { kind: 'key', index };
+    else delete data.span;
+  }
   edit((c) => {
     const target = ensure(c, ctl);
     Object.assign(target, data, ctl.kind === 'key' || ctl.kind === 'knob' || ctl.kind === 'fader' ? { index: ctl.index } : ctl.kind === 'roller' ? { side: ctl.side } : {});
@@ -128,7 +136,8 @@ export function resetControl(ctl: ControlRef) {
     switch (ctl.kind) {
       case 'key': {
         const page = [...(p.page ?? []), ...(p.folder ?? [])].find((x) => x.name === currentPage()?.name);
-        if (page) page.key = (page.key ?? []).filter((k) => k.index !== ctl.index);
+        const at = keyAt(page?.key, ctl.index)?.index;
+        if (page) page.key = (page.key ?? []).filter((k) => k.index !== at);
         break;
       }
       case 'dial': delete p.dial; break;
@@ -163,9 +172,10 @@ function copyTo(ctl: ControlRef, to: ControlRef, where: { profile?: string; page
       const page = [...(p.page ?? []), ...(p.folder ?? [])].find((x) => x.name === (where.page ?? currentPage()?.name));
       if (!page) return;
       page.key ??= [];
-      let k = page.key.find((x) => x.index === to.index);
+      let k = keyAt(page.key, to.index);
       if (!k) page.key.push((k = { index: to.index }));
       target = k as unknown as Record<string, unknown>;
+      if (data.span && !isFree(page.key, k.index, data.span as Span)) delete data.span;
     } else if (where.profile) {
       target = ensureIn(p, to);
     } else target = ensure(c, to);
@@ -206,7 +216,8 @@ export function copyPlan(ctl: ControlRef, done: (what: string) => void): CopyPla
   };
   const name = (x: ControlRef) => (x.kind === 'key' ? `key ${x.index + 1}` : x.kind === 'knob' ? `knob ${x.index + 1}` : x.kind === 'fader' ? `fader ${x.index + 1}` : x.kind === 'roller' ? `${x.side} roller` : 'the dial');
   if (ctl.kind === 'key') {
-    for (let i = 0; i < 15; i++) if (i !== ctl.index) plan.keys.push({ index: i, run: mk({ kind: 'key', index: i }, `Copied ${name(ctl)} to key ${i + 1}`) });
+    const src = ownConfig(hub.config, ctl) as KeyConfig | undefined;
+    for (let i = 0; i < 15; i++) if (i !== ctl.index && !(src && covers(src, i))) plan.keys.push({ index: i, run: mk({ kind: 'key', index: i }, `Copied ${name(ctl)} to key ${i + 1}`) });
     for (const p of own?.page ?? []) if (p.name !== page?.name) plan.pages.push({ label: p.name, hint: `key ${ctl.index + 1}`, run: mk(ctl, `Copied ${name(ctl)} to page ${p.name}`, { page: p.name }) });
     for (const f of own?.folder ?? []) if (f.name !== page?.name) plan.pages.push({ label: f.name, hint: 'folder', run: mk(ctl, `Copied ${name(ctl)} to folder ${f.name}`, { page: f.name }) });
   } else if (ctl.kind === 'knob') {

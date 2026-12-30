@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Config } from '../types';
+import type { Config, KeyConfig } from '../types';
 import { commandList, commandsOf, creditAction, instantiate, isCommunity, listTemplates, moduleWarning, setSynced, uniqueName, type Template } from './index';
 import { atLeast, readIndex, validateLibrary, validateTemplate } from './validate';
 
@@ -68,6 +68,10 @@ describe('templates', () => {
     expect(validateTemplate(community({ id: 'Bad Id' }))[0]).toMatch(/^id/);
     expect(validateTemplate(community({ version: '1' }))[0]).toMatch(/^version/);
     expect(validateTemplate(community({ profile: { name: 'K', page: [{ name: 'P', key: [{ index: 15 }] }] } }))[0]).toMatch(/index must be 0 to 14/);
+    const keys = (key: KeyConfig[]) => validateTemplate(community({ profile: { name: 'K', page: [{ name: 'P', key }] } }));
+    expect(keys([{ index: 0, span: [2, 2] }, { index: 2, span: [2, 1] }])).toEqual([]);
+    expect(keys([{ index: 4, span: [2, 1] }])[0]).toMatch(/span must be/);
+    expect(keys([{ index: 0, span: [2, 2] }, { index: 5, span: [3, 1] }])[0]).toMatch(/span must be/);
     expect(validateTemplate(community({ profile: { name: 'K', dial: { image: '/tmp/a.png' } } }))[0]).toMatch(/images are not allowed/);
     expect(validateTemplate({ ...community(), script: 'x' })).toContain('script: unknown field');
     expect(validateLibrary([community(), community()])).toEqual(['krita: id used twice']);

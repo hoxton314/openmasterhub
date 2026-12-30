@@ -73,7 +73,7 @@ Edit (each change is saved at once):
 | `update_profile` | Change apps, base, colour, description, game flag |
 | `delete_profile` | Remove a profile and its name from setup lists and pinned-key exceptions |
 | `add_page`, `delete_page` | Keypad pages and folders of a profile |
-| `set_key` | A key's face (label, image, colours, widget) and press/release actions; `null` clears it |
+| `set_key` | A key's face (label, image, colours, widget), size (`span`: one key over several) and press/release actions; `null` clears it |
 | `set_dial`, `set_knob`, `set_fader`, `set_roller` | The other controls of a profile |
 | `set_pinned_key` | A key on every page of every profile, with exceptions |
 | `put_setup`, `delete_setup` | Add, replace or (with `merge`) update a setup; remove one |

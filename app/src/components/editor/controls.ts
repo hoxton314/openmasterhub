@@ -67,6 +67,8 @@ export interface Spot {
   /** The module it is on. */
   serial: string;
   sel: Selection;
+  /** The merged key it is part of: arrows leave it in one step. */
+  group?: string;
   cx: number;
   cy: number;
 }
@@ -80,7 +82,7 @@ export function neighbour(spots: Spot[], from: string, dir: Dir): Spot | undefin
   let best: Spot | undefined;
   let bestScore = Infinity;
   for (const s of spots) {
-    if (s.id === from) continue;
+    if (s.id === from || (a.group && s.group === a.group)) continue;
     const dx = s.cx - a.cx;
     const dy = s.cy - a.cy;
     const along = dx * vx + dy * vy;

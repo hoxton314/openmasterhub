@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use base64::Engine;
 use masterhub_core::config::{self, Config, Face, Widget};
 use masterhub_core::ipc::{Client, ClientEvent, DisplayImage, Event, HubState, ModuleState, SessionInfo, Status};
-use masterhub_core::render::{KEY_SIZE, LiveData, Picture, Renderer, load_picture_as};
+use masterhub_core::render::{self, KEY_SIZE, LiveData, Picture, Renderer, load_picture_area};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -164,10 +164,15 @@ fn show_page(state: State<AppState>, name: String) -> Result<(), String> {
     state.client.show_page(&name).map_err(err)
 }
 
-/// Render a key face locally with placeholder data for live widgets.
+/// Render a key face locally with placeholder data for live widgets. A merged key gives its `span`
+/// (columns, rows) and how far the picture is turned on the keypad, and gets the whole picture or
+/// the part on key `cell` (column, row) of it.
 #[tauri::command]
-fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
-    let picture = face.image.as_ref().and_then(|p| load_picture_as(p, KEY_SIZE, face.fit.unwrap_or_default()).ok());
+fn preview_face(state: State<AppState>, face: Face, span: Option<(u8, u8)>, turn: Option<u16>, cell: Option<(u8, u8)>) -> Result<String, String> {
+    let turn = turn.unwrap_or(0);
+    let span = span.map(|(cols, rows)| (cols.clamp(1, config::KEY_COLS), rows.clamp(1, config::KEY_COLS)));
+    let size = span.map_or((KEY_SIZE, KEY_SIZE), |s| render::merged_px(s, turn));
+    let picture = face.image.as_ref().and_then(|p| load_picture_area(p, size, face.fit.unwrap_or_default()).ok());
     let frame = picture.as_ref().map(|p| match p {
         Picture::Still(i) => i,
         Picture::Animated(f) => &f[0].0,
@@ -196,7 +201,17 @@ fn preview_face(state: State<AppState>, face: Face) -> Result<String, String> {
         },
         other => LiveData::Gauge { fraction: 0.42, text: "42%".into(), caption: other.title().split(' ').next().unwrap_or("").to_owned() },
     });
-    let jpeg = state.renderer.render(&face, KEY_SIZE, frame, live.as_ref(), 0).map_err(err)?;
+    let jpeg = match span {
+        None => state.renderer.render(&face, KEY_SIZE, frame, live.as_ref(), 0),
+        Some(span) => {
+            let whole = state.renderer.render_merged(&face, span, frame, live.as_ref(), turn);
+            match cell {
+                Some((col, row)) => render::encode(&render::tile(&whole, col, row)),
+                None => render::encode(&whole),
+            }
+        }
+    }
+    .map_err(err)?;
     Ok(data_url(&jpeg))
 }
 

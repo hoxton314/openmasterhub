@@ -4,13 +4,14 @@
   import { CircleDot, Disc3, Grid3x3, Layers, MoreHorizontal, Pin, RectangleHorizontal, Settings, SlidersHorizontal, SquareDashed } from 'lucide-svelte';
   import { currentPage, currentProfile, editor, hub, isEditingLive, toastUndo } from '../../lib/hub.svelte';
   import { activeSetup, setupByName } from '../../lib/model/setups';
-  import type { ModuleKind } from '../../lib/types';
+  import { keyAt, spanOf } from '../../lib/merge';
+  import type { KeyConfig, ModuleKind } from '../../lib/types';
   import { ui } from '../../lib/ui.svelte';
   import Button from '../ui/Button.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import Menu, { type MenuEntry } from '../ui/Menu.svelte';
   import Popover from '../ui/Popover.svelte';
-  import { ownerFor, refOf, resetControl } from './control.svelte';
+  import { baseConfig, ownerFor, refOf, resetControl } from './control.svelte';
   import DialInspector from './DialInspector.svelte';
   import FaderInspector from './FaderInspector.svelte';
   import KeyInspector from './KeyInspector.svelte';
@@ -47,10 +48,13 @@
     switch (s.kind) {
       case 'key': {
         const o = ownerFor({ kind: 'key', index: s.index });
-        const widget = page?.key?.find((k) => k.index === s.index)?.widget;
-        const w = widget && WIDGETS.find((x) => x.kind === widget.kind)?.label;
-        const sub = o.kind === 'pinned' ? 'Pinned key' : o.kind === 'claim' ? `Keypad · ${name} profile` : w && o.kind !== 'base' ? `Widget · ${w}` : `Keypad · page ${page?.name ?? ''}`;
-        return { icon: o.kind === 'pinned' ? Pin : Grid3x3, title: `Key ${s.index + 1}`, sub, reset: `Reset key ${s.index + 1}` };
+        const key = o.kind === 'pinned' ? o.pinned : o.kind === 'base' ? (baseConfig(o, { kind: 'key', index: s.index }) as KeyConfig | undefined) : keyAt(page?.key, s.index);
+        const n = (key?.index ?? s.index) + 1;
+        const [w, h] = spanOf(key);
+        const widget = o.kind === 'base' ? undefined : key?.widget;
+        const kind = widget && WIDGETS.find((x) => x.kind === widget.kind)?.label;
+        const sub = o.kind === 'pinned' ? 'Pinned key' : o.kind === 'claim' ? `Keypad · ${name} profile` : kind ? `Widget · ${kind}` : `Keypad · page ${page?.name ?? ''}`;
+        return { icon: o.kind === 'pinned' ? Pin : Grid3x3, title: w * h > 1 ? `Key ${n} · ${w * h} keys` : `Key ${n}`, sub, reset: `Reset key ${n}` };
       }
       case 'dial': return { icon: Disc3, title: 'Dial', sub: 'Turn, press, release', reset: 'Reset dial' };
       case 'knob': return { icon: CircleDot, title: `Knob ${s.index + 1}`, sub: `Knobs · ${s.index + 1} of 3`, reset: `Reset knob ${s.index + 1}` };

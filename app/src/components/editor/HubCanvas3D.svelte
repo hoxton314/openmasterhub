@@ -73,10 +73,10 @@
       const kind = c.ref.kind;
       view.setControl(c.id, {
         picture: kind === 'key' || kind === 'dial' ? scene.picture(c) : undefined,
-        pictureTurn: scene.live ? 0 : c.rot,
+        pictureTurn: scene.pictureTurn(c),
         led: kind === 'knob' || kind === 'fader' ? ledColor(kind, c.ref.index, c.serial) : undefined,
         fader: kind === 'fader' ? hub.faders[`${c.serial}/${c.ref.index}`] : undefined,
-        selected: selectedOn(c.serial, c.ref),
+        selected: selectedOn(c.serial, scene.target(c)),
         flash: hub.flashes[c.flash],
       });
     }
@@ -116,7 +116,7 @@
     }
     return out;
   });
-  const spots = $derived<Spot[]>(scene.controls.filter((c) => projected[c.id]).map((c) => ({ id: c.id, serial: c.serial, sel: c.ref, cx: projected[c.id].cx, cy: projected[c.id].cy })));
+  const spots = $derived<Spot[]>(scene.controls.filter((c) => projected[c.id]).map((c) => ({ id: c.id, serial: c.serial, sel: scene.target(c), group: scene.group(c), cx: projected[c.id].cx, cy: projected[c.id].cy })));
   const selectedCtl = $derived(scene.controls.find((c) => selectedOn(c.serial, c.ref)));
 
   // ─── pointer: click selects (a drag orbits), hover highlights ───
@@ -135,7 +135,7 @@
   function select(hit: Hit | undefined) {
     // By id: a turned keypad's hardware key is another key in the config.
     const ctl = hit?.id ? scene.controls.find((c) => c.id === hit.id) : undefined;
-    if (hit) selectOn(hit.serial, ctl?.ref ?? hit.ref ?? { kind: 'module', serial: hit.serial });
+    if (hit) selectOn(hit.serial, (ctl && scene.target(ctl)) ?? hit.ref ?? { kind: 'module', serial: hit.serial });
     else hub.selection = { kind: 'none' };
   }
   let hoverFrame = 0;

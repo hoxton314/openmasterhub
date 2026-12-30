@@ -6,8 +6,9 @@ import { ui } from './ui.svelte';
 import { DIAL_PX, KNOB_PX, ROLLER_PX, boundsPx, faderBox, keyBox, layoutModules, type Box } from './geometry';
 import { currentPage, currentProfile, displayKey, editor, flashKey, hub, isEditingLive } from './hub.svelte';
 import { controlIn, laneOf, ownerOf, profileByName, type ControlRef, type Lane, type Owner } from './model';
-import { previewOf } from './previews.svelte';
-import { TARGET_DIAL, type Action, type ClaimInfo, type Face, type ModuleKind } from './types';
+import { cellOf, isMerged, spanOf } from './merge';
+import { previewOf, type Part } from './previews.svelte';
+import { TARGET_DIAL, type Action, type ClaimInfo, type Face, type KeyConfig, type ModuleKind } from './types';
 import type { MarkerKind } from '../components/ui/CanvasMarker.svelte';
 import { moduleCtlId, shortAction } from '../components/editor/controls';
 
@@ -120,6 +121,27 @@ export function hubScene(pad: number) {
   }
   const info = $derived(new Map(controls.map((c) => [c.id, resolve(c.serial, c.ref)])));
 
+  /** The controls showing part of a merged key: which key it is, the one that stands for it, their part. */
+  const merged = $derived.by(() => {
+    const out = new Map<string, { group: string; ref: ControlRef; part: Part }>();
+    const first = new Map<string, ControlRef & { kind: 'key' }>();
+    for (const c of controls) {
+      const { owner, cfg } = info.get(c.id)!;
+      const k = cfg as KeyConfig | undefined;
+      const cell = c.ref.kind === 'key' && k && isMerged(k) ? cellOf(k, c.ref.index) : undefined;
+      if (c.ref.kind !== 'key' || !k || !cell) continue;
+      const group = [c.serial, owner.kind, 'profile' in owner ? owner.profile : '', k.index].join('|');
+      const lead = first.get(group);
+      if (!lead || c.ref.index < lead.index) first.set(group, c.ref);
+      // On the keypad as built, which may count its keys from the far corner.
+      const [w, h] = spanOf(k);
+      const at: [number, number] = c.ref.index === c.target ? cell : [w - 1 - cell[0], h - 1 - cell[1]];
+      out.set(c.id, { group, ref: c.ref, part: { span: [w, h], turn: (((360 - c.rot) % 360) + 360) % 360, cell: at } });
+    }
+    for (const m of out.values()) m.ref = first.get(m.group)!;
+    return out;
+  });
+
   /** Modules a claim holds as a whole: dashed outline and tag. */
   const claimed = $derived(
     new Map(
@@ -141,10 +163,17 @@ export function hubScene(pad: number) {
     /** The picture of a key or the dial: the hub's own while live, a preview otherwise. */
     picture(c: Ctl): string | undefined {
       if (live) return hub.displays[displayKey(c.serial, c.target)];
-      return previewOf(info.get(c.id)?.cfg);
+      return previewOf(info.get(c.id)?.cfg, merged.get(c.id)?.part);
     },
+    /** Degrees the picture is turned on screen: one key's preview is upright, the rest as on the hub. */
+    pictureTurn: (c: Ctl) => (live || merged.has(c.id) ? 0 : c.rot),
+    /** What selecting the control selects: a merged key's first shown key, else itself. */
+    target: (c: Ctl): ControlRef => merged.get(c.id)?.ref ?? c.ref,
+    /** The merged key it is part of, if any. */
+    group: (c: Ctl) => merged.get(c.id)?.group,
     /** The control's marker (pinned, integration, inherited), if any. */
     marker(c: Ctl): { kind: MarkerKind; title: string } | undefined {
+      if ((merged.get(c.id)?.ref ?? c.ref) !== c.ref) return undefined;
       const o = info.get(c.id)?.owner;
       if (o?.kind === 'claim') return claimed.has(c.serial) ? undefined : { kind: 'integration', title: `${o.claim.name} owns this control` };
       if (o?.kind === 'pinned') return { kind: 'pinned', title: 'Pinned everywhere (Global)' };

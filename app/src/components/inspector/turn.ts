@@ -4,6 +4,7 @@
 import { hub } from '../../lib/hub.svelte';
 import type { ModuleKind } from '../../lib/types';
 
-export function faceTurn(kind: ModuleKind): number {
-  return hub.config.upright === false ? 0 : ((hub.modules.find((m) => m.kind === kind)?.placement?.rotation ?? 0) + (hub.state.rotation ?? 0)) % 360;
+/** `serial`: the module asked about when several of a kind are connected. */
+export function faceTurn(kind: ModuleKind, serial?: string): number {
+  return hub.config.upright === false ? 0 : (((hub.modules.find((m) => m.serial === serial) ?? hub.modules.find((m) => m.kind === kind))?.placement?.rotation ?? 0) + (hub.state.rotation ?? 0)) % 360;
 }

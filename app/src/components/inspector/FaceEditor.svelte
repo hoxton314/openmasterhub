@@ -32,6 +32,7 @@
     face,
     live,
     liveTurn = 0,
+    span = [1, 1],
     round = false,
     readonly = false,
     caption,
@@ -40,8 +41,10 @@
   }: {
     face: SessionControl;
     /** The picture on the device now (only when this is the live profile). */
-    live?: string;
+    live?: string | (string | undefined)[];
     liveTurn?: number;
+    /** Columns and rows of a merged key; `live` then has a picture for each key, along the rows. */
+    span?: [number, number];
     round?: boolean;
     /** Shown but not editable (inherited, pinned): the owner must be edited instead. */
     readonly?: boolean;
@@ -64,7 +67,15 @@
     }
   });
 
-  const px = $derived(round ? 240 : 72);
+  const merged = $derived(span[0] * span[1] > 1);
+  /** The merged picture as the user sees it: a keypad on its side swaps columns and rows. */
+  const seen = $derived<[number, number]>(liveTurn % 180 === 90 ? [span[1], span[0]] : span);
+  const px = $derived(round ? '240×240' : `${72 * seen[0]}×${72 * seen[1]}`);
+  // Side by side while two fit, then one above the other.
+  const wide = $derived(seen[0] > 2);
+  const unit = $derived(round ? 92 : Math.floor(Math.min(72, (wide ? 280 : 128) / seen[0])));
+  const tiles = $derived(Array.isArray(live) ? live : [live]);
+  const isLive = $derived(tiles.some(Boolean));
   const WINDOWS = navigator.userAgent.includes('Windows');
   const fit = $derived(hasCapability('face_fit'));
   const sessionSources = $derived(hasCapability('session_sources_v1'));
@@ -73,8 +84,9 @@
   let preview = $state('');
   $effect(() => {
     const snapshot = $state.snapshot(face);
+    const args = merged ? { face: snapshot, span: [...seen] } : { face: snapshot };
     let stale = false;
-    invoke<string>('preview_face', { face: snapshot }).then((src) => !stale && (preview = src)).catch(() => !stale && (preview = ''));
+    invoke<string>('preview_face', args).then((src) => !stale && (preview = src)).catch(() => !stale && (preview = ''));
     return () => (stale = true);
   });
 
@@ -120,14 +132,22 @@
 <InspectorSection {title}>
   {#snippet action()}{#if caption}<span class="t-small muted">{caption}</span>{/if}{/snippet}
 
-  <div class="previews">
+  <div class="previews" class:wide>
     <figure class="card design">
-      <KeyFace src={preview} dial={round} size={round ? 92 : 72} />
+      <KeyFace src={preview} dial={round} size={unit} span={seen} />
       <figcaption>Design</figcaption>
     </figure>
     <figure class="card">
-      <span class="turn" style="transform: rotate({liveTurn}deg)"><KeyFace src={live} dial={round} size={round ? 92 : 72} /></span>
-      <figcaption>{live ? `On device · ${px}×${px} live` : 'On device · not live'}</figcaption>
+      {#if merged}
+        <span class="turned" style="width:{seen[0] * unit}px;height:{seen[1] * unit}px">
+          <span class="tiles" style="grid-template-columns:repeat({span[0]},{unit}px);transform:translate(-50%,-50%) rotate({liveTurn}deg)">
+            {#each tiles as t, i (i)}<KeyFace src={t} size={unit - 2} />{/each}
+          </span>
+        </span>
+      {:else}
+        <span class="turn" style="transform: rotate({liveTurn}deg)"><KeyFace src={tiles[0]} dial={round} size={unit} /></span>
+      {/if}
+      <figcaption>{isLive ? `On device · ${px} live` : 'On device · not live'}</figcaption>
     </figure>
   </div>
 
@@ -163,7 +183,7 @@
         <button type="button" class="drop" onclick={chooseImage}>
           <ImagePlus size={20} />
           <span class="t-body">Choose a PNG, JPEG or GIF</span>
-          <span class="t-small muted">Cropped to {px}×{px} · GIFs play on the {round ? 'dial' : 'key'}</span>
+          <span class="t-small muted">Cropped to {px} · GIFs play on the {round ? 'dial' : 'key'}</span>
         </button>
       {/if}
       <Field label="Fit" id={null}>
@@ -276,6 +296,19 @@
     font-size: var(--type-chip-size);
     color: var(--color-text-2);
     text-align: center;
+  }
+  .previews.wide {
+    grid-template-columns: 1fr;
+  }
+  .turned {
+    position: relative;
+  }
+  .tiles {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: grid;
+    gap: 2px;
   }
   .turn {
     display: inline-flex;

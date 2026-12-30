@@ -456,6 +456,33 @@ impl Page {
     pub fn key(&self, index: u8) -> Option<&KeyConfig> {
         self.keys.iter().find(|k| k.index == index)
     }
+
+    /// The key shown at `index`: the merged key over it, else its own.
+    pub fn shown(&self, index: u8) -> Option<&KeyConfig> {
+        shown_at(self.keys.iter(), index)
+    }
+}
+
+/// The key of a page (or of the pinned keys) shown at `index`; a merged key hides those under it.
+fn shown_at<'a>(keys: impl Iterator<Item = &'a KeyConfig> + Clone, index: u8) -> Option<&'a KeyConfig> {
+    keys.clone().find(|k| k.is_merged() && k.covers(index)).or_else(|| keys.clone().find(|k| k.index == index))
+}
+
+/// Merged keys stay on the keypad and off each other.
+fn check_spans<'a>(who: &str, keys: impl Iterator<Item = &'a KeyConfig>) -> Result<()> {
+    let mut taken: [Option<u8>; 15] = [None; 15];
+    for k in keys.filter(|k| k.span.is_some()) {
+        let (cols, rows) = k.span();
+        if cols == 0 || rows == 0 || cols > KEY_COLS - k.index % KEY_COLS || rows > KEY_ROWS - k.index / KEY_COLS {
+            bail!("{who}: key {} does not fit on the {KEY_COLS}×{KEY_ROWS} keypad with span [{cols}, {rows}]", k.index);
+        }
+        for i in (0..15).filter(|&i| k.is_merged() && k.covers(i)) {
+            if let Some(other) = taken[i as usize].replace(k.index) {
+                bail!("{who}: merged keys {other} and {} overlap", k.index);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Static LED colours. One colour applies to every LED of that module; a list sets them
@@ -1048,6 +1075,10 @@ impl Widget {
 pub struct KeyConfig {
     /// 0..=14, row-major from the top-left.
     pub index: u8,
+    /// `[columns, rows]`: one key over several, with `index` at its top left. Its face is drawn
+    /// across all their screens and any of them presses it; the keys under it are hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<(u8, u8)>,
     #[serde(flatten)]
     pub face: Face,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1067,7 +1098,30 @@ pub struct KeyConfig {
 
 impl KeyConfig {
     pub fn new(index: u8) -> Self {
-        Self { index, face: Face::default(), press: None, release: None, long_press: None, when: None, active: None }
+        Self { index, span: None, face: Face::default(), press: None, release: None, long_press: None, when: None, active: None }
+    }
+}
+
+/// Columns and rows of the keypad.
+pub const KEY_COLS: u8 = 5;
+pub const KEY_ROWS: u8 = 3;
+
+impl KeyConfig {
+    /// Columns and rows it takes; `(1, 1)` for a plain key.
+    pub fn span(&self) -> (u8, u8) {
+        self.span.unwrap_or((1, 1))
+    }
+
+    pub fn is_merged(&self) -> bool {
+        self.span() != (1, 1)
+    }
+
+    /// Whether key `index` is one of those it takes.
+    pub fn covers(&self, index: u8) -> bool {
+        let (cols, rows) = self.span();
+        let at = |i: u8| (i % KEY_COLS, i / KEY_COLS);
+        let ((x, y), (left, top)) = (at(index), at(self.index));
+        x >= left && y >= top && x - left < cols && y - top < rows
     }
 }
 
@@ -1092,11 +1146,8 @@ pub struct PinnedKey {
 impl Config {
     /// The key at `index` on a page of `profile`: a pinned key, else the page's own.
     pub fn key<'a>(&'a self, profile: &str, page: &'a Page, index: u8) -> Option<&'a KeyConfig> {
-        self.pinned
-            .iter()
-            .find(|p| p.key.index == index && !p.except.iter().any(|e| e == profile))
-            .map(|p| &p.key)
-            .or_else(|| page.key(index))
+        shown_at(self.pinned.iter().filter(|p| !p.except.iter().any(|e| e == profile)).map(|p| &p.key), index)
+            .or_else(|| page.shown(index))
     }
 }
 
@@ -1156,7 +1207,7 @@ impl Face {
 impl KeyConfig {
     /// Sets anything beyond its index; an entry that does not falls through to the base.
     pub fn is_set(&self) -> bool {
-        self.press.is_some() || self.release.is_some() || self.long_press.is_some() || self.face.is_set() || self.when.is_some()
+        self.press.is_some() || self.release.is_some() || self.long_press.is_some() || self.face.is_set() || self.when.is_some() || self.span.is_some()
     }
 
     /// The face to draw: `active` over the face while `when` holds (`on` tells).
@@ -1197,7 +1248,7 @@ impl Profile {
     /// Whether this profile sets `ctl` (keys on page `view`).
     fn sets(&self, view: PageView, ctl: ControlRef) -> bool {
         match ctl {
-            ControlRef::Key(i) => self.page_for(view).and_then(|p| p.key(i)).is_some_and(KeyConfig::is_set),
+            ControlRef::Key(i) => self.page_for(view).and_then(|p| p.shown(i)).is_some_and(KeyConfig::is_set),
             ControlRef::Dial => self.dial.as_ref().is_some_and(DialConfig::is_set),
             ControlRef::Knob(i) => self
                 .knobs
@@ -1229,9 +1280,10 @@ impl Config {
         out
     }
 
-    /// The pinned key at `index` shown in `profile` while `setup` is active.
+    /// The pinned key at `index` (or merged over it) shown in `profile` while `setup` is active.
     pub fn pinned_at(&self, index: u8, profile: &str, setup: Option<&str>) -> Option<&PinnedKey> {
-        self.pinned.iter().find(|p| p.key.index == index && p.applies(profile, setup))
+        let shown = || self.pinned.iter().filter(|p| p.applies(profile, setup));
+        shown().find(|p| p.key.is_merged() && p.key.covers(index)).or_else(|| shown().find(|p| p.key.index == index))
     }
 
     /// Where control `ctl` of `profile` comes from while `setup` is active, keys on page `view`.
@@ -1265,14 +1317,14 @@ impl Config {
     }
 
     /// The key at `index` of `profile` on page `view`: pinned, the profile's own, inherited from
-    /// a base, else the page's own (unset) entry.
+    /// a base, else the page's own (unset) entry. Under a merged key, that key (its `index` differs).
     pub fn key_at<'a>(&'a self, profile: &str, view: PageView, setup: Option<&str>, index: u8) -> Option<&'a KeyConfig> {
         let ctl = ControlRef::Key(index);
         if let Source::Pinned(p) = self.source_of(profile, view, setup, ctl) {
             return Some(&p.key);
         }
         let p = self.supplier(profile, view, setup, ctl).or_else(|| self.profile(profile))?;
-        p.page_for(view)?.key(index)
+        p.page_for(view)?.shown(index)
     }
 
     /// The section giving module `serial` (of `kind`) its own controls in `profile`: the
@@ -2273,6 +2325,7 @@ impl Config {
                             bail!("{who}/{}: key {} configured twice", page.name, k.index);
                         }
                     }
+                    check_spans(&format!("{who}/{}", page.name), page.keys.iter())?;
                 }
                 if let Some(f) = set.faders.iter().find(|f| f.index > 4) {
                     bail!("{who}: fader index {} out of range 0..=4", f.index);
@@ -2328,6 +2381,7 @@ impl Config {
                 }
             }
         }
+        check_spans("pinned keys", self.pinned.iter().map(|p| &p.key))?;
         let pinned_actions = self.pinned.iter().flat_map(|p| [&p.key.press, &p.key.release, &p.key.long_press]).flatten();
         let setups = self.effective_setups();
         for action in self.profiles.iter().flat_map(Profile::actions).chain(pinned_actions) {
@@ -3177,6 +3231,43 @@ mod tests {
         assert_eq!(Config::parse(&saved, Path::new(".")).unwrap(), cfg);
         assert!(Config::parse(&toml(0), Path::new(".")).is_err());
         assert!(Config::parse(&toml(MAX_TIMER_SECS + 1), Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn merged_keys() {
+        let page = |keys: &str| format!("[[profile]]\nname = \"A\"\n[[profile.page]]\nname = \"P\"\n{keys}");
+        let key = |index: u8, rest: &str| format!("[[profile.page.key]]\nindex = {index}\n{rest}\n");
+        let parse = |text: String| Config::parse(&text, Path::new("."));
+        let merged = key(1, "span = [2, 3]\nlabel = \"Big\"") + &key(6, "label = \"Under\"") + &key(3, "label = \"Beside\"");
+        let cfg = parse(page(&merged)).unwrap();
+        assert_eq!(Config::parse(&cfg.to_toml().unwrap(), Path::new(".")).unwrap(), cfg);
+        let label = |cfg: &Config, profile: &str, i: u8| cfg.key_at(profile, PageView::Page(0), None, i).and_then(|k| k.face.label.clone());
+        for i in [1, 2, 6, 7, 11, 12] {
+            assert_eq!(label(&cfg, "A", i).as_deref(), Some("Big"), "key {i}");
+        }
+        assert_eq!(label(&cfg, "A", 3).as_deref(), Some("Beside"));
+        for i in [0, 5, 8, 10, 13] {
+            assert_eq!(label(&cfg, "A", i), None, "key {i}");
+        }
+
+        // A pinned key and a profile's own key stay on top of an inherited merged one.
+        let over = "[[pinned]]\nindex = 2\nlabel = \"Pin\"\n".to_owned()
+            + &page(&merged)
+            + "[[profile]]\nname = \"B\"\nbase = \"A\"\n[[profile.page]]\nname = \"P\"\n"
+            + &key(7, "label = \"Own\"");
+        let cfg = parse(over).unwrap();
+        assert_eq!([1, 2, 6, 7].map(|i| label(&cfg, "B", i).unwrap()), ["Big", "Pin", "Big", "Own"]);
+
+        for (keys, error) in [
+            (key(4, "span = [2, 1]"), "does not fit"),
+            (key(10, "span = [1, 2]"), "does not fit"),
+            (key(0, "span = [0, 1]"), "does not fit"),
+            (key(0, "span = [255, 255]"), "does not fit"),
+            (key(0, "span = [2, 2]") + &key(5, "span = [3, 1]"), "overlap"),
+        ] {
+            let e = parse(page(&keys)).unwrap_err().to_string();
+            assert!(e.contains(error), "{e}");
+        }
     }
 
     #[test]

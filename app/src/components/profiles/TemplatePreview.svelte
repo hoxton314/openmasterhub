@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import type { KeyConfig, Profile } from '../../lib/types';
+  import { KEY_COLS, isMerged, keyAt, spanOf } from '../../lib/merge';
   import CanvasMarker from '../ui/CanvasMarker.svelte';
 
   let {
@@ -22,7 +23,11 @@
   } = $props();
 
   const pageKeys = $derived(keys ?? profile?.page?.[0]?.key ?? []);
-  const cells = $derived(Array.from({ length: 15 }, (_, i) => pageKeys.find((k) => k.index === i)));
+  const cells = $derived(Array.from({ length: 15 }, (_, i) => ({ i, k: keyAt(pageKeys, i) })).filter(({ i, k }) => !k || !isMerged(k) || k.index === i));
+  const area = (i: number, k: KeyConfig | undefined) => {
+    const [w, h] = spanOf(k);
+    return `grid-area:${Math.floor(i / KEY_COLS) + 1} / ${(i % KEY_COLS) + 1} / span ${h} / span ${w}`;
+  };
   const only = $derived(!!keys);
 
   const has = (p: Profile | undefined) => ({
@@ -47,8 +52,8 @@
 
 <div class="hub" style="--u:{unit}px" role="img" aria-label="{profile?.name ?? 'Page'} preview">
   <div class="keypad">
-    {#each cells as k, i (i)}
-      <span class="key" class:empty={!k} style={k?.background ? `background:${k.background}` : ''}>
+    {#each cells as { i, k } (i)}
+      <span class="key" class:empty={!k} style="{area(i, k)};{k?.background ? `background:${k.background}` : ''}">
         {#if k}<span class="t" style={k.text_color ? `color:${k.text_color}` : ''}>{label(k)}</span>{/if}
       </span>
     {/each}

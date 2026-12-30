@@ -61,6 +61,9 @@ it does on press, release and hold:
 - **Page**, **Folder**, **Back**, **Profile**, **Setup** and **Pin** move around your own layouts,
   so 15 keys hold as many actions as you need.
 
+To show something larger, such as what is playing or a picture, give a key a **Size** of more than
+one key: it is drawn across all their screens, and pressing any of them runs its action.
+
 A key or the dial can have a **second look** while something holds: a mic key turns red with
 *Muted* while the microphone (or an app, or an audio group) is muted, a key lights up while OBS
 records or a Home Assistant light is on, or while any shell command succeeds (`pgrep -x obs`).

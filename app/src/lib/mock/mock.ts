@@ -43,7 +43,7 @@ const local = Object.values(import.meta.glob('./snapshot.local.json', { eager: t
 const snapshot = structuredClone(local ?? sample) as unknown as Snapshot;
 
 /** Every capability, so design work sees every control; `?caps=none` hides them. */
-const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'key_long_press', 'idle_minutes', 'timer', 'icons', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'face_outline', 'widget_refresh', 'identify', 'needs_replug', 'firmware_update', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness', 'obs', 'homeassistant', 'conditions', 'knob_mute_red', 'knob_mute_color', 'module_controls', 'module_leds', 'base_orientation', 'media', 'session_note', 'session_sources_v1', 'session_sources_v2', 'session_project_filter'];
+const ALL_CAPABILITIES = ['setups', 'base', 'hold', 'long_press', 'key_long_press', 'idle_minutes', 'timer', 'icons', 'setup_action', 'profile_cycle', 'pin', 'except_setups', 'blink_on_setup', 'knob_volume', 'face_fit', 'face_outline', 'widget_refresh', 'identify', 'needs_replug', 'firmware_update', 'system_info', 'preview_profile', 'release_claim', 'claim_details', 'module_brightness', 'obs', 'homeassistant', 'conditions', 'knob_mute_red', 'knob_mute_color', 'module_controls', 'module_leds', 'base_orientation', 'media', 'session_note', 'session_sources_v1', 'session_sources_v2', 'session_project_filter', 'merged_keys'];
 const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
 snapshot.capabilities = params.get('caps') === 'none' ? [] : (snapshot.capabilities ?? ALL_CAPABILITIES);
 
@@ -57,19 +57,23 @@ export function listen(event: string, handler: Handler) {
 }
 
 /** A rough browser rendering of a key face, standing in for the Rust renderer. */
-function preview(face: Face): string {
+function preview(face: Face, span: [number, number] = [1, 1], turn = 0, cell?: [number, number]): string {
   const c = document.createElement('canvas');
-  c.width = c.height = 144;
+  const [width, height] = [span[0] * 144, span[1] * 144];
+  [c.width, c.height] = cell ? [144, 144] : [width, height];
   const g = c.getContext('2d')!;
   g.fillStyle = face.background ?? '#000';
-  g.fillRect(0, 0, 144, 144);
+  g.fillRect(0, 0, width, height);
+  if (cell) g.translate(-cell[0] * 144, -cell[1] * 144);
+  g.translate(width / 2, height / 2);
+  g.rotate((turn * Math.PI) / 180);
   g.fillStyle = face.text_color ?? '#fff';
-  g.font = '600 34px Inter Variable, sans-serif';
+  g.font = `600 ${34 * Math.min(...span)}px Inter Variable, sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   const w = face.widget;
   const live = w?.kind === 'claude_session' ? `Session ${(w.slot ?? 0) + 1}` : w?.kind === 'homeassistant' ? 'On' : w?.kind === 'obs' ? (w.show === 'scene' ? (w.name ?? 'Live') : w.show === 'record' || w.show === 'stream' ? '0:42' : w.show) : w?.kind === 'timer' ? (w.duration ? '5:00' : '0:00') : w ? '42%' : '';
-  g.fillText(face.label ?? (live || face.icon || ''), 72, 72, 130);
+  g.fillText(face.label ?? (live || face.icon || ''), 0, 0, (turn % 180 ? height : width) - 14);
   return c.toDataURL();
 }
 
@@ -140,7 +144,7 @@ async function base(cmd: string, args?: Record<string, unknown>): Promise<unknow
       emit('hub:state', snapshot.state);
       return;
     case 'preview_face':
-      return preview(args?.face as Face);
+      return preview(args?.face as Face, args?.span as [number, number], args?.turn as number, args?.cell as [number, number]);
     case 'open_window_classes':
       return ['firefox', 'com.mitchellh.ghostty', 'obs', 'steam', 'code-oss', 'blender'];
     case 'audio_info':

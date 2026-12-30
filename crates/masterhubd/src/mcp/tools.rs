@@ -171,7 +171,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "set_key",
         title: "Set a key",
-        description: "Set or clear a keypad key on a page or folder of a profile: its face (label, image, colours, widget) and its press, release and long_press actions. `key: null` clears it (a base profile's key then shows through).",
+        description: "Set or clear a keypad key on a page or folder of a profile: its face (label, image, colours, widget) and its press, release and long_press actions. With `span` it is one key over several. `key: null` clears it (a base profile's key then shows through).",
         kind: Kind::Edit,
         params: || {
             (
@@ -180,7 +180,7 @@ const TOOLS: &[Tool] = &[
                     "page": { "type": "string", "description": "Page (or folder) name; default the first page" },
                     "folder": folder(),
                     "index": { "type": "integer", "minimum": 0, "maximum": 14, "description": "0..=14, row-major from the top-left (5 columns × 3 rows)" },
-                    "key": nullable(object(face_and(&[("press", action()), ("release", action()), ("long_press", action())]))),
+                    "key": nullable(object(face_and(&[("span", span()), ("press", action()), ("release", action()), ("long_press", action())]))),
                     "merge": merge(),
                 }),
                 &["profile", "index", "key"],
@@ -255,7 +255,7 @@ const TOOLS: &[Tool] = &[
         description: "Set or clear a key shown on every page of every profile (except those in `except` or the profiles of `except_setups`). Pinned keys cannot use page or folder actions. `key: null` clears it.",
         kind: Kind::Edit,
         params: || {
-            let mut key = face_and(&[("press", action()), ("release", action()), ("long_press", action())]);
+            let mut key = face_and(&[("span", span()), ("press", action()), ("release", action()), ("long_press", action())]);
             key.insert("except".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Profiles that show their own key here" }));
             key.insert("except_setups".into(), json!({ "type": "array", "items": { "type": "string" }, "description": "Setups whose profiles show their own key here" }));
             (
@@ -1012,6 +1012,10 @@ fn name(description: &str) -> Value {
 
 fn folder() -> Value {
     json!({ "type": "boolean", "description": "A folder instead of a page" })
+}
+
+fn span() -> Value {
+    json!({ "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 5 }, "minItems": 2, "maxItems": 2, "description": "[columns, rows]: one key over several, with `index` at the top left; e.g. [2, 1] for a wide now-playing key. The face spans all their screens and any of them presses it. Keys under it stay in the config, hidden; merged keys may not overlap" })
 }
 
 fn merge() -> Value {

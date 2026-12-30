@@ -197,6 +197,8 @@ export interface FaceState {
 
 export interface KeyConfig extends Face, FaceState {
   index: number;
+  /** `[columns, rows]`: one key over several, from `index` at the top left. Capability `merged_keys`. */
+  span?: [number, number];
   press?: Action;
   release?: Action;
   /** Capability `key_long_press`. With it, `press` and `release` run when the key comes up early. */
@@ -498,6 +500,7 @@ export type Capability =
   | 'session_sources_v1'
   | 'session_sources_v2'
   | 'session_project_filter'
+  | 'merged_keys'
   | 'blink_on_setup'
   | 'knob_volume'
   | 'face_fit'

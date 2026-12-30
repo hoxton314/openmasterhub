@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ClaimInfo, Config } from '../types';
 import { fixture } from './fixtures';
 import { globMatch } from './glob';
-import { ownerOf, whyChain, type ControlRef } from './precedence';
+import { controlIn, ownerOf, whyChain, type ControlRef } from './precedence';
 import { profileReferences, renameProfile, renameSetup } from './rename';
 import { activeSetup, baseChain, effectiveSetups, isLinked, looseProfiles, materialiseSetups, matchApp, profilesOf } from './setups';
 
@@ -114,5 +114,21 @@ describe('renames', () => {
     renameSetup(c, 'Play', 'Games');
     expect(c.setup![2].name).toBe('Games');
     expect(c.pinned![0].except_setups).toEqual(['Games']);
+  });
+});
+
+describe('merged keys', () => {
+  const c: Config = {
+    backlight: 80,
+    pinned: [{ index: 2, label: 'Pin' }],
+    profile: [
+      { name: 'A', page: [{ name: 'P', key: [{ index: 1, span: [2, 3], label: 'Big' }, { index: 6, label: 'Under' }] }] },
+      { name: 'B', base: 'A', page: [{ name: 'P', key: [{ index: 7, label: 'Own' }] }] },
+    ],
+  };
+  it('are owned like the service does: higher layers stay on top', () => {
+    const kinds = [1, 2, 6, 7, 11, 3].map((index) => ownerOf(c, { profile: 'B' }, { kind: 'key', index }).kind);
+    expect(kinds).toEqual(['base', 'pinned', 'base', 'profile', 'base', 'none']);
+    expect(controlIn(c.profile![0], { kind: 'key', index: 6 })).toMatchObject({ label: 'Big' });
   });
 });
