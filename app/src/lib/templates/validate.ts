@@ -2,6 +2,8 @@
 // the tests) and the ones a synced template must pass before the app shows it.
 
 import { hasIcon } from '../icons';
+import { fits } from '../merge';
+import type { KeyConfig } from '../types';
 import type { Template } from './index';
 
 const KINDS = ['profile', 'setup', 'control'];
@@ -62,6 +64,11 @@ export function validateTemplate(t: unknown): string[] {
       if (k === 'icon' && !(typeof x === 'string' && hasIcon(x))) e.push(`${path}.icon: not a built-in icon`);
       if (k === 'key' && Array.isArray(x)) {
         for (const key of x) if (!object(key) || !Number.isInteger(key.index) || (key.index as number) < 0 || (key.index as number) > 14) e.push(`${path}.key: index must be 0 to 14`);
+          else if (key.span !== undefined) {
+            const s = key.span;
+            if (!Array.isArray(s) || s.length !== 2 || !s.every(Number.isInteger) || !fits(x.filter(object) as unknown as KeyConfig[], key.index as number, s as [number, number]))
+              e.push(`${path}.key: span must be [columns, rows] on the keypad, off other merged keys`);
+          }
       }
       walk(x, `${path}.${k}`);
     }

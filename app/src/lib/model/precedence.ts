@@ -8,6 +8,7 @@
 // Used by the canvas markers, the inspector's inherited/pinned/owned states and "Why?".
 
 import type { ClaimInfo, Config, ControlSet, DialConfig, HubState, KeyConfig, ModuleConfig, ModuleKind, Page, PinnedKey, Profile, Reason, Side } from '../types';
+import { keyAt } from '../merge';
 import { activeSetup, baseChain, matchApp, profileByName, setupByName, type EffectiveSetup } from './setups';
 
 export type ControlRef =
@@ -90,9 +91,9 @@ export function pinnedApplies(p: PinnedKey, profile: string, setup: string | und
   return !(p.except ?? []).includes(profile) && !(setup && (p.except_setups ?? []).includes(setup));
 }
 
-/** The pinned key at `index` shown in `profile` (in `setup`), if any. */
+/** The pinned key at `index` (or merged over it) shown in `profile` (in `setup`), if any. */
 export function pinnedAt(c: Config, index: number, profile: string, setup?: string): PinnedKey | undefined {
-  return (c.pinned ?? []).find((p) => p.index === index && pinnedApplies(p, profile, setup));
+  return keyAt((c.pinned ?? []).filter((p) => pinnedApplies(p, profile, setup)), index);
 }
 
 /** Page `n` of a base: same position among pages, folders by name. */
@@ -103,12 +104,12 @@ function pageIn(p: ControlSet, ref: ControlSet, page: string | undefined): Page 
   return p.page?.[n];
 }
 
-/** The control's config in one profile, when that profile sets it. */
+/** The control's config in one profile, when that profile sets it. Under a merged key, that key. */
 export function controlIn(p: ControlSet, ctl: ControlRef, page?: string, pageOf: ControlSet = p): KeyConfig | DialConfig | object | undefined {
   let found: object | undefined;
   switch (ctl.kind) {
     case 'key':
-      found = pageIn(p, pageOf, page)?.key?.find((k) => k.index === ctl.index);
+      found = keyAt(pageIn(p, pageOf, page)?.key, ctl.index);
       break;
     case 'dial':
       found = p.dial;

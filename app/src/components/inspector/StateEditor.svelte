@@ -18,6 +18,7 @@
     readonly = false,
     live,
     liveTurn = 0,
+    span,
     onchange,
   }: {
     /** The face's normal look. */
@@ -28,8 +29,9 @@
     round?: boolean;
     readonly?: boolean;
     /** The picture on the device now, as for the face. */
-    live?: string;
+    live?: string | (string | undefined)[];
     liveTurn?: number;
+    span?: [number, number];
     onchange: (f: (s: FaceState) => void) => void;
   } = $props();
 
@@ -65,6 +67,7 @@
       {readonly}
       {live}
       {liveTurn}
+      {span}
       title="Face while on"
       onchange={(f) => onchange((s) => {
         s.active ??= {};

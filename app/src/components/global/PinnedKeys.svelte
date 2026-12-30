@@ -3,6 +3,7 @@
   import { Pin, Plus, X } from 'lucide-svelte';
   import { describe, edit, hub, toastUndo } from '../../lib/hub.svelte';
   import { effectiveSetups } from '../../lib/model/setups';
+  import { keyAt } from '../../lib/merge';
   import type { PinnedKey } from '../../lib/types';
   import { ui } from '../../lib/ui.svelte';
   import Button from '../ui/Button.svelte';
@@ -27,7 +28,7 @@
 
   function add() {
     const used = new Set(pins.map((p) => p.index));
-    const free = Array.from({ length: 15 }, (_, i) => i).filter((i) => !used.has(i));
+    const free = Array.from({ length: 15 }, (_, i) => i).filter((i) => !used.has(i) && !keyAt(pins, i));
     if (!free.length) return ui.toast('All 15 keys are already pinned');
     ui.ask({
       title: 'Pin a key',

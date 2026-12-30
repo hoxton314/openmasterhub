@@ -69,7 +69,12 @@ pub fn load_picture(path: &Path, size: u32) -> Result<Picture> {
 
 /// Load a picture placed as `how` (a face's `fit`).
 pub fn load_picture_as(path: &Path, size: u32, how: ImageFit) -> Result<Picture> {
-    let fit = |img: DynamicImage, size: u32| place(img, size, how);
+    load_picture_area(path, (size, size), how)
+}
+
+/// Load a picture placed as `how` on an area of `size` pixels (see [`merged_px`]).
+pub fn load_picture_area(path: &Path, size: (u32, u32), how: ImageFit) -> Result<Picture> {
+    let fit = |img: DynamicImage, size: (u32, u32)| place(img, size, how);
     let is_gif = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
     if is_gif {
         let file = std::io::BufReader::new(std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?);
@@ -92,16 +97,45 @@ pub fn load_picture_as(path: &Path, size: u32, how: ImageFit) -> Result<Picture>
     Ok(Picture::Still(fit(img, size)))
 }
 
-/// Scale (or crop) an image for a `size`² screen.
-fn place(img: DynamicImage, size: u32, how: ImageFit) -> RgbaImage {
+/// Scale (or crop) an image for an area of `width`×`height` pixels.
+fn place(img: DynamicImage, (width, height): (u32, u32), how: ImageFit) -> RgbaImage {
     match how {
-        ImageFit::Fit => img.resize(size, size, FilterType::Lanczos3).to_rgba8(),
-        ImageFit::Fill => img.resize_to_fill(size, size, FilterType::Lanczos3).to_rgba8(),
+        ImageFit::Fit => img.resize(width, height, FilterType::Lanczos3).to_rgba8(),
+        ImageFit::Fill => img.resize_to_fill(width, height, FilterType::Lanczos3).to_rgba8(),
         ImageFit::Center => {
-            let (w, h) = (img.width().min(size), img.height().min(size));
+            let (w, h) = (img.width().min(width), img.height().min(height));
             img.crop_imm((img.width() - w) / 2, (img.height() - h) / 2, w, h).to_rgba8()
         }
     }
+}
+
+/// Pixels of a merged key over `cols`×`rows` keys as the user sees it, on a keypad whose images
+/// are turned by `turn`: a quarter turn swaps its sides.
+pub fn merged_px((cols, rows): (u8, u8), turn: u16) -> (u32, u32) {
+    let (w, h) = (u32::from(cols) * KEY_SIZE, u32::from(rows) * KEY_SIZE);
+    if turn % 180 == 90 { (h, w) } else { (w, h) }
+}
+
+/// The part of a merged key's image ([`Renderer::render_merged`]) for the key `col`, `row` in it.
+pub fn tile(img: &RgbImage, col: u8, row: u8) -> RgbImage {
+    image::imageops::crop_imm(img, u32::from(col) * KEY_SIZE, u32::from(row) * KEY_SIZE, KEY_SIZE, KEY_SIZE).to_image()
+}
+
+/// Turn an image clockwise by 0, 90, 180 or 270 degrees.
+pub fn turned(img: RgbImage, turn: u16) -> RgbImage {
+    match turn % 360 {
+        90 => image::imageops::rotate90(&img),
+        180 => image::imageops::rotate180(&img),
+        270 => image::imageops::rotate270(&img),
+        _ => img,
+    }
+}
+
+/// Encode as the baseline JFIF JPEG the modules expect.
+pub fn encode(img: &RgbImage) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 85).encode_image(img)?;
+    Ok(out)
 }
 
 pub struct Renderer {
@@ -302,19 +336,172 @@ impl Renderer {
     /// Render and encode as the baseline JFIF JPEG the modules expect, turned clockwise by
     /// `turn` degrees (0/90/180/270) so it reads upright on a rotated module.
     pub fn render(&self, face: &Face, size: u32, picture: Option<&RgbaImage>, live: Option<&LiveData>, turn: u16) -> Result<Vec<u8>> {
-        let img = self.render_rgb(face, size, picture, live);
-        let img = match turn % 360 {
-            90 => image::imageops::rotate90(&img),
-            180 => image::imageops::rotate180(&img),
-            270 => image::imageops::rotate270(&img),
-            _ => img,
-        };
-        let mut out = Vec::new();
-        JpegEncoder::new_with_quality(&mut out, 85).encode_image(&img)?;
-        Ok(out)
+        encode(&turned(self.render_rgb(face, size, picture, live), turn))
     }
 
-    /// Draw a label alone on a key, kept readable: the largest of a few sizes at which it fits
+    /// Render a face across a merged key of `span` keys as they sit on the hardware, turned
+    /// clockwise by `turn` as a whole; cut it with [`tile`]. `picture`: loaded for [`merged_px`].
+    pub fn render_merged(&self, face: &Face, span: (u8, u8), picture: Option<&RgbaImage>, live: Option<&LiveData>, turn: u16) -> RgbImage {
+        turned(self.render_area(face, merged_px(span, turn), picture, live), turn)
+    }
+
+    /// [`Self::render_rgb`] for a rectangle. An oblong puts the drawing (cover, ring, mascot,
+    /// icon) in a square at its start and the text in the rest, so that on keys two apart
+    /// neither runs across the gap.
+    fn render_area(&self, face: &Face, (w, h): (u32, u32), picture: Option<&RgbaImage>, live: Option<&LiveData>) -> RgbImage {
+        let bg = face.background.map(|c| c.0).unwrap_or(Color::new(0, 0, 0));
+        let fg = face.text_color.map(|c| c.0).unwrap_or(Color::new(255, 255, 255));
+        let side = w.min(h);
+        let label = face.label.as_deref().filter(|l| !l.is_empty());
+        let square = w == h;
+        let solid = |c: Color| RgbImage::from_pixel(w, h, Rgb([c.r, c.g, c.b]));
+        let mut img = solid(bg);
+        // The drawing alone, on the background it brings along.
+        let beside = |live: LiveData, title: &str, sub: &str, fg: Color| {
+            let part = self.render_rgb(&Face { label: None, ..face.clone() }, side, None, Some(&live));
+            let mut img = RgbImage::from_pixel(w, h, *part.get_pixel(0, 0));
+            image::imageops::replace(&mut img, &part, 0, 0);
+            self.text_beside(&mut img, title, sub, fg);
+            img
+        };
+        match live {
+            Some(live) if square => return self.render_rgb(face, side, picture, Some(live)),
+            Some(LiveData::Text { text, caption }) => self.wide_text(&mut img, text, label.or(caption.as_deref()), fg),
+            Some(LiveData::Lamp { text, caption, lit }) => {
+                let fg = match lit {
+                    Some(c) => {
+                        img = solid(mix(bg, *c, 0.85));
+                        Color::new(255, 255, 255)
+                    }
+                    None => dim(fg),
+                };
+                self.wide_text(&mut img, text, label.or(caption.as_deref()), fg);
+            }
+            Some(LiveData::Media { title, artist, art }) => match art {
+                Some(art) => {
+                    let cover = image::imageops::resize(art, side, side, FilterType::Triangle);
+                    blend_over(&mut img, &cover, 0, 0, 1.0);
+                    self.text_beside(&mut img, title, artist, fg);
+                }
+                None => self.text_block(&mut img, title, artist, fg),
+            },
+            Some(LiveData::Gauge { fraction, text, caption }) => {
+                let ring = LiveData::Gauge { fraction: *fraction, text: text.clone(), caption: String::new() };
+                return beside(ring, label.unwrap_or(caption), "", fg);
+            }
+            Some(LiveData::Session { name, checked, doing, .. }) => {
+                let mut mascot = live.cloned().expect("matched above");
+                if let LiveData::Session { name, .. } = &mut mascot {
+                    name.clear();
+                }
+                let fg = if *checked { dim(dim(fg)) } else { fg };
+                return beside(mascot, name, doing.as_deref().unwrap_or_default(), fg);
+            }
+            Some(LiveData::Card { caption, name, sub, ring }) => {
+                let card = LiveData::Card { caption: caption.clone(), name: String::new(), sub: String::new(), ring: *ring };
+                return beside(card, name, sub, Color::new(255, 255, 255));
+            }
+            Some(live @ LiveData::Question { .. }) => {
+                let part = self.render_rgb(face, side, None, Some(live));
+                image::imageops::replace(&mut img, &part, i64::from((w - side) / 2), i64::from((h - side) / 2));
+            }
+            None => {
+                if let Some(pic) = picture {
+                    let (pw, ph) = pic.dimensions();
+                    let middle = |a: u32, b: u32| a.saturating_sub(b) / 2;
+                    match label {
+                        Some(_) if face.label_over_image != Some(true) => {
+                            // Shrink the picture to leave room for the label underneath.
+                            let small = image::imageops::resize(pic, (pw * 2 / 3).max(1), (ph * 2 / 3).max(1), FilterType::Triangle);
+                            blend_over(&mut img, &small, middle(w, small.width()), h / 12 + middle(h * 2 / 3, small.height()), 1.0);
+                        }
+                        Some(_) => {
+                            blend_over(&mut img, pic, middle(w, pw), middle(h, ph), 1.0);
+                            darken_bottom(&mut img, None);
+                        }
+                        None => blend_over(&mut img, pic, middle(w, pw), middle(h, ph), 1.0),
+                    }
+                    if let Some(label) = label {
+                        self.text(&mut img, label, h as f32 * 0.86, side as f32 * 0.17, w as f32 * 0.9, fg);
+                    }
+                    return img;
+                }
+                if let Some(name) = face.icon.as_deref() {
+                    if square {
+                        return self.render_rgb(face, side, None, None);
+                    }
+                    let px = side * 58 / 100;
+                    if let Some(icon) = crate::icons::render(name, fg, px) {
+                        let (area_w, area_h) = if label.is_some() { (side, side) } else { (w, h) };
+                        blend_over(&mut img, &icon, (area_w - px) / 2, (area_h - px) / 2, 1.0);
+                        self.text_beside(&mut img, label.unwrap_or_default(), "", fg);
+                        return img;
+                    }
+                }
+                if let Some(label) = label {
+                    self.key_label(&mut img, label, fg);
+                }
+            }
+        }
+        img
+    }
+
+    /// A short live value as large as an oblong takes it, over an optional caption.
+    fn wide_text(&self, img: &mut RgbImage, text: &str, caption: Option<&str>, fg: Color) {
+        let (w, h) = (img.width() as f32, img.height() as f32);
+        let px = (h * 0.55).min(w * 0.36);
+        let small = w.min(h) * 0.16;
+        let y = if caption.is_some() { (h - small * 1.2) / 2.0 } else { h / 2.0 };
+        self.text(img, text, y, px, w * 0.9, fg);
+        if let Some(c) = caption {
+            self.text(img, c, y + px * 0.5 + small * 0.7, small, w * 0.85, dim(fg));
+        }
+    }
+
+    /// [`Self::text_block`] in what the square at the start of an oblong leaves.
+    fn text_beside(&self, img: &mut RgbImage, title: &str, sub: &str, fg: Color) {
+        let (w, h) = img.dimensions();
+        let (x, y, rw, rh) = if w > h { (h, 0, w - h, h) } else { (0, w, w, h - w) };
+        let mut rest = image::imageops::crop_imm(img, x, y, rw, rh).to_image();
+        self.text_block(&mut rest, title, sub, fg);
+        image::imageops::replace(img, &rest, i64::from(x), i64::from(y));
+    }
+
+    /// A title of up to three lines over a dimmer second text, centred: the largest of a few
+    /// sizes at which both fit whole, else cut by `…` at the smallest.
+    fn text_block(&self, img: &mut RgbImage, title: &str, sub: &str, fg: Color) {
+        if self.font.is_none() {
+            return;
+        }
+        let (w, h) = (img.width() as f32, img.height() as f32);
+        let width = w * 0.9;
+        let scales = [0.32, 0.28, 0.24, 0.21, 0.18];
+        for (i, scale) in scales.iter().enumerate() {
+            let px = w.min(h) * scale;
+            let sub_px = px * 0.8;
+            let whole = |text: &str, px: f32| text.split_whitespace().all(|word| self.measure(word, px) <= width);
+            let (top, cut) = wrap_with(title.trim(), 3, true, |_, line| self.measure(line, px) <= width);
+            let (bottom, sub_cut) = wrap_with(sub.trim(), 2, true, |_, line| self.measure(line, sub_px) <= width);
+            let (step, sub_step) = (px * 1.05, sub_px * 1.1);
+            let height = step * top.len() as f32 + sub_step * bottom.len() as f32;
+            let fits = !cut && !sub_cut && height <= h * 0.94 && whole(title, px) && whole(sub, sub_px);
+            if !fits && i + 1 < scales.len() {
+                continue;
+            }
+            let mut y = (h - height) / 2.0;
+            for line in &top {
+                self.text(img, line, y + step / 2.0, px, width, fg);
+                y += step;
+            }
+            for line in &bottom {
+                self.text(img, line, y + sub_step / 2.0, sub_px, width, dim(fg));
+                y += sub_step;
+            }
+            return;
+        }
+    }
+
+    /// Draw a label alone on a key (or merged keys), kept readable: the largest of a few sizes at which it fits
     /// in one to three lines without splitting a word; a word too wide even at the smallest
     /// size is split, and a label too long for three lines ends in `…`.
     fn key_label(&self, img: &mut RgbImage, label: &str, fg: Color) {
@@ -325,8 +512,9 @@ impl Renderer {
         if self.font.is_none() || label.is_empty() {
             return;
         }
-        let size = KEY_SIZE as f32;
-        let width = size * 0.9;
+        let (w, h) = (img.width() as f32, img.height() as f32);
+        let size = w.min(h);
+        let width = w * 0.9;
         // Below 0.19 only to keep a long word whole; a long label is cut at 0.19 instead.
         let scales = [0.28, 0.24, 0.21, 0.19, 0.17, 0.15];
         for (index, &scale) in scales.iter().enumerate() {
@@ -340,7 +528,7 @@ impl Renderer {
                 continue;
             }
             let step = px * 1.05;
-            let top = (size - step * (lines.len() as f32 - 1.0)) / 2.0;
+            let top = (h - step * (lines.len() as f32 - 1.0)) / 2.0;
             for (index, line) in lines.iter().enumerate() {
                 self.text(img, line, top + index as f32 * step, px, width, fg);
             }
@@ -677,8 +865,8 @@ fn draw_mascot(img: &mut RgbImage, sprite: &[&str; 11], top: f32, height: f32, b
     }
 }
 
-/// Standalone transport labels on a 72 px key. Many system fonts lack
-/// these symbols, and a text-sized glyph would use little of the key.
+/// Standalone transport labels, laid out for a 72 px key and scaled to the middle of merged
+/// ones. Many system fonts lack these symbols, and a text-sized glyph would use little of the key.
 fn draw_transport(img: &mut RgbImage, label: &str, fg: Color) -> bool {
     let label = label.strip_suffix(['\u{fe0e}', '\u{fe0f}']).unwrap_or(label);
     if !matches!(label, "⏮" | "⏯" | "⏭") {
@@ -686,21 +874,26 @@ fn draw_transport(img: &mut RgbImage, label: &str, fg: Color) -> bool {
     }
     // Mirror the next-track face for previous. Blend the sloping edges
     // over one pixel so the triangles stay smooth after JPEG encoding.
-    for y in 18..54 {
-        let height = 18.0 - (y as f32 + 0.5 - 36.0).abs();
-        for x in 12..60 {
-            let triangle = |left: u32, width: f32| {
-                if x < left { 0.0 } else { (height * width / 18.0 - (x - left) as f32).clamp(0.0, 1.0) }
+    let (w, h) = img.dimensions();
+    let side = w.min(h);
+    let scale = side as f32 / KEY_SIZE as f32;
+    let (x0, y0) = ((w - side) / 2, (h - side) / 2);
+    for row in side / 4..side * 3 / 4 {
+        let height = 18.0 - ((row as f32 + 0.5) / scale - 36.0).abs();
+        for column in side / 6..side * 5 / 6 {
+            let x = column as f32 / scale;
+            let triangle = |left: f32, width: f32| {
+                if x < left { 0.0 } else { ((height * width / 18.0 - (x - left)) * scale).clamp(0.0, 1.0) }
             };
             let coverage = if label == "⏯" {
-                if (41..47).contains(&x) || (52..58).contains(&x) { 1.0 } else { triangle(14, 23.0) }
-            } else if x >= 54 {
+                if (41.0..47.0).contains(&x) || (52.0..58.0).contains(&x) { 1.0 } else { triangle(14.0, 23.0) }
+            } else if x >= 54.0 {
                 1.0
             } else {
-                triangle(12, 20.0).max(triangle(32, 20.0))
+                triangle(12.0, 20.0).max(triangle(32.0, 20.0))
             };
-            let col = if label == "⏮" { KEY_SIZE - 1 - x } else { x };
-            let pixel = img.get_pixel_mut(col, y);
+            let col = if label == "⏮" { side - 1 - column } else { column };
+            let pixel = img.get_pixel_mut(x0 + col, y0 + row);
             let [r, g, b] = pixel.0;
             let color = mix(Color::new(r, g, b), fg, coverage);
             *pixel = Rgb([color.r, color.g, color.b]);
@@ -938,6 +1131,66 @@ mod tests {
     }
 
     #[test]
+    fn merged_faces_fill_their_keys() {
+        let r = Renderer::new(None);
+        let art = RgbaImage::from_pixel(50, 50, image::Rgba([200, 40, 40, 255]));
+        let media = |art| LiveData::Media { title: "A rather long song title".into(), artist: "Some Artist".into(), art };
+        let text = || LiveData::Text { text: "12:34".into(), caption: Some("Mon 12".into()) };
+        let gauge = || LiveData::Gauge { fraction: 0.42, text: "42%".into(), caption: "CPU".into() };
+        let session = LiveData::Session {
+            name: "openmasterhub".into(),
+            status: Status::Working,
+            color: Color::new(0, 0x60, 0xff),
+            frame: 0,
+            checked: false,
+            above: None,
+            below: None,
+            doing: Some("Fixing the tests".into()),
+            progress: None,
+        };
+        let lamp = LiveData::Lamp { text: "REC".into(), caption: Some("0:42".into()), lit: Some(Color::new(200, 0, 0)) };
+        let card = LiveData::Card { caption: "Tests".into(), name: "Build it".into(), sub: "Running".into(), ring: Color::new(0, 200, 0) };
+        let label = Face { label: Some("Switch audio output".into()), ..Default::default() };
+        let icon = Face { label: Some("Music".into()), icon: Some("music".into()), ..Default::default() };
+        let play = Face { label: Some("⏯".into()), ..Default::default() };
+        let picture = Face { label: Some("Cover".into()), ..Default::default() };
+        let plain = Face::default();
+        let cases: Vec<(&str, &Face, Option<LiveData>, bool)> = vec![
+            ("media", &plain, Some(media(Some(art.clone()))), false),
+            ("media-no-art", &plain, Some(media(None)), false),
+            ("clock", &plain, Some(text()), false),
+            ("gauge", &plain, Some(gauge()), false),
+            ("session", &plain, Some(session), false),
+            ("lamp", &plain, Some(lamp), false),
+            ("card", &plain, Some(card), false),
+            ("label", &label, None, false),
+            ("icon", &icon, None, false),
+            ("play", &play, None, false),
+            ("picture", &picture, None, true),
+        ];
+        for span in [(2, 1), (1, 2), (2, 2), (3, 1), (1, 3), (3, 2), (5, 3)] {
+            let size = merged_px(span, 0);
+            for (name, face, live, pictured) in &cases {
+                let pic = pictured.then(|| place(DynamicImage::ImageRgba8(art.clone()), size, ImageFit::Fit));
+                let img = r.render_merged(face, span, pic.as_ref(), live.as_ref(), 0);
+                assert_eq!(img.dimensions(), size);
+                if let Some(dir) = std::env::var_os("OMH_PREVIEW_DIR") {
+                    img.save(Path::new(&dir).join(format!("{name}-{}x{}.png", span.0, span.1))).unwrap();
+                }
+            }
+            // The cover takes the square at the start of an oblong, without a shade.
+            let cover = r.render_merged(&plain, span, None, cases[0].2.as_ref(), 0);
+            let side = size.0.min(size.1);
+            assert!(size.0 == size.1 || cover.get_pixel(side - 2, side - 2).0[0] > 190, "{span:?}");
+            // A quarter turn lays the face out for the user, then turns it as a whole.
+            let upright = r.render_area(&plain, (size.1, size.0), None, cases[0].2.as_ref());
+            assert_eq!(r.render_merged(&plain, span, None, cases[0].2.as_ref(), 90), turned(upright, 90));
+        }
+        let img = RgbImage::from_fn(144, 72, |x, _| Rgb([(x / 72) as u8, 0, 0]));
+        assert!(tile(&img, 1, 0).pixels().all(|p| p.0[0] == 1));
+    }
+
+    #[test]
     fn renders_baseline_jpeg_of_right_size() {
         let r = Renderer { font: None };
         let face = Face { label: Some("x".into()), ..Default::default() };
@@ -974,7 +1227,7 @@ mod tests {
         assert_eq!(img.get_pixel(DIAL_SIZE / 2, DIAL_SIZE / 2).0, [0, 0, 0]);
         let wide = DynamicImage::ImageRgba8(RgbaImage::from_pixel(200, 100, image::Rgba([0, 255, 0, 255])));
         let size = |how| {
-            let p = place(wide.clone(), KEY_SIZE, how);
+            let p = place(wide.clone(), (KEY_SIZE, KEY_SIZE), how);
             (p.width(), p.height())
         };
         assert_eq!(size(ImageFit::Fit), (72, 36));

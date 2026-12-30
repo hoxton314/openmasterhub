@@ -10,6 +10,7 @@
   import { theme } from '../../lib/theme/theme.svelte';
   import { ui } from '../../lib/ui.svelte';
   import { saveAppearance } from '../settings/actions';
+  import { keyAt } from '../../lib/merge';
   import Avatar from '../ui/Avatar.svelte';
   import type { Icon } from '../ui/icon';
   import Kbd from '../ui/Kbd.svelte';
@@ -62,6 +63,7 @@
     if (prof) {
       for (const pg of [...(prof.page ?? []), ...(prof.folder ?? [])]) {
         for (const k of pg.key ?? []) {
+          if (keyAt(pg.key, k.index) !== k) continue; // hidden under a merged key
           out.push({
             id: `key:${pg.name}:${k.index}`,
             group: 'Controls',

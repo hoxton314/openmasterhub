@@ -37,7 +37,7 @@
     return out;
   });
 
-  const spots = $derived<Spot[]>(controls.map((c) => ({ id: c.id, serial: c.serial, sel: c.ref, cx: c.bounds[0] + c.bounds[2] / 2, cy: c.bounds[1] + c.bounds[3] / 2 })));
+  const spots = $derived<Spot[]>(controls.map((c) => ({ id: c.id, serial: c.serial, sel: scene.target(c), group: scene.group(c), cx: c.bounds[0] + c.bounds[2] / 2, cy: c.bounds[1] + c.bounds[3] / 2 })));
   const tabStop = $derived(spots.find((s) => selectedOn(s.serial, s.sel))?.id ?? spots.find((s) => s.sel.kind === 'key')?.id ?? spots[0]?.id);
 
   // ─── interaction ───
@@ -95,7 +95,7 @@
   const knobCaption = (id: string) => scene.knobCaption(id);
   const rollerCaption = (id: string) => scene.rollerCaption(id);
   const cfgLabel = (id: string) => scene.cfgLabel(id);
-  const label = (c: Ctl) => ctlLabel(c.ref);
+  const label = (c: Ctl) => ctlLabel(c.ref) + (scene.target(c) === c.ref ? '' : `, merged with ${ctlLabel(scene.target(c)).toLowerCase()}`);
 
   // With several Bases each gets its number, as on the canvas's orientation switch.
   const baseIndex = $derived.by(() => {
@@ -129,19 +129,19 @@
 
             {#each mine as c (c.id)}
               {@const [x, y, bw, bh] = c.box}
-              {@const sel = selectedOn(c.serial, c.ref)}
+              {@const sel = selectedOn(c.serial, scene.target(c))}
               {@const src = picture(c)}
               {@const pos = `left:${x}px;top:${y}px;width:${bw}px;height:${bh}px`}
               {#if c.ref.kind === 'key'}
-                <button type="button" class="ctl key" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.serial, c.ref)}>
-                  {#if src}<img {src} alt="" draggable="false" style={live ? undefined : `transform:rotate(${-c.rot}deg)`} />{/if}
+                <button type="button" class="ctl key" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.serial, scene.target(c))}>
+                  {#if src}<img {src} alt="" draggable="false" style={scene.pictureTurn(c) ? `transform:rotate(${-scene.pictureTurn(c)}deg)` : undefined} />{/if}
                   {#key hub.flashes[c.flash]}{#if hub.flashes[c.flash]}<span class="flash marker-pressed"></span>{/if}{/key}
                 </button>
               {:else if c.ref.kind === 'dial'}
                 <button type="button" class="ctl dial" class:marker-selected={sel} data-ctl={c.id} aria-label={label(c)} aria-pressed={sel} tabindex={tabStop === c.id ? 0 : -1} style={pos} onclick={pick(c.serial, c.ref)}>
                   <span class="ticks"></span>
                   <span class="face">
-                    {#if src}<img {src} alt="" draggable="false" style={live ? undefined : `transform:rotate(${-c.rot}deg)`} />{:else if cfgLabel(c.id)}<span class="dial-label">{cfgLabel(c.id)}</span>{/if}
+                    {#if src}<img {src} alt="" draggable="false" style={scene.pictureTurn(c) ? `transform:rotate(${-scene.pictureTurn(c)}deg)` : undefined} />{:else if cfgLabel(c.id)}<span class="dial-label">{cfgLabel(c.id)}</span>{/if}
                   </span>
                   {#key hub.flashes[c.flash]}{#if hub.flashes[c.flash]}<span class="flash marker-pressed"></span>{/if}{/key}
                 </button>

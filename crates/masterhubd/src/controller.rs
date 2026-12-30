@@ -11,14 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use masterhub_core::config::{
-    Action, AudioTarget, LONG_PRESS_MS, Color, Condition, Config, DialConfig, Face, ImageFit, LedEffect, LedRule, Leds, ModuleConfig, OneOrMany,
+    Action, AudioTarget, KEY_COLS, LONG_PRESS_MS, Color, Condition, Config, DialConfig, Face, ImageFit, LedEffect, LedRule, Leds, ModuleConfig, OneOrMany,
     Page, PageView, PinAction, SessionSort, Setup, SetupMode, Side, Widget,
 };
 use masterhub_core::ipc::{
     ClaimState, Controls, DisplayImage, Event, GUI_APP_ID, HubState, InputMsg, LedZone, ModulePage, ModuleState, Reason, Status, TARGET_DIAL,
 };
 use masterhub_core::layout;
-use masterhub_core::render::{DIAL_SIZE, KEY_SIZE, LiveData, Picture, Renderer, load_picture_as};
+use masterhub_core::render::{self, DIAL_SIZE, KEY_SIZE, LiveData, Picture, Renderer, load_picture_area};
 use masterhub_proto::{
     ImageTarget, InputReport, KEY_COUNT, KeyTracker, LedMode, LedTarget, ModuleKind, Rgb, Roll, Rotation,
     led_brightness, led_color, led_mode,
@@ -182,6 +182,16 @@ struct Preview {
     until: Instant,
 }
 
+/// A merged key (`span`) on one keypad, for the hardware keys that show it.
+struct Merged {
+    face: Face,
+    /// Columns and rows as they sit on the hardware.
+    span: (u8, u8),
+    /// The hardware keys showing it, without those a claim or another key took, each with its
+    /// column and row in the merged key. The first one keeps the animation.
+    cells: Vec<(u8, u8, u8)>,
+}
+
 struct Anim {
     frame: usize,
     due: Instant,
@@ -218,6 +228,9 @@ struct Reporter {
     note: Option<masterhub_core::ipc::SessionNote>,
 }
 
+/// A picture file at a size in pixels.
+type PictureKey = (PathBuf, (u32, u32), ImageFit);
+
 pub struct Controller {
     #[cfg(all(test, target_os = "linux"))]
     simulated_time: Option<Instant>,
@@ -226,7 +239,7 @@ pub struct Controller {
     config_path: PathBuf,
     config_mtime: Option<SystemTime>,
     renderer: Renderer,
-    pictures: HashMap<(PathBuf, u32, ImageFit), Option<Rc<Picture>>>,
+    pictures: HashMap<PictureKey, Option<Rc<Picture>>>,
     modules: BTreeMap<String, Module>,
     profile: usize,
     /// The profile shown before the current one, for `back` outside a folder.
@@ -970,10 +983,10 @@ impl Controller {
     }
 
     /// Key `index` (as numbered in the config) on keypad `serial`: its own page's, else pinned, the page's own, or
-    /// inherited from a base.
+    /// inherited from a base. Under a merged key: that key.
     fn key_ref(&self, serial: &str, index: u8) -> Option<&masterhub_core::config::KeyConfig> {
         if let Some(lane) = self.lane(serial) {
-            return lane.page_for(self.lane_view(serial))?.key(index);
+            return lane.page_for(self.lane_view(serial))?.shown(index);
         }
         let setup = self.active_setup().name;
         self.config.key_at(self.profile_name()?, self.view(), Some(&setup), index)
@@ -1967,7 +1980,10 @@ impl Controller {
         match kind {
             ModuleKind::Keypad => {
                 for i in 0..KEY_COUNT as u8 {
-                    self.refresh_target(serial, i);
+                    // The first of a merged key's screens draws the others too.
+                    if self.identify_lit(serial) || self.merged_at(serial, i).is_none_or(|m| m.cells[0].0 == i) {
+                        self.refresh_target(serial, i);
+                    }
                 }
             }
             ModuleKind::Dial => self.refresh_target(serial, TARGET_DIAL),
@@ -1983,6 +1999,32 @@ impl Controller {
         } else {
             self.key_ref(serial, self.key_of(serial, target)).map(|k| k.face_now(on))
         }
+    }
+
+    /// The merged key hardware key `target` shows part of, if it does.
+    fn merged_at(&self, serial: &str, target: u8) -> Option<Merged> {
+        if target == TARGET_DIAL {
+            return None;
+        }
+        let key = self.key_ref(serial, self.key_of(serial, target)).filter(|k| k.is_merged())?;
+        let (cols, rows) = key.span();
+        let last = key.index + (rows - 1) * KEY_COLS + cols - 1;
+        // On a turned keypad the config's last key is the hardware's first.
+        let first = self.key_of(serial, key.index).min(self.key_of(serial, last));
+        let cells: Vec<_> = (0..rows)
+            .flat_map(|row| (0..cols).map(move |col| (first + row * KEY_COLS + col, col, row)))
+            .filter(|&(hw, ..)| {
+                let index = self.key_of(serial, hw);
+                self.claims.owner(Control::Key(index)).is_none() && self.key_ref(serial, index).is_some_and(|k| std::ptr::eq(k, key))
+            })
+            .collect();
+        let on = |c: &Condition| self.conditions.get(c).copied().unwrap_or(false);
+        cells.iter().any(|c| c.0 == target).then(|| Merged { face: key.face_now(on), span: (cols, rows), cells })
+    }
+
+    /// `identify` has the screens of module `serial` lit now.
+    fn identify_lit(&self, serial: &str) -> bool {
+        self.identify.as_ref().is_some_and(|i| i.serial == serial && i.step % 2 == 1)
     }
 
     /// Hardware key `hw` of keypad `serial` as the config, claims and clients number it (and
@@ -2067,10 +2109,10 @@ impl Controller {
         }
     }
 
-    fn picture(&mut self, path: &std::path::Path, size: u32, fit: ImageFit) -> Option<Rc<Picture>> {
+    fn picture(&mut self, path: &std::path::Path, size: (u32, u32), fit: ImageFit) -> Option<Rc<Picture>> {
         self.pictures
             .entry((path.to_owned(), size, fit))
-            .or_insert_with(|| match load_picture_as(path, size, fit) {
+            .or_insert_with(|| match load_picture_area(path, size, fit) {
                 Ok(p) => Some(Rc::new(p)),
                 Err(e) => {
                     log::error!("{e:#}");
@@ -2080,11 +2122,11 @@ impl Controller {
             .clone()
     }
 
-    /// Render one display target and send it if it changed.
+    /// Render one display target and send it if it changed; a merged key on all its screens.
     fn refresh_target(&mut self, serial: &str, target: u8) {
         if self.power.asleep() { return; }
         let size = if target == TARGET_DIAL { DIAL_SIZE } else { KEY_SIZE };
-        if self.identify.as_ref().is_some_and(|i| i.serial == serial && i.step % 2 == 1) {
+        if self.identify_lit(serial) {
             let lit = Face { background: Color::parse("#ffffff"), ..Default::default() };
             match self.renderer.render(&lit, size, None, None, 0) {
                 Ok(j) => self.show(serial, target, Arc::new(j), false),
@@ -2124,15 +2166,22 @@ impl Controller {
                 return;
             }
         }
-        let face = self.face_for(serial, target).unwrap_or_default();
+        let turn = self.turn_for(serial);
+        let merged = self.merged_at(serial, target);
+        // A merged key animates as one, whichever of its screens is refreshed.
+        let lead = merged.as_ref().map_or(target, |m| m.cells[0].0);
+        let (face, px) = match &merged {
+            Some(m) => (m.face.clone(), render::merged_px(m.span, turn)),
+            None => (self.face_for(serial, target).unwrap_or_default(), (size, size)),
+        };
         let fit = face.fit.unwrap_or_default();
-        let picture = face.image.as_ref().and_then(|p| self.picture(p, size, fit));
+        let picture = face.image.as_ref().and_then(|p| self.picture(p, px, fit));
         let frame = match picture.as_deref() {
             Some(Picture::Still(img)) => Some(img),
             Some(Picture::Animated(frames)) => {
                 let anim = self
                     .anims
-                    .entry((serial.to_owned(), target))
+                    .entry((serial.to_owned(), lead))
                     .or_insert_with(|| Anim { frame: 0, due: Instant::now() + frames[0].1 });
                 Some(&frames[anim.frame % frames.len()].0)
             }
@@ -2140,15 +2189,20 @@ impl Controller {
         };
         let source = face.widget.as_ref().and_then(|w| self.sources.card(&w.widget, &self.config.status));
         let live = source.as_ref().map(|(card, _)| card).or_else(|| face.widget.as_ref().and_then(|w| self.live.get(&w.widget)));
-        let turn = self.turn_for(serial);
-        let jpeg = match self.renderer.render(&face, size, frame, live, turn) {
-            Ok(j) => Arc::new(j),
-            Err(e) => {
-                log::error!("rendering: {e:#}");
-                return;
+        let images: Vec<(u8, anyhow::Result<Vec<u8>>)> = match &merged {
+            Some(m) => {
+                let whole = self.renderer.render_merged(&face, m.span, frame, live, turn);
+                m.cells.iter().map(|&(hw, col, row)| (hw, render::encode(&render::tile(&whole, col, row)))).collect()
             }
+            None => vec![(target, self.renderer.render(&face, size, frame, live, turn))],
         };
-        self.show_inner(serial, target, jpeg, false, None, source.and_then(|(_, binding)| binding));
+        let binding = source.and_then(|(_, binding)| binding);
+        for (target, jpeg) in images {
+            match jpeg {
+                Ok(j) => self.show_inner(serial, target, Arc::new(j), false, None, binding.clone()),
+                Err(e) => log::error!("rendering: {e:#}"),
+            }
+        }
     }
 
     /// Send an image to a display target if it changed. `throttle`: claimed frames, whose
@@ -2206,7 +2260,17 @@ impl Controller {
     fn advance_animations(&mut self, now: Instant) {
         let due: Vec<(String, u8)> = self.anims.iter().filter(|(_, a)| a.due <= now).map(|(k, _)| k.clone()).collect();
         for (serial, target) in due {
-            let size = if target == TARGET_DIAL { DIAL_SIZE } else { KEY_SIZE };
+            let merged = self.merged_at(&serial, target);
+            if merged.as_ref().is_some_and(|m| m.cells[0].0 != target) {
+                // Another of the merged key's screens keeps its animation now.
+                self.anims.remove(&(serial, target));
+                continue;
+            }
+            let size = match &merged {
+                Some(m) => render::merged_px(m.span, self.turn_for(&serial)),
+                None if target == TARGET_DIAL => (DIAL_SIZE, DIAL_SIZE),
+                None => (KEY_SIZE, KEY_SIZE),
+            };
             let delay = self
                 .face_for(&serial, target)
                 .and_then(|f| Some((f.image?, f.fit.unwrap_or_default())))
@@ -3037,6 +3101,117 @@ press = { page = "One" }
         c.lane_pages.insert("K2".into(), (1, Vec::new()));
         c.switch_profile(0);
         assert_eq!(label(&c, "K2").as_deref(), Some("Own"));
+    }
+
+    const MERGED: &str = r##"
+[[pinned]]
+index = 7
+label = "Pinned"
+[[profile]]
+name = "A"
+[[profile.page]]
+name = "P"
+[[profile.page.key]]
+index = 1
+span = [2, 2]
+image = "IMAGE"
+fit = "fill"
+press = { timer = "toggle" }
+[[profile.page.key]]
+index = 2
+label = "Hidden"
+"##;
+
+    /// A 2×2 px picture with a colour per corner: red, green, blue, white.
+    fn corners() -> (PathBuf, String) {
+        let path = std::env::temp_dir().join(format!("omh-merged-{}-{:?}.gif", std::process::id(), std::thread::current().id()));
+        let frame = |c: [[u8; 4]; 4]| {
+            image::Frame::from_parts(image::RgbaImage::from_fn(20, 20, |x, y| image::Rgba(c[(x / 10 + y / 10 * 2) as usize])), 0, 0, image::Delay::from_numer_denom_ms(100, 1))
+        };
+        let (r, g, b, w) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]);
+        let mut gif = image::codecs::gif::GifEncoder::new(std::fs::File::create(&path).unwrap());
+        gif.encode_frames([frame([r, g, b, w]), frame([w, b, g, r])]).unwrap();
+        drop(gif);
+        let toml = MERGED.replace("IMAGE", &path.display().to_string().replace('\\', "/"));
+        (path, toml)
+    }
+
+    fn keypad(c: &mut Controller, serial: &str, sysfs: &str) {
+        let usb_ports = masterhub_core::layout::ports_from_sysfs(sysfs);
+        let kind = if serial == "B" { ModuleKind::Base } else { ModuleKind::Keypad };
+        let info = ModuleInfo { kind, serial: serial.into(), path: String::new(), usb_bus: Some("1".into()), usb_ports };
+        let (tx, _rx) = std::sync::mpsc::channel();
+        c.handle(Msg::Connected { info, firmware: None, commands: tx, needs_replug: false });
+    }
+
+    /// The colour in the middle of a hardware key, as one letter.
+    fn middle(c: &Controller, serial: &str, hw: u8) -> char {
+        let img = image::load_from_memory(&c.modules[serial].shown[&hw]).unwrap().into_rgb8();
+        match img.get_pixel(36, 36).0.map(|v| v > 128) {
+            [true, false, false] => 'r',
+            [false, true, false] => 'g',
+            [false, false, true] => 'b',
+            [true, true, true] => 'w',
+            _ => '.',
+        }
+    }
+
+    #[test]
+    fn merged_keys_share_one_picture_and_one_action() {
+        let (path, toml) = corners();
+        let mut c = controller(&toml.replace("[[profile]]", "[[profile]]\napps = []"));
+        keypad(&mut c, "K", "1-2.1.2.2");
+        let shown = |c: &Controller| [1, 2, 6].map(|k| middle(c, "K", k));
+        // Upright in whatever way the keypad lies, so compare as a set of colours.
+        assert_eq!(shown(&c).into_iter().collect::<std::collections::BTreeSet<_>>().len(), 3);
+        // The pinned key stays on top of the fourth one.
+        assert_eq!(c.face_for("K", 7).unwrap().label.as_deref(), Some("Pinned"));
+        for key in [1, 2, 6] {
+            assert!(matches!(c.binding("K", "key", key, "down"), Some(Action::Timer(_))), "key {key}");
+        }
+        assert_eq!(c.binding("K", "key", 7, "down"), None);
+        assert_eq!(c.binding("K", "key", 0, "down"), None);
+
+        // One animation for all of it.
+        assert_eq!(c.anims.keys().map(|(_, k)| *k).collect::<Vec<_>>(), [1]);
+        let before = shown(&c);
+        c.advance_animations(Instant::now() + Duration::from_secs(1));
+        assert!(shown(&c).iter().zip(before).all(|(now, then)| *now != then));
+
+        // A claim takes a single screen; the rest keeps the picture and the animation.
+        let controls = Controls { keys: vec![1], ..Default::default() };
+        c.handle(Msg::Claim { claim: 1, name: "x".into(), controls, apps: vec![], priority: 0, pid: None, program: None });
+        c.refresh_all();
+        assert_eq!(middle(&c, "K", 1), '.');
+        assert_eq!(c.anims.keys().map(|(_, k)| *k).collect::<Vec<_>>(), [2]);
+        c.handle(Msg::Release { claim: 1 });
+        c.refresh_all();
+        assert_ne!(middle(&c, "K", 1), '.');
+        c.advance_animations(Instant::now() + Duration::from_secs(1));
+        assert_eq!(c.anims.keys().map(|(_, k)| *k).collect::<Vec<_>>(), [1]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn merged_keys_read_upright_on_a_turned_keypad() {
+        let (path, toml) = corners();
+        // Landscape and portrait Base, keypads facing each other.
+        for orientation in ["landscape", "portrait"] {
+            let toml = format!("orientation = \"{orientation}\"\n{}", toml.replace("index = 7", "index = 14"));
+            let mut c = controller(&toml);
+            for (serial, sysfs) in [("B", "1-2.1.4.4"), ("K1", "1-2.1.2.2"), ("K2", "1-2.1.4.1")] {
+                keypad(&mut c, serial, sysfs);
+            }
+            assert_eq!((c.modules["K1"].key_turn, c.modules["K2"].key_turn), (0, 180));
+            for (serial, first) in [("K1", 1u8), ("K2", 7)] {
+                // The four screens, clockwise from the hardware's top left...
+                let mut seen = [first, first + 1, first + 6, first + 5].map(|k| middle(&c, serial, k));
+                // ...and from the user's: the hardware is turned back by `turn_for`.
+                seen.rotate_left(usize::from(c.turn_for(serial) / 90));
+                assert_eq!(seen, ['r', 'g', 'w', 'b'], "{orientation} {serial}");
+            }
+        }
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

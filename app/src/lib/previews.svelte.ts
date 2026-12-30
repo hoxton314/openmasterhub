@@ -5,7 +5,16 @@
 import { invoke } from './backend';
 import type { Face } from './types';
 
-/** `JSON(face)` → data URL. */
+/** The part of a merged key's picture on one of its keys, for the `preview_face` command. */
+export interface Part {
+  /** Columns and rows of the keypad as built. */
+  span: [number, number];
+  /** Degrees the picture is turned clockwise on the keypad. */
+  turn: number;
+  cell: [number, number];
+}
+
+/** `JSON({ face, …part })` → data URL. */
 export const previews = $state<Record<string, string>>({});
 const pending = new Set<string>();
 
@@ -22,14 +31,15 @@ export function faceOf(f: Face | undefined): Face | undefined {
  * The picture for a face: the cached one, or undefined while it renders (the first read starts
  * it; reading it again in a reactive context updates when it arrives).
  */
-export function previewOf(f: Face | undefined): string | undefined {
+export function previewOf(f: Face | undefined, part?: Part): string | undefined {
   const face = faceOf(f);
   if (!face) return undefined;
-  const key = JSON.stringify(face);
+  const args = { face, ...part };
+  const key = JSON.stringify(args);
   const hit = previews[key];
   if (hit !== undefined || pending.has(key)) return hit || undefined;
   pending.add(key);
-  invoke<string>('preview_face', { face })
+  invoke<string>('preview_face', args)
     .then((src) => (previews[key] = src))
     .catch(() => (previews[key] = ''))
     .finally(() => pending.delete(key));
