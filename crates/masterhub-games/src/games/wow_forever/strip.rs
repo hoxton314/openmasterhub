@@ -243,7 +243,7 @@ pub fn decode(img: &Img) -> Option<Live> {
         rested: u(7, 3) as u32,
         money: u(10, 4),
         map: u(14, 2) as u32,
-        pos: (x != 0 || y != 0).then(|| (x as f32 / 65535.0, y as f32 / 65535.0)),
+        pos: (x != 0 || y != 0).then_some((x as f32 / 65535.0, y as f32 / 65535.0)),
         combat: flags & 1 != 0,
         dead: flags & 2 != 0,
         resting: flags & 4 != 0,

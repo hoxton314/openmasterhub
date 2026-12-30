@@ -298,7 +298,7 @@ fn ram_usage() -> Option<f32> {
     // SAFETY: the struct is plain data; dwLength must be set before the call.
     let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then(|| 1.0 - m.ullAvailPhys as f32 / m.ullTotalPhys as f32)
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(1.0 - m.ullAvailPhys as f32 / m.ullTotalPhys as f32)
 }
 
 #[cfg(target_os = "linux")]
